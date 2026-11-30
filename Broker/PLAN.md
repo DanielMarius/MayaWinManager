@@ -1,17 +1,17 @@
 # Maya Broker plan
 
-## Current status — 2026-11-29
+## Current status — 2026-11-30
 
 - Native x64 Broker, MCP, media-tool, Hugging Face, gallery, and Win-Manager UI source is under this repository. Maya's upstream/browser code has not been changed.
 - `Broker/build/MayaBroker.exe` was compiled from the current Broker sources (SHA-256 `49FF6312DFA9FAD1A92D80E419926D21B65C7652420CF0B5C1AF180602871EC4`, 1,057,280 bytes, x64; no browser-runtime imports); `--version`, `--mcp-tools`, and local Maya profile `--preflight` all passed. These checks did not contact the Maya API.
-- Current Win-Manager app, worker, and Maya runtime translation units compile successfully, including the Broker ownership guard for Start/Stop/Restart, Update, and profile selection. No production Manager binary was replaced or restarted.
+- The v0.0.3 Win-Manager and Worker compile as x64. The Manager's embedded manifest was extracted and verified as `asInvoker`; About & Updates is last in the navigation, and its update badge follows that button. The Manager is running as a standard-user process (PID 107940), with the Windows cursor reported visible while the Manager was foreground and the pointer inside its window.
 - The local Maya source accepts `--mcp-config` and `--parent-pipe` in `serve/server.py`; the `maya.py` wrapper does not expose `--mcp-config`. Broker-only startup therefore launches the documented server entry point directly with the selected profile, while normal Maya startup remains unchanged. No Maya server or API was contacted.
 - HF downloads require a user-selected media role and are stored below `Broker/assets/<role>/...`; the role is bound into resumable-download metadata. This category wiring is included in the successful native build. No Hub account or credential was read.
 - `Broker/build-media.ps1 -PreflightOnly` passed: Git, CMake, CUDA `nvcc`, Visual Studio x64 tools and 454 GiB free on C: were found. Its path check now locates Maya-XS one directory above WinManager. The build script reuses an existing media server only when a manifest matches the pinned source revision and binary SHA-256. No source was cloned or compiled, `sd-server.exe` remains unbuilt, and no model/media file was downloaded or loaded.
 - MCP calls now run on a bounded native stdio worker set so the bridge continues reading notifications during a tool call. `notifications/cancelled` is matched to the in-flight MCP ID, sent to the Broker, forwarded to the native media job-cancel endpoint, and held until the job reaches a terminal state; the Broker then stops only its owned media process and attempts to restore Maya. Compile and local CLI checks passed, but cancellation and restoration have not been runtime-tested.
 - Maya's local MCP code reads its tool timeout from the run profile, not from the separate server-list config. Broker now creates a private copy of the selected profile under `Broker/runtime`, sets its `mcp.timeout_s` to at least three hours, and leaves the normal profile untouched. The bridge's WinHTTP receive timeout is also three hours; MCP response bodies are capped at 32 MiB so image blocks up to the existing 12 MiB artifact threshold fit. This config path has passed compile checks only; Maya was not started.
 - No Broker service, media server, Maya API handoff, or image/video job was started. No model was downloaded or tested.
-- Maya (`maya-ds4.exe`, PID 50396) and Maya Win-Manager (`MayaNative.exe`, PID 188348) were still running at the last check; no `MayaBroker.exe` or `sd-server.exe` process was running. Runtime acceptance remains deferred until Daniel confirms Drakula's active Malkah API task is finished.
+- Daniel confirmed Drakula's Malkah work had stopped and authorized testing on 2026-11-30. The test gate is lifted. Maya remains listening on port 8082 as elevated PID 67136; the standard-user Manager cannot terminate or replace that process. The Broker local profile preflight passed for `maya-ds4-abliterated.json` without contacting Maya. Broker lifecycle, media-runtime build, and media-generation tests remain unrun. No `MayaBroker.exe` or `sd-server.exe` process is running.
 
 ## Goal
 

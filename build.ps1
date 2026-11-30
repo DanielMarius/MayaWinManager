@@ -20,7 +20,7 @@ $fileVersion = "$($parts[0]),$($parts[1]),$($parts[2]),0"
 $manifestVersion = "$($parts[0]).$($parts[1]).$($parts[2]).0"
 $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6)
 $build = Join-Path $root ('.build-' + $stamp)
-$release = Join-Path $root ('v' + $version)
+$release = $root
 New-Item -ItemType Directory -Path $build | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $build 'obj-app'),(Join-Path $build 'obj-worker'),(Join-Path $build 'obj-icon') | Out-Null
 
@@ -34,7 +34,7 @@ $manifest = @"
     </dependentAssembly>
   </dependency>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
-    <security><requestedPrivileges><requestedExecutionLevel level="requireAdministrator" uiAccess="false" /></requestedPrivileges></security>
+    <security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false" /></requestedPrivileges></security>
   </trustInfo>
 </assembly>
 "@

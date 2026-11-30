@@ -493,7 +493,7 @@ HFONT g_font{}, g_bold{}, g_brandFont{}, g_small{}, g_mono{};
 HBRUSH g_bgBrush{}, g_sideBrush{}, g_cardBrush{}, g_fieldBrush{};
 std::wstring g_monitorCellText;
 constexpr const wchar_t *SidebarNavLabels[10] = {L"Chat", L"Monitor", L"Models", L"Settings", L"Savings",
-    L"Chat defaults", L"Connect your tools", L"About and updates", L"Data", L"Broker"};
+    L"Chat defaults", L"Connect your tools", L"Data", L"Broker", L"About and updates"};
 constexpr const wchar_t *SidebarNavGlyphs[10] = {L"\xE8BD", L"\xE770", L"\xE8AB", L"\xE713", L"\xE8C7",
     L"\xE734", L"\xE71B", L"\xE946", L"\xE7C3", L"\xE768"};
 void DrawThemedCombo(HWND h, HDC dc)
@@ -1188,9 +1188,9 @@ void SetUpdateAvailable(bool available)
         SetWindowTextW(g_update, available ? L"Update" : L"Check updates");
         InvalidateRect(g_update, nullptr, FALSE);
     }
-    if (!changed || !g_nav[7]) return;
-    SetWindowTextW(g_nav[7], available ? L"About and updates. A new version is available" : L"About and updates");
-    InvalidateRect(g_nav[7], nullptr, TRUE);
+    if (!changed || !g_nav[9]) return;
+    SetWindowTextW(g_nav[9], available ? L"About and updates. A new version is available" : L"About and updates");
+    InvalidateRect(g_nav[9], nullptr, TRUE);
 }
 bool SetListContentsIfChanged(HWND list, const std::vector<std::wstring> &updated)
 {
@@ -6976,9 +6976,9 @@ void CreateUi()
     g_nav[4] = Button(L"Savings", 105);
     g_nav[5] = Button(L"Chat defaults", 106);
     g_nav[6] = Button(L"Connect your tools", 107);
-    g_nav[7] = Button(L"About and updates", 108);
-    g_nav[8] = Button(L"Data", 109);
-    g_nav[9] = Button(L"Broker", 110);
+    g_nav[7] = Button(L"Data", 109);
+    g_nav[8] = Button(L"Broker", 110);
+    g_nav[9] = Button(L"About and updates", 108);
     g_brokerTabs[0] = Button(L"Engine", NativeBrokerEngineTabId);
     g_brokerTabs[1] = Button(L"Hugging Face & models", NativeBrokerHubTabId);
     g_brokerTabs[2] = Button(L"Media gallery", NativeBrokerGalleryTabId);
@@ -7043,7 +7043,7 @@ void CreateUi()
                                    WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     g_authorGithub = Button(L"GitHub · @DanielMarius", NativeAuthorGithubId);
     g_authorHuggingFace = Button(L"Hugging Face · @DanielMarius", NativeAuthorHuggingFaceId);
-    g_winManagerReleaseLink = Button(L"Maya Win-Manager v0.0.2 ↗", NativeWinManagerReleaseId);
+    g_winManagerReleaseLink = Button(L"Maya Win-Manager v0.0.3 ↗", NativeWinManagerReleaseId);
     g_mayaProjectCredit = CreateWindowW(L"STATIC",
         L"Project Maya · Created and led by Peasant Smith · Co-maintained with @needmorevram",
         WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);

@@ -1,6 +1,6 @@
 # Maya Win-Manager
 
-**Version:** 0.0.2
+**Version:** 0.0.3
 
 **Maintainer:** DanielMarius
 
@@ -12,7 +12,9 @@ Maya Win-Manager is a native C++17, Win32 x64 desktop application for operating 
 
 ## Run
 
-Keep MayaNative.exe and MayaManagerWorker.exe together in the v0.0.2 folder. Double-click v0.0.2\MayaNative.exe from this repository. Windows requests administrator approval because the app manifest requires elevation.
+Keep MayaNative.exe and MayaManagerWorker.exe together in the repository root. Double-click MayaNative.exe. The file properties show the current Win-Manager version. It runs as the signed-in user and does not request administrator elevation.
+
+For engine lifecycle controls, run Maya at the same Windows integrity level as Win-Manager. A standard-user Manager can display and use Maya's API while an elevated engine is running, but Windows may prevent it from terminating or replacing that elevated process.
 
 The Manager searches parent directories for the Maya-XS root markers maya.py and serve\web. It reads installed model profiles from that root. Keep the Worker beside the Manager executable; the Manager starts it as a hidden helper for engine lifecycle and update operations.
 
@@ -32,7 +34,7 @@ From PowerShell in this folder, run:
 .\build.ps1
 ```
 
-The build compiles the native Manager and Worker with the static MSVC runtime, embeds the Maya and DeepSeek icons, embeds administrator and version metadata, checks that both outputs are x64, and writes the executables to the version folder named by VERSION. Compiler scratch is temporary. If replacing existing executables, the script first makes and verifies timestamped backups.
+The build compiles the native Manager and Worker with the static MSVC runtime, embeds the Maya and DeepSeek icons, embeds the standard-user execution manifest and version metadata, checks that both outputs are x64, and writes the current executables directly beside this README. Compiler scratch is temporary. If replacing existing executables, the script first makes and verifies timestamped backups.
 
 Pass the -KeepBuildScratch switch to retain compiler diagnostics instead of removing the scratch directory.
 
@@ -59,11 +61,11 @@ Maya’s own web app and its engine implementation remain in the Maya-XS reposit
 
 ## Development branches
 
-Work on dev. Release commits are published to both dev and main on GitHub and Gitea.
+Work on dev. The production main branch contains only the current version at the repository root; version-named build directories stay off main. Signed release tags and downloadable archives point to the current release.
 
 ## Code signing policy
 
-The v0.0.2 binaries are **not Authenticode-signed**. GPG-signed Git commits and tags do not sign Windows executables. No signing key, certificate, or signing token belongs in this repository.
+The v0.0.3 binaries are **not Authenticode-signed**. GPG-signed Git commits and tags do not sign Windows executables. No signing key, certificate, or signing token belongs in this repository.
 
 We are evaluating SignPath Foundation’s free open-source program. Its published conditions include an OSI-approved license, active maintenance, a published release, documented functionality, source-verifiable builds, MFA for repository and SignPath accounts, defined author/reviewer/approver roles, and manual approval for each signing request. Its GitHub trusted-build integration requires a GitHub-hosted Actions workflow. If accepted, the signing policy and publisher wording will be updated before a signed release. The Foundation’s certificate identifies SignPath Foundation as publisher, not DanielMarius.
 
