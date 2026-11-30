@@ -34,6 +34,7 @@
 #include "savings_report.h"
 #include "savings_price.h"
 #include "about_report.h"
+#include "broker_process.h"
 #include "keyboard_shortcuts.h"
 #include "native_combo_box.h"
 #include "native_edit_text.h"
@@ -127,6 +128,8 @@ constexpr UINT NativeModelSidebarId = 9006, NativeSupportSidebarId = 9007,
                NativeAuthorHuggingFaceId = 9010;
 constexpr wchar_t NativeAuthorGithubUrl[] = L"https://github.com/DanielMarius";
 constexpr wchar_t NativeAuthorHuggingFaceUrl[] = L"https://huggingface.co/DanielMarius";
+constexpr UINT NativeWinManagerReleaseId = 9017;
+constexpr wchar_t NativeWinManagerReleaseUrl[] = L"https://github.com/DanielMarius/MayaWinManager/releases/latest";
 constexpr UINT NativeMayaCreatorGithubId = 9011, NativeMayaCreatorHuggingFaceId = 9012,
                NativeMayaComaintainerGithubId = 9013, NativeMayaVersionReleaseId = 9014;
 constexpr wchar_t NativeMayaCreatorGithubUrl[] = L"https://github.com/mw00";
@@ -134,6 +137,26 @@ constexpr wchar_t NativeMayaCreatorHuggingFaceUrl[] = L"https://huggingface.co/p
 constexpr wchar_t NativeMayaComaintainerGithubUrl[] = L"https://github.com/needmorevram";
 constexpr UINT NativeHeaderLayerId = 9015;
 constexpr UINT NativeApiAddressId = 9016;
+constexpr UINT NativeBrokerEngineTabId = 9320, NativeBrokerHubTabId = 9321, NativeBrokerGalleryTabId = 9322,
+               NativeBrokerPreflightId = 9323, NativeBrokerEnableId = 9324, NativeBrokerDisableId = 9325,
+               NativeBrokerRefreshId = 9326, NativeBrokerEndpointCopyId = 9327, NativeBrokerKeyCopyId = 9328,
+               NativeBrokerAccountAddId = 9330,
+               NativeBrokerAccountRemoveId = 9331, NativeBrokerTreeId = 9332, NativeBrokerDownloadId = 9333,
+               NativeBrokerRootAddId = 9334, NativeBrokerRootRemoveId = 9335, NativeBrokerGalleryRefreshId = 9336,
+               NativeBrokerGalleryOpenId = 9337, NativeBrokerGalleryAttachId = 9338;
+constexpr UINT NativeBrokerAccountListCtrlId = 9360, NativeBrokerAccountNameCtrlId = 9361,
+               NativeBrokerTokenCtrlId = 9362, NativeBrokerRepositoryCtrlId = 9363,
+               NativeBrokerRevisionCtrlId = 9364, NativeBrokerTreeCtrlId = 9365,
+               NativeBrokerRootPathCtrlId = 9366, NativeBrokerRootsCtrlId = 9367,
+               NativeBrokerGalleryCtrlId = 9368, NativeBrokerCategoryCtrlId = 9369;
+struct BrokerAssetCategory { const wchar_t *label; const char *directory; };
+constexpr BrokerAssetCategory BrokerAssetCategories[] = {
+    {L"Choose file role", ""}, {L"Checkpoint", "checkpoints"}, {L"Diffusion model", "diffusion_models"},
+    {L"Text encoder", "text_encoders"}, {L"VAE", "vae"}, {L"VAE approx / TAE", "vae_approx"},
+    {L"LoRA", "loras"}, {L"ControlNet", "controlnet"}, {L"IP-Adapter", "ipadapter"},
+    {L"Vision encoder", "clip_vision"}, {L"Motion module", "motion_modules"},
+    {L"PhotoMaker", "photomaker"}, {L"Tokenizer", "tokenizers"}, {L"PuLID weights", "pulid"}
+};
 constexpr UINT NativeCompactToggleId = 219, NativeTrayOpenId = 224, NativeTrayCompactId = 225,
                NativeTrayExitId = 226, NativeTrayMessageId = WM_APP + 20, NativeRestartTimerId = 14;
 constexpr int NativeCompactClientWidth = 900, NativeCompactClientHeight = 154;
@@ -152,7 +175,8 @@ enum Page
     CHAT_DEFAULTS,
     CONNECT,
     ABOUT,
-    DATA
+    DATA,
+    BROKER
 };
 enum Job
 {
@@ -191,7 +215,8 @@ enum Job
     J_SAVE_SETTINGS,
     J_BUDGET_SAVE,
     J_TOKENS,
-    J_REPORT
+    J_REPORT,
+    J_BROKER
 };
 struct Message
 {
@@ -369,7 +394,7 @@ NativeLiveThoughtState g_liveThought;
 std::vector<NativeMessageRange> g_userMessageRanges, g_assistantMessageRanges;
 fs::path g_root, g_worker;
 std::unique_ptr<MayaHttp> g_api;
-    HWND g_headerLayer{}, g_nav[9]{}, g_sidebarToggle{}, g_navTooltip{}, g_savedLine{}, g_profileBox{}, g_start{}, g_stop{}, g_restart{}, g_update{}, g_compactToggle{}, g_status{}, g_detail{}, g_chatList{},
+    HWND g_headerLayer{}, g_nav[10]{}, g_sidebarToggle{}, g_navTooltip{}, g_savedLine{}, g_profileBox{}, g_start{}, g_stop{}, g_restart{}, g_update{}, g_compactToggle{}, g_status{}, g_detail{}, g_chatList{},
     g_modelSidebar{}, g_supportSidebar{}, g_supportAbout{},
     g_chatSearch{}, g_newChat{}, g_folderMenu{}, g_undoDelete{}, g_turboButton{}, g_transcript{}, g_input{}, g_send{}, g_attach{}, g_attachmentMenu{}, g_reason{}, g_reasonValue{}, g_ablate{}, g_stopAnswer{},
     g_greeting{}, g_greetingModel{}, g_chatModelMenu{}, g_ideas[4]{},
@@ -396,13 +421,25 @@ std::unique_ptr<MayaHttp> g_api;
     g_aboutFacts{}, g_aboutReport{}, g_aboutReportCopy{}, g_updateSummary{}, g_updateNotes{}, g_updateInstall{}, g_dataInfo{},
     g_authorCredit{}, g_authorGithub{}, g_authorHuggingFace{},
     g_mayaProjectCredit{}, g_mayaCreatorGithub{}, g_mayaCreatorHuggingFace{}, g_mayaComaintainerGithub{},
-    g_mayaVersionLink{}, g_releaseNotes{},
+    g_mayaVersionLink{}, g_releaseNotes{}, g_winManagerReleaseLink{},
     g_savings{}, g_savingsRefresh{}, g_savingsReset{}, g_priceModels{}, g_priceInput{}, g_priceCached{},
     g_priceOutput{}, g_pricePeak{}, g_priceSave{}, g_priceCancel{}, g_priceDefault{}, g_priceLabels[5]{};
+HWND g_brokerTabs[3]{}, g_brokerState{}, g_brokerDetails{}, g_brokerEndpoint{}, g_brokerPreflight{}, g_brokerEnable{},
+    g_brokerDisable{}, g_brokerRefresh{}, g_brokerEndpointCopy{}, g_brokerKeyCopy{}, g_brokerAccountList{}, g_brokerAccountName{},
+    g_brokerToken{}, g_brokerAccountAdd{}, g_brokerAccountRemove{}, g_brokerRepository{}, g_brokerRevision{}, g_brokerCategory{}, g_brokerBrowse{},
+    g_brokerTree{}, g_brokerDownload{}, g_brokerRootPath{}, g_brokerRoots{}, g_brokerRootAdd{}, g_brokerRootRemove{},
+    g_brokerGallery{}, g_brokerGalleryDetails{}, g_brokerGalleryRefresh{}, g_brokerGalleryOpen{}, g_brokerGalleryAttach{};
 HWND g_monitorGpuButtons[16]{};
 HWND g_hoverButton{};
 Json g_savingsData = Json::object();
 Json g_priceRequest = Json::object();
+Json g_brokerData = Json::object(), g_brokerRequest = Json::object();
+std::vector<Json> g_brokerAccounts, g_brokerFiles, g_brokerRootValues, g_brokerArtifacts;
+std::unique_ptr<Image> g_brokerPreviewImage;
+std::string g_brokerOperation;
+std::wstring g_brokerPreviewPath;
+int g_brokerTab = 0, g_brokerSelectedArtifact = -1;
+bool g_brokerSnapshotLoaded = false;
 std::string g_savingsModel;
 std::vector<std::string> g_priceOriginal;
 struct NativeSavingsPriceDraft { std::vector<std::string> values, saved; };
@@ -455,10 +492,10 @@ HFONT g_font{}, g_bold{}, g_brandFont{}, g_small{}, g_mono{};
     HFONT g_sidebarIconFont{};
 HBRUSH g_bgBrush{}, g_sideBrush{}, g_cardBrush{}, g_fieldBrush{};
 std::wstring g_monitorCellText;
-constexpr const wchar_t *SidebarNavLabels[9] = {L"Chat", L"Monitor", L"Models", L"Settings", L"Savings",
-    L"Chat defaults", L"Connect your tools", L"About and updates", L"Data"};
-constexpr const wchar_t *SidebarNavGlyphs[9] = {L"\xE8BD", L"\xE770", L"\xE8AB", L"\xE713", L"\xE8C7",
-    L"\xE734", L"\xE71B", L"\xE946", L"\xE7C3"};
+constexpr const wchar_t *SidebarNavLabels[10] = {L"Chat", L"Monitor", L"Models", L"Settings", L"Savings",
+    L"Chat defaults", L"Connect your tools", L"About and updates", L"Data", L"Broker"};
+constexpr const wchar_t *SidebarNavGlyphs[10] = {L"\xE8BD", L"\xE770", L"\xE8AB", L"\xE713", L"\xE8C7",
+    L"\xE734", L"\xE71B", L"\xE946", L"\xE7C3", L"\xE768"};
 void DrawThemedCombo(HWND h, HDC dc)
 {
     RECT client{};
@@ -1903,14 +1940,17 @@ std::wstring StatusText()
 }
 void SetLifecycleButtons(bool online, bool busy = false)
 {
-    busy = busy || g_switchRestartWatching || g_modelSwitchRequestInFlight;
-    SetText(g_start, g_updateWatching ? L"Updating…" : busy ? L"Working…" : online ? L"Running" : L"Start");
+    const bool brokerOwnsMaya = MayaBrokerProcessPresent();
+    busy = busy || g_switchRestartWatching || g_modelSwitchRequestInFlight || brokerOwnsMaya;
+    SetText(g_start, brokerOwnsMaya ? L"Broker active" : g_updateWatching ? L"Updating…" : busy ? L"Working…" : online ? L"Running" : L"Start");
     if (g_start)
-        EnableWindow(g_start, !busy && !online && !g_updateWatching);
+        EnableWindow(g_start, !brokerOwnsMaya && !busy && !online && !g_updateWatching);
     if (g_stop)
-        EnableWindow(g_stop, !busy && online && !g_updateWatching);
+        EnableWindow(g_stop, !brokerOwnsMaya && !busy && online && !g_updateWatching);
     if (g_restart)
-        EnableWindow(g_restart, !busy && online && !g_updateWatching);
+        EnableWindow(g_restart, !brokerOwnsMaya && !busy && online && !g_updateWatching);
+    if (g_profileBox)
+        EnableWindow(g_profileBox, !brokerOwnsMaya);
     UpdateModelSwitchButton();
 }
 MayaHttp Api()
@@ -2133,6 +2173,7 @@ bool SetMonitorGpuOpen(int index)
 }
 void Layout();
 void SetPageControls();
+std::wstring HeaderApiAddress();
 void SelectModelSettingsTab(int tab);
 void UpdateModelSettingsTabs();
 class NativeLayoutTransition
@@ -4290,18 +4331,24 @@ void RequestChatCancellation(std::string id, std::wstring profile)
     }).detach();
 }
 
-void WorkerJob(Job job, std::wstring action, bool backgroundPoll)
+void WorkerJob(Job job, std::wstring action, bool backgroundPoll, std::string input = {})
 {
     auto profile = g_profile;
-    std::thread([job, action = std::move(action), profile, backgroundPoll] {
+    const auto brokerOperation = g_brokerOperation;
+    std::thread([job, action = std::move(action), profile, backgroundPoll, input = std::move(input), brokerOperation]() mutable {
         try
         {
-            const DWORD timeout = job == J_RESTART ? 660000 : job == J_UPDATE_START ? 3600000 : 180000;
-            auto j = RunWorker(g_worker, g_root, action.c_str(), timeout, g_root / profile);
+            const DWORD timeout = job == J_RESTART ? 660000 : job == J_UPDATE_START ? 3600000
+                : job == J_BROKER && brokerOperation == "enable" ? 4 * 60 * 60 * 1000
+                : job == J_BROKER && brokerOperation == "download" ? 3 * 60 * 60 * 1000 : 180000;
+            const size_t outputLimit = job == J_BROKER && brokerOperation == "tree" ? 16 * 1024 * 1024 : 131072;
+            auto j = RunWorker(g_worker, g_root, action.c_str(), timeout, g_root / profile, input, outputLimit);
+            if (!input.empty()) SecureZeroMemory(input.data(), input.size());
             PostDone(job, std::move(j), {}, backgroundPoll);
         }
         catch (const std::exception &e)
         {
+            if (!input.empty()) SecureZeroMemory(input.data(), input.size());
             PostDone(job, {}, e.what(), backgroundPoll);
         }
     }).detach();
@@ -4349,6 +4396,18 @@ void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
         g_restartStartedAt = GetTickCount64();
         SetTimer(g_hwnd, NativeRestartTimerId, 1000, nullptr);
         SetText(g_status, L"Restarting Maya… 00:00 elapsed");
+    }
+    if (job == J_BROKER)
+    {
+        std::string input = g_brokerRequest.dump();
+        if (g_brokerRequest.contains("token") && g_brokerRequest["token"].is_string())
+        {
+            auto &secret = g_brokerRequest["token"].get_ref<std::string &>();
+            if (!secret.empty()) SecureZeroMemory(secret.data(), secret.size());
+        }
+        g_brokerRequest = Json::object();
+        WorkerJob(job, L"broker", false, std::move(input));
+        return;
     }
     if (job == J_START || job == J_STOP || job == J_RESTART || job == J_UPDATE_CHECK || job == J_UPDATE_START)
     {
@@ -4574,6 +4633,171 @@ Json BuildChatMessages(const Chat &chat, const std::vector<Message> &history, bo
     }
     return messages;
 }
+std::wstring BrokerEndpoint()
+{
+    return L"http://" + HeaderApiAddress() + L"/broker/mcp";
+}
+
+void PopulateBrokerSnapshot(const Json &snapshot)
+{
+    if (snapshot.contains("broker") && snapshot["broker"].is_object()) g_brokerData = snapshot["broker"];
+    const auto accounts = snapshot.value("accounts", Json::array());
+    g_brokerAccounts = accounts.is_array() ? accounts.get<std::vector<Json>>() : std::vector<Json>{};
+    SendMessageW(g_brokerAccountList, LB_RESETCONTENT, 0, 0);
+    for (const auto &account : g_brokerAccounts)
+    {
+        const auto label = W(account.value("label", account.value("id", std::string())));
+        SendMessageW(g_brokerAccountList, LB_ADDSTRING, 0, (LPARAM)label.c_str());
+    }
+    const auto roots = snapshot.value("roots", Json::array());
+    g_brokerRootValues = roots.is_array() ? roots.get<std::vector<Json>>() : std::vector<Json>{};
+    SendMessageW(g_brokerRoots, LB_RESETCONTENT, 0, 0);
+    for (const auto &root : g_brokerRootValues)
+        if (root.is_string())
+        {
+            const auto path = W(root.get<std::string>());
+            SendMessageW(g_brokerRoots, LB_ADDSTRING, 0, (LPARAM)path.c_str());
+        }
+    const auto gallery = snapshot.value("gallery", Json::array());
+    g_brokerArtifacts = gallery.is_array() ? gallery.get<std::vector<Json>>() : std::vector<Json>{};
+    SendMessageW(g_brokerGallery, LB_RESETCONTENT, 0, 0);
+    for (const auto &item : g_brokerArtifacts)
+    {
+        const auto label = W(item.value("created_utc", std::string("unknown time")) + "  ·  " +
+                              item.value("mode", std::string("media")) + "  ·  " +
+                              item.value("file", std::string("artifact")));
+        SendMessageW(g_brokerGallery, LB_ADDSTRING, 0, (LPARAM)label.c_str());
+    }
+    g_brokerSnapshotLoaded = true;
+}
+
+void SelectBrokerArtifact(int index)
+{
+    g_brokerSelectedArtifact = -1;
+    g_brokerPreviewImage.reset();
+    g_brokerPreviewPath.clear();
+    if (index < 0 || index >= (int)g_brokerArtifacts.size())
+    {
+        SetText(g_brokerGalleryDetails, L"Select a generated image or video to see its details.");
+        return;
+    }
+    const auto &item = g_brokerArtifacts[index];
+    const auto file = item.value("file", std::string());
+    if (file.empty() || file.find_first_of("/\\:") != std::string::npos)
+        return;
+    g_brokerSelectedArtifact = index;
+    g_brokerPreviewPath = (g_root / L"WinManager" / L"Broker" / L"gallery" / W(file)).wstring();
+    std::wstring details = W(item.value("mode", std::string("media"))) + L"  ·  " + W(item.value("mime_type", std::string())) +
+        L"\r\n" + W(file) + L"  ·  " + std::to_wstring(item.value("size_bytes", uint64_t(0)) / 1024) + L" KiB";
+    if (item.contains("created_utc") && item["created_utc"].is_string()) details += L"\r\nCreated: " + W(item["created_utc"].get<std::string>());
+    if (item.contains("prompt") && item["prompt"].is_string()) details += L"\r\nPrompt: " + W(item["prompt"].get<std::string>());
+    SetText(g_brokerGalleryDetails, details);
+    if (item.value("mime_type", std::string()).rfind("image/", 0) == 0 &&
+        item.value("size_bytes", uint64_t(0)) <= 16 * 1024 * 1024)
+    {
+        auto image = std::make_unique<Image>(g_brokerPreviewPath.c_str());
+        if (image->GetLastStatus() == Ok && image->GetWidth() <= 8192 && image->GetHeight() <= 8192)
+            g_brokerPreviewImage = std::move(image);
+    }
+    if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+
+void AttachSelectedBrokerArtifactToChat()
+{
+    if (g_busy != J_NONE)
+    {
+        SetText(g_brokerGalleryDetails, L"Wait for the current operation to finish before attaching an artifact.");
+        return;
+    }
+    if (g_brokerSelectedArtifact < 0 || g_brokerPreviewPath.empty())
+    {
+        SetText(g_brokerGalleryDetails, L"Select an image or video from the gallery first.");
+        return;
+    }
+    const fs::path path(g_brokerPreviewPath);
+    const auto kind = MayaAttachmentType(path);
+    if (kind != MayaAttachmentKind::IMAGE && kind != MayaAttachmentKind::VIDEO)
+    {
+        SetText(g_brokerGalleryDetails, L"Only image and video artifacts can be attached to Chat.");
+        return;
+    }
+    uint64_t size = 0;
+    if (!MayaAttachmentFileSize(path, size))
+    {
+        SetText(g_brokerGalleryDetails, L"The selected gallery artifact is missing from disk.");
+        return;
+    }
+    const auto sizeError = MayaAttachmentSizeError(kind, size, g_health);
+    if (!sizeError.empty())
+    {
+        SetText(g_brokerGalleryDetails, W(sizeError));
+        return;
+    }
+    if (g_chat < 0 || (size_t)g_chat >= g_chats.size())
+    {
+        NewChat();
+        if (g_chat < 0 || (size_t)g_chat >= g_chats.size())
+        {
+            SetText(g_brokerGalleryDetails, L"Win-Manager could not open a Chat for the artifact.");
+            return;
+        }
+    }
+    if (std::find(g_attachments.begin(), g_attachments.end(), path) != g_attachments.end())
+    {
+        SetText(g_status, L"That artifact is already queued in Chat.");
+        ShowPage(CHAT);
+        SetFocus(g_input);
+        return;
+    }
+    const auto previousCount = g_attachments.size();
+    AddAttachmentPaths({path});
+    ShowPage(CHAT);
+    if (g_attachments.size() > previousCount)
+        SetFocus(g_input);
+}
+
+void UpdateBrokerStatusDisplay()
+{
+    const auto state = g_brokerData.value("state", std::string("unknown"));
+    const auto status = g_brokerData.value("status", std::string());
+    if (!status.empty()) SetText(g_brokerState, W(status));
+    else if (state == "ready") SetText(g_brokerState, L"Maya Broker is ready; Maya is running behind the Broker.");
+    else if (state == "not_built") SetText(g_brokerState, L"Maya Broker is not compiled yet.");
+    else if (state == "disabled") SetText(g_brokerState, L"Broker is disabled; Maya uses its normal startup path.");
+    else SetText(g_brokerState, L"Broker status has not been checked.");
+    const bool ready = state == "ready";
+    SetText(g_brokerEndpoint, ready ? L"MCP endpoint: " + BrokerEndpoint()
+                                  : L"MCP endpoint: available after Broker is enabled");
+    if (ready)
+        SetText(g_brokerDetails, L"Maya profile: " + W(g_brokerData.value("profile", std::string())) +
+            L"\r\nModel: " + W(g_brokerData.value("model", std::string())) +
+            L"\r\nMedia runtime: " + (g_brokerData.value("media_runtime_ready", false) ? L"ready" : L"missing") +
+            L"\r\nConversation: the MCP host must replay history; Maya's in-memory KV cache is not saved." +
+            L"\r\nLAN API uses plain HTTP. Bearer credentials are not encrypted in transit.");
+    else if (state == "disabled")
+        SetText(g_brokerDetails, L"Default Maya startup remains unchanged. Enabling Broker builds the native C++ Broker and CUDA media runtime, then hands Maya over only after preflight succeeds.");
+    SetLifecycleButtons(g_online);
+    if (g_brokerTab == 0) SetPageControls();
+}
+
+void BeginBrokerRequest(Json request)
+{
+    if (g_busy != J_NONE) return;
+    g_brokerOperation = request.value("operation", std::string());
+    g_brokerRequest = std::move(request);
+    const auto operation = g_brokerOperation;
+    SetText(g_brokerState, operation == "enable" ? L"Building and starting Maya Broker…" :
+        operation == "disable" ? L"Stopping Broker and restoring Maya…" :
+        operation == "preflight" ? L"Checking local prerequisites…" :
+        operation == "download" ? L"Downloading and verifying the selected Hugging Face file…" :
+        operation == "tree" ? L"Loading Hugging Face repository files…" :
+        L"Working with Broker settings…");
+    SetText(g_brokerDetails, L"Runs in the hidden Manager worker. Media catalog and generation calls unload/reload Maya; the external MCP host must retain and replay chat history because the engine does not export its in-memory KV cache.");
+    BeginJob(J_BROKER, L"broker", false);
+    SetPageControls();
+    if (g_page == BROKER) Layout();
+}
+
 void ShowContextCount(uint64_t tokens, uint64_t maximum, bool approximate)
 {
     g_contextTokens = tokens;
@@ -5249,13 +5473,19 @@ void SetPageControls()
                    g_schemeLabel, g_themeBox, g_schemeBox, g_updateSummary, g_updateNotes, g_updateInstall,
                     g_supportAbout, g_authorCredit, g_authorGithub, g_authorHuggingFace,
                     g_mayaProjectCredit, g_mayaCreatorGithub, g_mayaCreatorHuggingFace,
-                    g_mayaComaintainerGithub, g_mayaVersionLink, g_releaseNotes,
+                    g_mayaComaintainerGithub, g_mayaVersionLink, g_winManagerReleaseLink, g_releaseNotes,
                      g_showThinkingCheck, g_reportButton, g_requestToggle, g_aboutFacts, g_aboutReport, g_aboutReportCopy, g_dataInfo,
                    GetDlgItem(g_hwnd, 260), g_samplingPreset, g_samplingEffort, g_sharedDefaultsCheck, g_sharedDefaultsSummary,
                    g_samplingSave, g_samplingReset, g_samplingStatus, g_clearDataButton, g_shortcutsButton,
                    g_savings, g_savingsRefresh, g_savingsReset, g_priceModels, g_priceInput, g_priceCached,
                    g_priceOutput, g_pricePeak, g_priceSave, g_priceCancel, g_priceDefault,
-                   g_priceLabels[0], g_priceLabels[1], g_priceLabels[2], g_priceLabels[3], g_priceLabels[4]})
+                   g_priceLabels[0], g_priceLabels[1], g_priceLabels[2], g_priceLabels[3], g_priceLabels[4],
+                   g_brokerTabs[0], g_brokerTabs[1], g_brokerTabs[2], g_brokerState, g_brokerDetails, g_brokerEndpoint,
+                   g_brokerPreflight, g_brokerEnable, g_brokerDisable, g_brokerRefresh, g_brokerEndpointCopy, g_brokerKeyCopy,
+                   g_brokerAccountList, g_brokerAccountName, g_brokerToken, g_brokerAccountAdd, g_brokerAccountRemove,
+                   g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerBrowse, g_brokerTree, g_brokerDownload, g_brokerRootPath, g_brokerRoots,
+                   g_brokerRootAdd, g_brokerRootRemove, g_brokerGallery, g_brokerGalleryDetails,
+                   g_brokerGalleryRefresh, g_brokerGalleryOpen, g_brokerGalleryAttach})
         if (h)
             ShowWindow(h, SW_HIDE);
     if (g_transcript) EnableWindow(g_transcript, g_page == CHAT);
@@ -5404,7 +5634,8 @@ void SetPageControls()
         SetText(g_updateSummary, W(g_updateSummaryText));
         SetText(g_releaseNotes, W(g_latestReleaseNotesText));
         for (auto h : {g_aboutFacts, g_aboutReportCopy, GetDlgItem(g_hwnd, 260),
-                       g_authorCredit, g_authorGithub, g_authorHuggingFace, g_mayaProjectCredit,
+                       g_authorCredit, g_authorGithub, g_authorHuggingFace, g_winManagerReleaseLink,
+                       g_mayaProjectCredit,
                        g_mayaCreatorGithub, g_mayaCreatorHuggingFace, g_mayaComaintainerGithub,
                        g_releaseNotes})
             if (h) ShowWindow(h, SW_SHOW);
@@ -5420,6 +5651,45 @@ void SetPageControls()
         SetText(g_dataInfo, NativeDataPageText(g_chats.size(), g_folders.size(), g_chatDir));
         ShowWindow(g_dataInfo, SW_SHOW);
         ShowWindow(g_clearDataButton, SW_SHOW);
+    }
+    else if (g_page == BROKER)
+    {
+        for (auto tab : g_brokerTabs) if (tab) ShowWindow(tab, SW_SHOW);
+        if (g_brokerTab == 0)
+        {
+            for (auto h : {g_brokerState, g_brokerDetails, g_brokerEndpoint, g_brokerPreflight,
+                           g_brokerEnable, g_brokerDisable, g_brokerRefresh, g_brokerEndpointCopy, g_brokerKeyCopy})
+                if (h) ShowWindow(h, SW_SHOW);
+            const auto state = g_brokerData.value("state", std::string());
+            const bool ready = state == "ready";
+            EnableWindow(g_brokerEnable, !ready && g_busy == J_NONE);
+            EnableWindow(g_brokerDisable, ready && !g_brokerData.value("media_lease", false) && g_busy == J_NONE);
+            EnableWindow(g_brokerPreflight, g_busy == J_NONE);
+            EnableWindow(g_brokerRefresh, g_busy == J_NONE);
+            EnableWindow(g_brokerEndpointCopy, ready);
+            EnableWindow(g_brokerKeyCopy, ready && g_busy == J_NONE);
+        }
+        else if (g_brokerTab == 1)
+        {
+            for (auto h : {g_brokerAccountList, g_brokerAccountName, g_brokerToken, g_brokerAccountAdd,
+                           g_brokerAccountRemove, g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerBrowse, g_brokerTree,
+                           g_brokerDownload, g_brokerRootPath, g_brokerRoots, g_brokerRootAdd, g_brokerRootRemove})
+                if (h) ShowWindow(h, SW_SHOW);
+            EnableWindow(g_brokerAccountRemove, SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0) != LB_ERR);
+            EnableWindow(g_brokerDownload, SendMessageW(g_brokerTree, LB_GETCURSEL, 0, 0) != LB_ERR &&
+                SendMessageW(g_brokerCategory, CB_GETCURSEL, 0, 0) > 0 && g_busy == J_NONE);
+            EnableWindow(g_brokerRootRemove, SendMessageW(g_brokerRoots, LB_GETCURSEL, 0, 0) > 0 && g_busy == J_NONE);
+            EnableWindow(g_brokerAccountAdd, g_busy == J_NONE);
+        }
+        else
+        {
+            for (auto h : {g_brokerGallery, g_brokerGalleryDetails, g_brokerGalleryRefresh, g_brokerGalleryOpen,
+                           g_brokerGalleryAttach})
+                if (h) ShowWindow(h, SW_SHOW);
+            EnableWindow(g_brokerGalleryRefresh, g_busy == J_NONE);
+            EnableWindow(g_brokerGalleryOpen, g_brokerSelectedArtifact >= 0 && g_busy == J_NONE);
+            EnableWindow(g_brokerGalleryAttach, g_brokerSelectedArtifact >= 0 && g_busy == J_NONE);
+        }
     }
 }
 
@@ -5518,8 +5788,8 @@ void Layout()
     }
     else if (modelCatalogPage)
         g_catalogScrollY = std::clamp(g_catalogScrollY, 0, g_pageScrollLimit);
-    const int navTop = 132, navStep = 48;
-    for (int i = 0; i < 9; ++i)
+    const int navTop = 132, navStep = 42;
+    for (int i = 0; i < 10; ++i)
     {
         ShowWindow(g_nav[i], SW_SHOW);
         Place(g_nav[i], g_sidebarOpen ? 20 : 12, navTop + i * navStep,
@@ -5805,12 +6075,13 @@ void Layout()
     const int aboutAuthorX = wideAbout ? x + aboutFactsWidth + 14 : x;
     const int aboutAuthorY = wideAbout ? aboutRowY : aboutRowY + aboutRowHeight + 10;
     const int aboutAuthorWidth = wideAbout ? bodyW - aboutFactsWidth - 14 : bodyW;
-    const int aboutAuthorHeight = wideAbout ? aboutRowHeight : 132;
+    const int aboutAuthorHeight = wideAbout ? aboutRowHeight : 210;
     Place(g_aboutFacts, x + 16, aboutRowY + 54, aboutFactsWidth - 32, aboutRowHeight - 68);
     Place(g_mayaVersionLink, x + 16, aboutRowY + 12, aboutFactsWidth - 32, 30);
     Place(g_authorCredit, aboutAuthorX + 18, aboutAuthorY + 18, aboutAuthorWidth - 36, 44);
     Place(g_authorGithub, aboutAuthorX + 18, aboutAuthorY + 80, aboutAuthorWidth - 36, 34);
     Place(g_authorHuggingFace, aboutAuthorX + 18, aboutAuthorY + 124, aboutAuthorWidth - 36, 34);
+    Place(g_winManagerReleaseLink, aboutAuthorX + 18, aboutAuthorY + 168, aboutAuthorWidth - 36, 34);
     const int aboutRowsBottom = wideAbout ? aboutRowY + aboutRowHeight : aboutAuthorY + aboutAuthorHeight;
     const int updateRow = aboutRowsBottom + 12;
     const int updateSummaryWidth = std::max(120, bodyW - 36);
@@ -5933,6 +6204,87 @@ void Layout()
     Place(g_connectExamples, x + 12, bodyY + 484, exampleSelectWidth, 34);
     Place(g_connectCopyExample, exampleCopyX, bodyY + 484, exampleCopyWidth, 34);
     Place(g_connectExample, x + 12, bodyY + 528, std::max(0, bodyW - 24), std::max(60, bodyH - 550));
+    const int brokerTabGap = 10, brokerTabWidth = std::max(1, (bodyW - 2 * brokerTabGap) / 3);
+    for (int i = 0; i < 3; ++i)
+        Place(g_brokerTabs[i], x + i * (brokerTabWidth + brokerTabGap), bodyY, brokerTabWidth, 34);
+    const int brokerPanelY = bodyY + 46;
+    if (g_brokerTab == 0)
+    {
+        const int buttonGap = 10, buttonW = std::max(1, (bodyW - 5 * buttonGap) / 6);
+        Place(g_brokerState, x + 20, brokerPanelY + 22, std::max(1, bodyW - 40), 34);
+        Place(g_brokerDetails, x + 20, brokerPanelY + 62, std::max(1, bodyW - 40), 122);
+        Place(g_brokerEndpoint, x + 20, brokerPanelY + 190, std::max(1, bodyW - 40), 30);
+        const int actionY = brokerPanelY + 238;
+        Place(g_brokerPreflight, x + 16, actionY, buttonW, 36);
+        Place(g_brokerEnable, x + 16 + buttonW + buttonGap, actionY, buttonW, 36);
+        Place(g_brokerDisable, x + 16 + 2 * (buttonW + buttonGap), actionY, buttonW, 36);
+        Place(g_brokerRefresh, x + 16 + 3 * (buttonW + buttonGap), actionY, buttonW, 36);
+        Place(g_brokerEndpointCopy, x + 16 + 4 * (buttonW + buttonGap), actionY, buttonW, 36);
+        Place(g_brokerKeyCopy, x + 16 + 5 * (buttonW + buttonGap), actionY, buttonW, 36);
+    }
+    else if (g_brokerTab == 1)
+    {
+        const int accountY = brokerPanelY, accountH = 144;
+        const int rootsH = std::clamp(bodyH / 6, 116, 148);
+        const int rootsY = bodyY + bodyH - rootsH;
+        const int repoY = accountY + accountH + 12;
+        const int repoH = std::max(124, rootsY - repoY - 12);
+        const int leftW = std::max(1, bodyW * 42 / 100);
+        Place(g_brokerAccountList, x + 16, accountY + 14, leftW - 24, accountH - 24);
+        const int formX = x + leftW + 8, formW = std::max(1, bodyW - leftW - 24);
+        Place(g_brokerAccountName, formX, accountY + 12, formW, 32);
+        Place(g_brokerToken, formX, accountY + 50, formW, 32);
+        const int smallGap = 8, accountButtonW = std::max(1, (formW - smallGap) / 2);
+        Place(g_brokerAccountAdd, formX, accountY + 92, accountButtonW, 34);
+        Place(g_brokerAccountRemove, formX + accountButtonW + smallGap, accountY + 92, formW - accountButtonW - smallGap, 34);
+        const int browseX = x + bodyW - 192;
+        const int fieldsW = std::max(3, bodyW - 232);
+        const int repositoryW = fieldsW * 45 / 100;
+        const int revisionW = fieldsW * 20 / 100;
+        const int categoryW = std::max(1, fieldsW - repositoryW - revisionW);
+        Place(g_brokerRepository, x + 16, repoY + 12, repositoryW, 32);
+        Place(g_brokerRevision, x + 24 + repositoryW, repoY + 12, revisionW, 32);
+        Place(g_brokerCategory, x + 32 + repositoryW + revisionW, repoY + 12, categoryW, 32);
+        Place(g_brokerBrowse, browseX, repoY + 12, 176, 32);
+        Place(g_brokerTree, x + 16, repoY + 52, std::max(1, bodyW - 32), std::max(54, repoH - 96));
+        Place(g_brokerDownload, x + bodyW - 220, repoY + repoH - 38, 204, 32);
+        const int rootListW = bodyW * 57 / 100;
+        Place(g_brokerRoots, x + 16, rootsY + 10, rootListW - 24, rootsH - 18);
+        const int rootFormX = x + rootListW + 8, rootFormW = std::max(1, bodyW - rootListW - 24);
+        Place(g_brokerRootPath, rootFormX, rootsY + 10, rootFormW, 32);
+        Place(g_brokerRootAdd, rootFormX, rootsY + 54, std::max(1, (rootFormW - 8) / 2), 32);
+        Place(g_brokerRootRemove, rootFormX + (rootFormW - 8) / 2 + 8, rootsY + 54,
+              std::max(1, rootFormW - (rootFormW - 8) / 2 - 8), 32);
+    }
+    else
+    {
+        const int galleryButtonY = bodyY + bodyH - 38;
+        const int listW = std::max(210, bodyW * 36 / 100);
+        const int actionsX = x + listW + 30;
+        const int actionsW = std::max(1, bodyW - listW - 44);
+        const bool twoRows = actionsW < 660;
+        Place(g_brokerGallery, x + 14, brokerPanelY + 8,
+              listW, std::max(80, bodyH - (twoRows ? 142 : 102)));
+        Place(g_brokerGalleryDetails, x + listW + 30, brokerPanelY + 8,
+              actionsW, 88);
+        if (twoRows)
+        {
+            const int halfW = std::max(1, (actionsW - 8) / 2);
+            Place(g_brokerGalleryRefresh, actionsX, galleryButtonY - 40, halfW, 32);
+            Place(g_brokerGalleryOpen, actionsX + halfW + 8, galleryButtonY - 40,
+                  std::max(1, actionsW - halfW - 8), 32);
+            Place(g_brokerGalleryAttach, actionsX, galleryButtonY, std::min(202, actionsW), 32);
+        }
+        else
+        {
+            const int gap = 8;
+            const int buttonW = (actionsW - 2 * gap) / 3;
+            Place(g_brokerGalleryRefresh, actionsX, galleryButtonY, buttonW, 32);
+            Place(g_brokerGalleryOpen, actionsX + buttonW + gap, galleryButtonY, buttonW, 32);
+            Place(g_brokerGalleryAttach, actionsX + 2 * (buttonW + gap), galleryButtonY,
+                  actionsW - 2 * (buttonW + gap), 32);
+        }
+    }
     SetPageControls();
     Place(g_headerLayer, 0, 0, w, 128);
     RaiseHeaderControls();
@@ -6118,7 +6470,7 @@ void InitSidebarTooltips()
         info.lpszText = const_cast<LPWSTR>(text);
         SendMessageW(tip, TTM_ADDTOOLW, 0, (LPARAM)&info);
     };
-    for (int i = 0; i < 9; ++i) add(g_navTooltip, g_nav[i], SidebarNavLabels[i]);
+    for (int i = 0; i < 10; ++i) add(g_navTooltip, g_nav[i], SidebarNavLabels[i]);
     add(g_navTooltip, g_sidebarToggle, L"Expand or collapse the navigation");
     add(g_navTooltip, g_modelSidebar, L"DeepSeek V4.1 Flash");
 }
@@ -6626,6 +6978,49 @@ void CreateUi()
     g_nav[6] = Button(L"Connect your tools", 107);
     g_nav[7] = Button(L"About and updates", 108);
     g_nav[8] = Button(L"Data", 109);
+    g_nav[9] = Button(L"Broker", 110);
+    g_brokerTabs[0] = Button(L"Engine", NativeBrokerEngineTabId);
+    g_brokerTabs[1] = Button(L"Hugging Face & models", NativeBrokerHubTabId);
+    g_brokerTabs[2] = Button(L"Media gallery", NativeBrokerGalleryTabId);
+    g_brokerState = CreateWindowW(L"STATIC", L"Broker status has not been checked.", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    g_brokerDetails = CreateWindowW(L"STATIC", L"Broker is optional. Default Maya startup stays unchanged until you enable it here.", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    g_brokerEndpoint = CreateWindowW(L"STATIC", L"MCP endpoint: available after Broker is enabled", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    g_brokerPreflight = Button(L"Check prerequisites", NativeBrokerPreflightId);
+    g_brokerEnable = Button(L"Build & enable Broker", NativeBrokerEnableId);
+    g_brokerDisable = Button(L"Disable & restore Maya", NativeBrokerDisableId);
+    g_brokerRefresh = Button(L"Refresh status", NativeBrokerRefreshId);
+    g_brokerEndpointCopy = Button(L"Copy MCP address", NativeBrokerEndpointCopyId);
+    g_brokerKeyCopy = Button(L"Copy MCP key", NativeBrokerKeyCopyId);
+    g_brokerAccountList = CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeBrokerAccountListCtrlId, g_inst, nullptr);
+    g_brokerAccountName = Edit(L"", ES_AUTOHSCROLL, NativeBrokerAccountNameCtrlId);
+    SendMessageW(g_brokerAccountName, EM_SETCUEBANNER, TRUE, (LPARAM)L"Account label, for example daniel-hf");
+    g_brokerToken = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD, 0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeBrokerTokenCtrlId, g_inst, nullptr);
+    StyleNativeEdit(g_brokerToken);
+    SendMessageW(g_brokerToken, EM_SETCUEBANNER, TRUE, (LPARAM)L"HF read token (stored in Windows Credential Manager)");
+    g_brokerAccountAdd = Button(L"Save account", NativeBrokerAccountAddId);
+    g_brokerAccountRemove = Button(L"Remove selected", NativeBrokerAccountRemoveId);
+    g_brokerRepository = Edit(L"", ES_AUTOHSCROLL, NativeBrokerRepositoryCtrlId);
+    SendMessageW(g_brokerRepository, EM_SETCUEBANNER, TRUE, (LPARAM)L"owner/model");
+    g_brokerRevision = Edit(L"main", ES_AUTOHSCROLL, NativeBrokerRevisionCtrlId);
+    g_brokerCategory = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | NativeThemedDropdownStyle,
+        0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeBrokerCategoryCtrlId, g_inst, nullptr);
+    StyleDropdown(g_brokerCategory);
+    for (const auto &category : BrokerAssetCategories)
+        SendMessageW(g_brokerCategory, CB_ADDSTRING, 0, (LPARAM)category.label);
+    SendMessageW(g_brokerCategory, CB_SETCURSEL, 0, 0);
+    g_brokerBrowse = Button(L"Browse repository files", NativeBrokerTreeId);
+    g_brokerTree = CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeBrokerTreeCtrlId, g_inst, nullptr);
+    g_brokerDownload = Button(L"Download selected file", NativeBrokerDownloadId);
+    g_brokerRootPath = Edit(L"", ES_AUTOHSCROLL, NativeBrokerRootPathCtrlId);
+    SendMessageW(g_brokerRootPath, EM_SETCUEBANNER, TRUE, (LPARAM)L"Existing folder containing local media models");
+    g_brokerRoots = CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeBrokerRootsCtrlId, g_inst, nullptr);
+    g_brokerRootAdd = Button(L"Add folder", NativeBrokerRootAddId);
+    g_brokerRootRemove = Button(L"Remove folder", NativeBrokerRootRemoveId);
+    g_brokerGallery = CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeBrokerGalleryCtrlId, g_inst, nullptr);
+    g_brokerGalleryDetails = CreateWindowW(L"STATIC", L"Select a generated image or video to see its details.", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    g_brokerGalleryRefresh = Button(L"Refresh gallery", NativeBrokerGalleryRefreshId);
+    g_brokerGalleryOpen = Button(L"Open selected artifact", NativeBrokerGalleryOpenId);
+    g_brokerGalleryAttach = Button(L"Attach to Chat", NativeBrokerGalleryAttachId);
     g_sidebarToggle = Button(L"Menu", 263);
     g_modelSidebar = Button(L"Model", NativeModelSidebarId);
     g_savedLine = Button(L"Saved – vs the API", NativeSavingsSidebarId);
@@ -6648,6 +7043,7 @@ void CreateUi()
                                    WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     g_authorGithub = Button(L"GitHub · @DanielMarius", NativeAuthorGithubId);
     g_authorHuggingFace = Button(L"Hugging Face · @DanielMarius", NativeAuthorHuggingFaceId);
+    g_winManagerReleaseLink = Button(L"Maya Win-Manager v0.0.2 ↗", NativeWinManagerReleaseId);
     g_mayaProjectCredit = CreateWindowW(L"STATIC",
         L"Project Maya · Created and led by Peasant Smith · Co-maintained with @needmorevram",
         WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
@@ -6970,8 +7366,9 @@ void CreateUi()
     if (g_monitorRequests) SendMessageW(g_monitorRequests, WM_SETFONT, (WPARAM)g_font, TRUE);
     if (g_monitorRequestsHeading) SendMessageW(g_monitorRequestsHeading, WM_SETFONT, (WPARAM)g_small, TRUE);
     for (auto h :
-         {g_profileBox,  g_nav[0],   g_nav[1],      g_nav[2],        g_nav[3],       g_nav[6],        g_nav[7],        g_nav[8],        g_sidebarToggle,
+         {g_profileBox,  g_nav[0],   g_nav[1],      g_nav[2],        g_nav[3],       g_nav[6],        g_nav[7],        g_nav[8],        g_nav[9],        g_sidebarToggle,
           g_modelSidebar, g_supportSidebar, g_supportAbout, g_authorCredit, g_authorGithub, g_authorHuggingFace,
+          g_winManagerReleaseLink,
           g_mayaProjectCredit, g_mayaCreatorGithub, g_mayaCreatorHuggingFace, g_mayaComaintainerGithub,
           g_mayaVersionLink, g_releaseNotes, g_start, g_stop,
           g_restart,     g_update,   g_status,      g_detail,        g_undoDelete,   g_turboButton,  g_chatList,     g_chatSearch,    g_newChat,
@@ -6995,7 +7392,13 @@ void CreateUi()
           g_connectCopy[0], g_connectCopy[1], g_connectCopy[2],
           g_connectExampleLabel, g_connectExamples, g_connectExample, g_connectCopyExample,
           g_priceCached, g_priceOutput, g_pricePeak, g_priceSave, g_priceCancel, g_priceDefault,
-          g_priceLabels[0], g_priceLabels[1], g_priceLabels[2], g_priceLabels[3], g_priceLabels[4]})
+          g_priceLabels[0], g_priceLabels[1], g_priceLabels[2], g_priceLabels[3], g_priceLabels[4],
+          g_brokerTabs[0], g_brokerTabs[1], g_brokerTabs[2], g_brokerState, g_brokerDetails, g_brokerEndpoint,
+          g_brokerPreflight, g_brokerEnable, g_brokerDisable, g_brokerRefresh, g_brokerEndpointCopy, g_brokerKeyCopy,
+          g_brokerAccountList, g_brokerAccountName, g_brokerToken, g_brokerAccountAdd, g_brokerAccountRemove,
+          g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerBrowse, g_brokerTree, g_brokerDownload, g_brokerRootPath,
+          g_brokerRoots, g_brokerRootAdd, g_brokerRootRemove, g_brokerGallery, g_brokerGalleryDetails,
+          g_brokerGalleryRefresh, g_brokerGalleryOpen, g_brokerGalleryAttach})
         if (h)
             SendMessageW(h, WM_SETFONT, (WPARAM)(h == g_status || h == g_sharedDefaultsSummary ? g_small : g_font), TRUE);
     for (auto h : g_samplingLabels) SendMessageW(h, WM_SETFONT, (WPARAM)g_small, TRUE);
@@ -9327,6 +9730,55 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             DrawNeonPanel(dc, {contentX, bodyY, contentX + bodyW, bodyY + 188}, C_CARD_EDGE, 16);
         }
+        else if (g_page == BROKER)
+        {
+            for (int i = 0; i < 3; ++i)
+                DrawNeonPanel(dc, {contentX + i * (std::max(1, (bodyW - 20) / 3) + 10), bodyY,
+                                   contentX + i * (std::max(1, (bodyW - 20) / 3) + 10) + std::max(1, (bodyW - 20) / 3), bodyY + 38},
+                              g_brokerTab == i ? C_CYAN : C_CARD_EDGE, 12);
+            const int panelY = bodyY + 46;
+            if (g_brokerTab == 0)
+                DrawNeonPanel(dc, {contentX, panelY, contentX + bodyW, panelY + 288}, C_CYAN, 16);
+            else if (g_brokerTab == 1)
+            {
+                const int rootsH = std::clamp(bodyH / 6, 116, 148);
+                const int rootsY = bodyY + bodyH - rootsH;
+                const int repoY = panelY + 144 + 12;
+                DrawNeonPanel(dc, {contentX, panelY, contentX + bodyW, panelY + 144}, C_CYAN, 16);
+                DrawNeonPanel(dc, {contentX, repoY, contentX + bodyW, rootsY - 8}, C_CARD_EDGE, 16);
+                DrawNeonPanel(dc, {contentX, rootsY, contentX + bodyW, bodyY + bodyH - 4}, C_CYAN, 16);
+            }
+            else
+            {
+                const int listW = std::max(210, bodyW * 36 / 100);
+                DrawNeonPanel(dc, {contentX, panelY, contentX + listW + 16, bodyY + bodyH - 4}, C_CARD_EDGE, 16);
+                DrawNeonPanel(dc, {contentX + listW + 20, panelY, contentX + bodyW, bodyY + bodyH - 4}, C_CYAN, 16);
+                RECT preview{contentX + listW + 34, panelY + 104, contentX + bodyW - 14, bodyY + bodyH - 54};
+                SetBkMode(dc, TRANSPARENT);
+                if (g_brokerPreviewImage)
+                {
+                    const UINT iw = g_brokerPreviewImage->GetWidth(), ih = g_brokerPreviewImage->GetHeight();
+                    const int pw = std::max(1, static_cast<int>(preview.right - preview.left));
+                    const int ph = std::max(1, static_cast<int>(preview.bottom - preview.top));
+                    const double scale = std::min((double)pw / iw, (double)ph / ih);
+                    const int dw = std::max(1, (int)(iw * scale)), dh = std::max(1, (int)(ih * scale));
+                    Graphics graphics(dc);
+                    graphics.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+                    graphics.DrawImage(g_brokerPreviewImage.get(), preview.left + (pw - dw) / 2,
+                                        preview.top + (ph - dh) / 2, dw, dh);
+                }
+                else
+                {
+                    SetTextColor(dc, C_MUTED);
+                    SelectObject(dc, g_small);
+                    const auto selected = g_brokerSelectedArtifact >= 0 && g_brokerSelectedArtifact < (int)g_brokerArtifacts.size()
+                        ? g_brokerArtifacts[g_brokerSelectedArtifact].value("mode", std::string()) : std::string();
+                    const wchar_t *message = selected == "video" ? L"Video preview opens in your Windows media player." :
+                        L"Select an image artifact to preview it here.";
+                    DrawTextW(dc, message, -1, &preview, DT_CENTER | DT_VCENTER | DT_WORDBREAK | DT_NOPREFIX);
+                }
+            }
+        }
         if (g_page == SAVINGS)
         {
             const int pricingTop = bodyY + bodyH - 166;
@@ -9775,14 +10227,16 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             return TRUE;
         }
-        bool nav = d->CtlID >= 101 && d->CtlID <= 109, sel = nav && d->CtlID == (int)g_page + 101;
+        bool nav = d->CtlID >= 101 && d->CtlID <= 110, sel = nav && d->CtlID == (int)g_page + 101;
         wchar_t label[256]{};
         GetWindowTextW(d->hwndItem, label, (int)std::size(label));
         const bool authorLink = d->CtlID == NativeAuthorGithubId || d->CtlID == NativeAuthorHuggingFaceId ||
             d->CtlID == NativeMayaCreatorGithubId || d->CtlID == NativeMayaCreatorHuggingFaceId ||
-            d->CtlID == NativeMayaComaintainerGithubId || d->CtlID == NativeMayaVersionReleaseId;
+            d->CtlID == NativeMayaComaintainerGithubId || d->CtlID == NativeMayaVersionReleaseId ||
+            d->CtlID == NativeWinManagerReleaseId;
         const bool githubBadge = d->CtlID == NativeAuthorGithubId || d->CtlID == NativeMayaCreatorGithubId ||
-            d->CtlID == NativeMayaComaintainerGithubId || d->CtlID == NativeMayaVersionReleaseId;
+            d->CtlID == NativeMayaComaintainerGithubId || d->CtlID == NativeMayaVersionReleaseId ||
+            d->CtlID == NativeWinManagerReleaseId;
         const bool composerButton = d->CtlID == 122 || d->CtlID == 123 || d->CtlID == 265 ||
                                     d->CtlID == NativeChatReasoningControlId || d->CtlID == 125;
         const bool pressed = (d->itemState & ODS_SELECTED) != 0;
@@ -10274,9 +10728,11 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (HIWORD(w) == BN_CLICKED && (id == NativeAuthorGithubId || id == NativeAuthorHuggingFaceId ||
             id == NativeMayaCreatorGithubId || id == NativeMayaCreatorHuggingFaceId ||
-            id == NativeMayaComaintainerGithubId || id == NativeMayaVersionReleaseId))
+            id == NativeMayaComaintainerGithubId || id == NativeMayaVersionReleaseId ||
+            id == NativeWinManagerReleaseId))
         {
-            const wchar_t *url = id == NativeAuthorGithubId ? NativeAuthorGithubUrl
+            const wchar_t *url = id == NativeWinManagerReleaseId ? NativeWinManagerReleaseUrl
+                : id == NativeAuthorGithubId ? NativeAuthorGithubUrl
                 : id == NativeAuthorHuggingFaceId ? NativeAuthorHuggingFaceUrl
                 : id == NativeMayaCreatorGithubId ? NativeMayaCreatorGithubUrl
                 : id == NativeMayaCreatorHuggingFaceId ? NativeMayaCreatorHuggingFaceUrl
@@ -10284,7 +10740,9 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 : g_mayaReleaseUrl.c_str();
             if (*url && (INT_PTR)ShellExecuteW(h, L"open", url, nullptr, nullptr, SW_SHOWNORMAL) <= 32)
                 SetText(g_status, id == NativeMayaVersionReleaseId
-                    ? L"Could not open the installed Maya release page." : L"Could not open that profile.");
+                    ? L"Could not open the installed Maya release page."
+                    : id == NativeWinManagerReleaseId ? L"Could not open the latest Maya Win-Manager release."
+                                                      : L"Could not open that profile.");
             return 0;
         }
         const bool hasSelectedChat = g_chat >= 0 && g_chat < (int)g_chats.size();
@@ -10471,9 +10929,180 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             UpdateConnectPage();
             return 0;
         }
-        if (id >= 101 && id <= 109)
+        if (id >= 101 && id <= 110 && HIWORD(w) == BN_CLICKED)
         {
             ShowPage((Page)(id - 101));
+            if (g_page == BROKER && !g_brokerSnapshotLoaded && g_busy == J_NONE)
+                BeginBrokerRequest(Json{{"operation", "snapshot"}});
+            return 0;
+        }
+        if (g_page == BROKER && HIWORD(w) == BN_CLICKED)
+        {
+            if (id == NativeBrokerEngineTabId || id == NativeBrokerHubTabId || id == NativeBrokerGalleryTabId)
+            {
+                g_brokerTab = id == NativeBrokerEngineTabId ? 0 : id == NativeBrokerHubTabId ? 1 : 2;
+                SetPageControls(); Layout(); InvalidateRect(h, nullptr, FALSE);
+                return 0;
+            }
+            if (id == NativeBrokerPreflightId)
+            {
+                BeginBrokerRequest(Json{{"operation", "preflight"}});
+                return 0;
+            }
+            if (id == NativeBrokerRefreshId)
+            {
+                BeginBrokerRequest(Json{{"operation", "status"}});
+                return 0;
+            }
+            if (id == NativeBrokerEnableId)
+            {
+                if (MessageBoxW(h,
+                    L"Build the native Maya Broker and CUDA media runtime, then hand Maya over to Broker? Maya must be idle with no queued requests. The build can take time and download pinned source code. If preflight detects active work or a dependency problem, Maya will be left untouched.",
+                    L"Build and enable Maya Broker", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES)
+                    BeginBrokerRequest(Json{{"operation", "enable"}});
+                return 0;
+            }
+            if (id == NativeBrokerDisableId)
+            {
+                if (MessageBoxW(h,
+                    L"Stop the Broker and restore Maya to the same running or stopped state it had before Broker was enabled? An active media job prevents this action.",
+                    L"Disable Maya Broker", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES)
+                    BeginBrokerRequest(Json{{"operation", "disable"}});
+                return 0;
+            }
+            if (id == NativeBrokerEndpointCopyId)
+            {
+                SetText(g_brokerState, CopyUnicodeText(h, BrokerEndpoint())
+                    ? L"MCP endpoint copied. LAN traffic uses plain HTTP." : L"Could not copy the MCP endpoint.");
+                return 0;
+            }
+            if (id == NativeBrokerKeyCopyId)
+            {
+                if (MessageBoxW(h,
+                    L"Copy the Broker bearer key to the Windows clipboard? Any application that can read the clipboard can use this key. Replace or clear the clipboard after pasting it into your MCP client.",
+                    L"Copy Maya Broker access key", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES)
+                    BeginBrokerRequest(Json{{"operation", "access-key"}});
+                return 0;
+            }
+            if (id == NativeBrokerAccountAddId)
+            {
+                auto account = ControlText(g_brokerAccountName);
+                auto token = ControlText(g_brokerToken);
+                if (account.empty() || token.empty())
+                {
+                    SetText(g_brokerState, L"Enter an account label and a Hugging Face read token.");
+                    return 0;
+                }
+                Json request{{"operation", "account-add"}, {"id", account}, {"token", token}};
+                SecureZeroMemory(token.data(), token.size());
+                SetWindowTextW(g_brokerToken, L"");
+                BeginBrokerRequest(std::move(request));
+                return 0;
+            }
+            if (id == NativeBrokerAccountRemoveId)
+            {
+                const int selected = (int)SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0);
+                if (selected < 0 || selected >= (int)g_brokerAccounts.size()) return 0;
+                const auto accountId = g_brokerAccounts[selected].value("id", std::string());
+                if (MessageBoxW(h, L"Remove this Hugging Face token from Windows Credential Manager?", L"Remove HF account",
+                                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES)
+                    BeginBrokerRequest(Json{{"operation", "account-remove"}, {"id", accountId}});
+                return 0;
+            }
+            if (id == NativeBrokerTreeId)
+            {
+                const int selected = (int)SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0);
+                if (selected < 0 || selected >= (int)g_brokerAccounts.size())
+                {
+                    SetText(g_brokerState, L"Select a Hugging Face account first.");
+                    return 0;
+                }
+                const auto repository = ControlText(g_brokerRepository);
+                auto revision = ControlText(g_brokerRevision);
+                if (revision.empty()) revision = "main";
+                BeginBrokerRequest(Json{{"operation", "tree"},
+                    {"id", g_brokerAccounts[selected].value("id", std::string())},
+                    {"repository", repository}, {"revision", revision}});
+                return 0;
+            }
+            if (id == NativeBrokerDownloadId)
+            {
+                const int selected = (int)SendMessageW(g_brokerTree, LB_GETCURSEL, 0, 0);
+                const int accountIndex = (int)SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0);
+                if (selected < 0 || selected >= (int)g_brokerFiles.size() || accountIndex < 0 || accountIndex >= (int)g_brokerAccounts.size()) return 0;
+                const auto &file = g_brokerFiles[selected];
+                const auto path = file.value("path", std::string());
+                const auto size = file.value("size_bytes", uint64_t(0));
+                const int categoryIndex = (int)SendMessageW(g_brokerCategory, CB_GETCURSEL, 0, 0);
+                if (categoryIndex <= 0 || categoryIndex >= (int)std::size(BrokerAssetCategories))
+                {
+                    SetText(g_brokerState, L"Choose the file role before downloading.");
+                    return 0;
+                }
+                const auto &category = BrokerAssetCategories[categoryIndex];
+                std::wstring prompt = L"Download and SHA-256 verify this file into Broker assets\\" + W(category.directory) + L"?\r\n\r\n" + W(path) +
+                    L"\r\nSize: " + std::to_wstring(size / (1024 * 1024)) + L" MiB\r\nIt will not be loaded automatically.";
+                if (MessageBoxW(h, prompt.c_str(), L"Download Hugging Face model file", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES)
+                    BeginBrokerRequest(Json{{"operation", "download"},
+                        {"id", g_brokerAccounts[accountIndex].value("id", std::string())},
+                        {"repository", ControlText(g_brokerRepository)},
+                        {"revision", ControlText(g_brokerRevision).empty() ? "main" : ControlText(g_brokerRevision)},
+                        {"path", path}, {"category", category.directory}});
+                return 0;
+            }
+            if (id == NativeBrokerRootAddId)
+            {
+                const auto pathText = ControlText(g_brokerRootPath);
+                const fs::path path(Wide(pathText));
+                std::error_code pathError;
+                if (pathText.empty() || !fs::is_directory(path, pathError) || pathError)
+                {
+                    SetText(g_brokerState, L"Enter an existing local folder path.");
+                    return 0;
+                }
+                Json roots = Json::array();
+                for (const auto &root : g_brokerRootValues) roots.push_back(root);
+                roots.push_back(pathText);
+                BeginBrokerRequest(Json{{"operation", "media-roots-save"}, {"roots", std::move(roots)}});
+                return 0;
+            }
+            if (id == NativeBrokerRootRemoveId)
+            {
+                const int selected = (int)SendMessageW(g_brokerRoots, LB_GETCURSEL, 0, 0);
+                if (selected <= 0 || selected >= (int)g_brokerRootValues.size()) return 0;
+                Json roots = Json::array();
+                for (int i = 0; i < (int)g_brokerRootValues.size(); ++i) if (i != selected) roots.push_back(g_brokerRootValues[i]);
+                BeginBrokerRequest(Json{{"operation", "media-roots-save"}, {"roots", std::move(roots)}});
+                return 0;
+            }
+            if (id == NativeBrokerGalleryRefreshId)
+            {
+                BeginBrokerRequest(Json{{"operation", "gallery"}});
+                return 0;
+            }
+            if (id == NativeBrokerGalleryOpenId)
+            {
+                if (g_brokerPreviewPath.empty()) return 0;
+                if ((INT_PTR)ShellExecuteW(h, L"open", g_brokerPreviewPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL) <= 32)
+                    SetText(g_brokerState, L"Windows could not open the selected artifact.");
+                return 0;
+            }
+            if (id == NativeBrokerGalleryAttachId)
+            {
+                AttachSelectedBrokerArtifactToChat();
+                return 0;
+            }
+        }
+        if (g_page == BROKER && id == NativeBrokerCategoryCtrlId && HIWORD(w) == CBN_SELCHANGE)
+        {
+            SetPageControls();
+            return 0;
+        }
+        if (g_page == BROKER && HIWORD(w) == LBN_SELCHANGE)
+        {
+            if (id == NativeBrokerGalleryCtrlId)
+                SelectBrokerArtifact((int)SendMessageW(g_brokerGallery, LB_GETCURSEL, 0, 0));
+            SetPageControls();
             return 0;
         }
         if (NativeStatusCardClicked(id, HIWORD(w)))
@@ -10514,6 +11143,13 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (id == 110 && HIWORD(w) == CBN_SELCHANGE)
         {
+            if (MayaBrokerProcessPresent())
+            {
+                SendMessageW(g_profileBox, CB_SETCURSEL, ChatProfileComboIndex(g_profile), 0);
+                SetLifecycleButtons(g_online);
+                SetText(g_status, L"Maya Broker owns the active profile. Disable Broker before changing profiles.");
+                return 0;
+            }
             const auto previous = g_profile;
             g_profile =
                 SendMessageW(g_profileBox, CB_GETCURSEL, 0, 0) == 0 ? L"maya-ds4.json" : L"maya-ds4-abliterated.json";
@@ -11692,6 +12328,130 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             KillTimer(h, NativeRestartTimerId);
             g_restartStartedAt = 0;
+        }
+        if (d->job == J_BROKER)
+        {
+            const auto operation = g_brokerOperation;
+            const auto responseError = d->error.empty() && d->value.contains("error") && d->value["error"].is_string()
+                ? d->value["error"].get<std::string>() : d->error;
+            if (!responseError.empty())
+            {
+                SetText(g_brokerState, L"Broker operation failed.");
+                SetText(g_brokerDetails, W(responseError));
+                SetText(g_status, L"Broker: " + W(responseError));
+            }
+            else if (operation == "snapshot")
+            {
+                PopulateBrokerSnapshot(d->value);
+                UpdateBrokerStatusDisplay();
+            }
+            else if (operation == "status")
+            {
+                g_brokerData = d->value;
+                UpdateBrokerStatusDisplay();
+            }
+            else if (operation == "access-key")
+            {
+                auto keyValue = d->value.find("access_key");
+                if (keyValue == d->value.end() || !keyValue->is_string())
+                    SetText(g_brokerState, L"Broker did not return an access key.");
+                else
+                {
+                    auto &keyBytes = keyValue->get_ref<std::string &>();
+                    std::wstring keyText = W(keyBytes);
+                    if (!keyBytes.empty()) SecureZeroMemory(keyBytes.data(), keyBytes.size());
+                    d->value.erase(keyValue);
+                    const bool copied = CopyUnicodeText(h, keyText);
+                    if (!keyText.empty()) SecureZeroMemory(keyText.data(), keyText.size() * sizeof(wchar_t));
+                    SetText(g_brokerState, copied
+                        ? L"Broker bearer key copied. Paste it into the MCP client's secret field, then clear or replace the clipboard."
+                        : L"Windows could not copy the Broker bearer key to the clipboard.");
+                }
+            }
+            else if (operation == "preflight")
+            {
+                std::wstring report = d->value.value("ready", false) ? L"Preflight passed." : L"Preflight is blocked.";
+                if (d->value.contains("checks") && d->value["checks"].is_array())
+                    for (const auto &check : d->value["checks"])
+                        if (check.is_object()) report += L"\r\n" +
+                            std::wstring(check.value("passed", false) ? L"[PASS] " : L"[BLOCKED] ") +
+                            W(check.value("name", std::string())) + L" — " + W(check.value("detail", std::string()));
+                SetText(g_brokerState, d->value.value("ready", false)
+                    ? L"Preflight passed. Maya was not changed." : L"Preflight is blocked. Maya was not changed.");
+                SetText(g_brokerDetails, report);
+            }
+            else if (operation == "enable" || operation == "disable")
+            {
+                if (d->value.contains("broker") && d->value["broker"].is_object()) g_brokerData = d->value["broker"];
+                else if (operation == "disable") g_brokerData = d->value;
+                if (d->value.contains("state") && d->value["state"].is_string()) g_brokerData["state"] = d->value["state"];
+                g_brokerData["status"] = d->value.value("status", std::string(operation == "enable" ? "Broker enable completed." : "Broker disable completed."));
+                UpdateBrokerStatusDisplay();
+                if (operation == "enable" && d->value.value("ok", false))
+                    BeginBrokerRequest(Json{{"operation", "snapshot"}});
+            }
+            else if (operation == "accounts" || operation == "account-add" || operation == "account-remove")
+            {
+                SetText(g_brokerState, W(d->value.value("saved", false) ? "Hugging Face account saved in Windows Credential Manager."
+                    : d->value.value("removed", false) ? "Hugging Face account removed from Windows Credential Manager."
+                    : "Hugging Face accounts loaded."));
+                if (operation == "account-add" || operation == "account-remove")
+                    BeginBrokerRequest(Json{{"operation", "snapshot"}});
+            }
+            else if (operation == "tree")
+            {
+                const auto files = d->value.value("files", Json::array());
+                g_brokerFiles = files.is_array() ? files.get<std::vector<Json>>() : std::vector<Json>{};
+                SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);
+                const size_t visible = std::min<size_t>(g_brokerFiles.size(), 5000);
+                for (size_t i = 0; i < visible; ++i)
+                {
+                    const auto &file = g_brokerFiles[i];
+                    const uint64_t bytes = file.value("size_bytes", uint64_t(0));
+                    const auto label = W(file.value("path", std::string())) + L"  ·  " +
+                        std::to_wstring(bytes / (1024 * 1024)) + L" MiB";
+                    SendMessageW(g_brokerTree, LB_ADDSTRING, 0, (LPARAM)label.c_str());
+                }
+                SetText(g_brokerState, L"Repository listing loaded: " + std::to_wstring(g_brokerFiles.size()) + L" files. The list shows up to 5,000 entries.");
+            }
+            else if (operation == "download")
+            {
+                const auto file = d->value.value("path", std::string());
+                SetText(g_brokerState, W(d->value.value("status", std::string("Download complete."))) + L"  ·  " + W(file));
+                const auto category = d->value.value("category", std::string());
+                SetText(g_brokerDetails, L"Downloaded files are SHA-256 verified and stored under Broker\\assets\\" + W(category) + L". They are not loaded automatically.");
+                BeginBrokerRequest(Json{{"operation", "snapshot"}});
+            }
+            else if (operation == "media-roots-save")
+            {
+                const auto roots = d->value.value("roots", Json::array());
+                g_brokerRootValues = roots.is_array() ? roots.get<std::vector<Json>>() : std::vector<Json>{};
+                SendMessageW(g_brokerRoots, LB_RESETCONTENT, 0, 0);
+                for (const auto &root : g_brokerRootValues) if (root.is_string())
+                {
+                    const auto path = W(root.get<std::string>());
+                    SendMessageW(g_brokerRoots, LB_ADDSTRING, 0, (LPARAM)path.c_str());
+                }
+                SetText(g_brokerState, L"Broker media folders saved. Local files were left in place.");
+            }
+            else if (operation == "gallery")
+            {
+                const auto gallery = d->value.value("artifacts", Json::array());
+                g_brokerArtifacts = gallery.is_array() ? gallery.get<std::vector<Json>>() : std::vector<Json>{};
+                SendMessageW(g_brokerGallery, LB_RESETCONTENT, 0, 0);
+                for (const auto &item : g_brokerArtifacts)
+                {
+                    const auto label = W(item.value("created_utc", std::string("unknown time")) + "  ·  " +
+                        item.value("mode", std::string("media")) + "  ·  " + item.value("file", std::string("artifact")));
+                    SendMessageW(g_brokerGallery, LB_ADDSTRING, 0, (LPARAM)label.c_str());
+                }
+                SelectBrokerArtifact(g_brokerArtifacts.empty() ? -1 : 0);
+                SetText(g_brokerState, L"Media gallery refreshed: " + std::to_wstring(g_brokerArtifacts.size()) + L" artifacts.");
+            }
+            SetPageControls();
+            if (g_page == BROKER) Layout();
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
         }
         if (d->job == J_MODEL_DELETE_PLAN && !d->error.empty() && !g_modelSheetPlanPreview)
         {

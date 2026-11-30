@@ -1,5 +1,6 @@
 param(
-    [string]$VcVars64Path = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat'
+    [string]$VcVars64Path = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat',
+    [switch]$KeepBuildScratch
 )
 
 $ErrorActionPreference = 'Stop'
@@ -156,5 +157,9 @@ foreach ($name in $outputs) {
     Write-Output "$name | $($info.FileVersion) | $((Get-Item -LiteralPath $target).Length) bytes"
 }
 
-Remove-Item -LiteralPath $build -Recurse -Force
+if ($KeepBuildScratch) {
+    Write-Output "Compiler scratch retained: $build"
+} else {
+    Remove-Item -LiteralPath $build -Recurse -Force
+}
 Write-Output "Build complete: Maya Win-Manager v$version (x64). Tests were not run."

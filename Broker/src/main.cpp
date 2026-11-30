@@ -1,0 +1,392 @@
+#include <winsock2.h>
+#include "broker_policy.h"
+#include "hf_accounts.h"
+#include "hf_catalog.h"
+#include "hf_download.h"
+#include "http_sys.h"
+#include "media_artifacts.h"
+#include "media_tool.h"
+#include "maya_control.h"
+#include "broker_service.h"
+#include "mcp_stdio.h"
+#include <fstream>
+#include <iostream>
+#include <cwchar>
+
+namespace fs = std::filesystem;
+
+namespace {
+constexpr const char* BrokerVersion = "0.0.1";
+
+int WriteResult(const Json& value, int exitCode) {
+    std::cout << value.dump() << '\n';
+    return exitCode;
+}
+
+int Preflight(const fs::path& mayaRoot, const fs::path& selectedProfile) {
+    Json result{{"broker_version", BrokerVersion}, {"broker_enabled_by_default", false},
+                {"maya_root", Utf8(mayaRoot.wstring())}};
+    try {
+        if (!fs::exists(mayaRoot / L"maya.py") || !fs::exists(mayaRoot / L"serve" / L"web"))
+            throw std::runtime_error("The selected folder is not a complete Maya-XS installation.");
+
+        fs::path profile = selectedProfile.is_absolute() ? selectedProfile : mayaRoot / selectedProfile;
+        const auto normalProfile = mayaRoot / L"maya-ds4.json";
+        const auto abliteratedProfile = mayaRoot / L"maya-ds4-abliterated.json";
+        if (!SamePath(profile.wstring(), normalProfile.wstring()) &&
+            !SamePath(profile.wstring(), abliteratedProfile.wstring()))
+            throw std::runtime_error("Broker currently accepts only Maya's two installed DeepSeek profiles.");
+
+        Configuration config(mayaRoot, profile);
+        std::ifstream file(profile);
+        if (!file) throw std::runtime_error("The selected Maya profile could not be read.");
+        Json profileData;
+        file >> profileData;
+        if (profileData.contains("model_management") &&
+            (!profileData["model_management"].is_boolean() || !profileData["model_management"].get<bool>()))
+            throw std::runtime_error("Maya model management is disabled in this profile; Broker requires its unload/load API.");
+        if (!fs::exists(mayaRoot / L".venv" / L"Scripts" / L"python.exe"))
+            throw std::runtime_error("Maya's existing private runtime is missing; Broker will not install or alter it.");
+
+        result["ready"] = true;
+        result["profile"] = Utf8(profile.filename().wstring());
+        result["model"] = Utf8(config.model);
+        result["maya_api_address"] = Utf8(config.Address());
+        result["model_management"] = true;
+        result["scope"] = "read-only local checks; Maya API and processes were not contacted";
+        return WriteResult(result, 0);
+    } catch (const std::exception& e) {
+        result["ready"] = false;
+        result["error"] = e.what();
+        result["scope"] = "read-only local checks; Maya API and processes were not contacted";
+        return WriteResult(result, 2);
+    }
+}
+
+int ListHfAccounts() {
+    try {
+        Json accounts = Json::array();
+        for (const auto& account : maya_broker::HfAccountStore().List())
+            accounts.push_back(Json{{"id", Utf8(account.id)}, {"label", Utf8(account.label)}});
+        return WriteResult(Json{{"accounts", std::move(accounts)}, {"tokens_returned", false}}, 0);
+    } catch (const std::exception& e) {
+        return WriteResult(Json{{"error", e.what()}, {"tokens_returned", false}}, 2);
+    }
+}
+
+int CopyBrokerAccessKey() {
+    try {
+        auto key = maya_broker::BrokerAccessKeyStore().Ensure();
+        Json result{{"access_key", Utf8(key.Get())}};
+        std::string payload = result.dump();
+        std::cout.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+        std::cout.put('\n');
+        if (!payload.empty()) SecureZeroMemory(payload.data(), payload.size());
+        auto& secret = result["access_key"].get_ref<std::string&>();
+        if (!secret.empty()) SecureZeroMemory(secret.data(), secret.size());
+        return std::cout ? 0 : 2;
+    } catch (const std::exception& e) {
+        return WriteResult(Json{{"error", e.what()}}, 2);
+    }
+}
+
+std::wstring ReadHfToken() {
+    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD originalMode = 0;
+    const bool console = input != INVALID_HANDLE_VALUE && GetConsoleMode(input, &originalMode) != FALSE;
+    if (console) {
+        std::wcerr << L"Paste the Hugging Face token (input is hidden), then press Enter: ";
+        if (!SetConsoleMode(input, originalMode & ~ENABLE_ECHO_INPUT))
+            throw std::runtime_error("Could not disable console echo for the Hugging Face token.");
+    }
+    struct RestoreConsoleEcho {
+        HANDLE input;
+        DWORD mode;
+        bool active;
+        ~RestoreConsoleEcho() { if (active) SetConsoleMode(input, mode); }
+    } restore{input, originalMode, console};
+
+    std::wstring token;
+    std::getline(std::wcin, token);
+    if (!std::wcin || token.empty()) {
+        if (!token.empty()) SecureZeroMemory(token.data(), token.size() * sizeof(wchar_t));
+        throw std::runtime_error("No Hugging Face token was received on standard input.");
+    }
+    if (console) std::wcerr << L"\n";
+    return token;
+}
+
+int SaveHfAccount(const std::wstring& id, const std::wstring& label) {
+    try {
+        auto token = ReadHfToken();
+        maya_broker::HfAccountStore().Save(id, label, maya_broker::SecretText(std::move(token)));
+        return WriteResult(Json{{"saved", true}, {"id", Utf8(id)}, {"label", Utf8(label)}, {"token_returned", false}}, 0);
+    } catch (const std::exception& e) {
+        return WriteResult(Json{{"error", e.what()}, {"token_returned", false}}, 2);
+    }
+}
+
+int RemoveHfAccount(const std::wstring& id) {
+    try {
+        maya_broker::HfAccountStore().Delete(id);
+        return WriteResult(Json{{"removed", true}, {"id", Utf8(id)}, {"token_returned", false}}, 0);
+    } catch (const std::exception& e) {
+        return WriteResult(Json{{"error", e.what()}, {"token_returned", false}}, 2);
+    }
+}
+
+int ListHfTree(const std::wstring& accountId, const std::string& repository, const std::string& revision) {
+    try {
+        return WriteResult(maya_broker::HfCatalogClient().ListTree(accountId, repository, revision), 0);
+    } catch (const std::exception& e) {
+        return WriteResult(Json{{"error", e.what()}, {"token_exposed", false}}, 2);
+    }
+}
+
+int DownloadHfFile(const fs::path& managerRoot, const std::wstring& accountId,
+                   const std::string& repository, const std::string& repositoryPath,
+                   const std::string& category, const std::string& revision) {
+    try {
+        return WriteResult(maya_broker::HfDownloader().DownloadSelectedFile(
+            managerRoot, accountId, repository, revision, repositoryPath, category), 0);
+    } catch (const std::exception& e) {
+        return WriteResult(Json{{"error", e.what()}, {"token_exposed", false}}, 2);
+    }
+}
+
+int ListMcpTools() {
+    return WriteResult(Json{{"tools", Json::array({maya_broker::MediaCatalogToolDefinition(),
+        maya_broker::MediaGenerationToolDefinition()})}}, 0);
+}
+
+int ListGallery(const fs::path& managerRoot) {
+    try {
+        const auto gallery = managerRoot / L"Broker" / L"gallery";
+        return WriteResult(Json{{"artifacts", maya_broker::MediaArtifactStore(gallery).List()}}, 0);
+    } catch (const std::exception& e) {
+        return WriteResult(Json{{"error", e.what()}}, 2);
+    }
+}
+
+int ListMediaRoots(const fs::path& managerRoot) {
+    try {
+        Json roots = Json::array();
+        for (const auto& root : maya_broker::BrokerSettingsStore().ModelRoots(managerRoot))
+            roots.push_back(Utf8(root.wstring()));
+        return WriteResult(Json{{"roots", std::move(roots)}, {"default_root", Utf8((managerRoot / L"Broker" / L"assets").wstring())}}, 0);
+    } catch (const std::exception& e) {
+        return WriteResult(Json{{"error", e.what()}}, 2);
+    }
+}
+
+int SaveMediaRoots(const fs::path& managerRoot) {
+    try {
+        std::string input((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
+        if (input.size() > 64 * 1024) throw std::runtime_error("The media folder list exceeds the Broker input limit.");
+        auto request = Json::parse(input, nullptr, false);
+        if (!request.is_object() || !request.contains("roots") || !request["roots"].is_array())
+            throw std::runtime_error("The media folder request is invalid.");
+
+        const auto defaultRoot = managerRoot / L"Broker" / L"assets";
+        std::vector<fs::path> extraRoots;
+        for (const auto& item : request["roots"]) {
+            if (!item.is_string()) throw std::runtime_error("Each media folder must be an absolute path.");
+            fs::path path(Wide(item.get<std::string>()));
+            if (SamePath(path.wstring(), defaultRoot.wstring())) continue;
+            extraRoots.push_back(std::move(path));
+        }
+        maya_broker::BrokerSettingsStore().SaveModelRoots(extraRoots);
+        Json roots = Json::array();
+        for (const auto& root : maya_broker::BrokerSettingsStore().ModelRoots(managerRoot))
+            roots.push_back(Utf8(root.wstring()));
+        return WriteResult(Json{{"saved", true}, {"roots", std::move(roots)}}, 0);
+    } catch (const std::exception& e) {
+        return WriteResult(Json{{"error", e.what()}}, 2);
+    }
+}
+
+struct BrokerHttpReply {
+    DWORD status = 0;
+    Json body = Json::object();
+};
+
+BrokerHttpReply BrokerRequest(const Configuration& config, const wchar_t* method,
+                              const wchar_t* path, const std::wstring& authorization = {}) {
+    HINTERNET session = WinHttpOpen(L"Maya Win-Manager Broker", WINHTTP_ACCESS_TYPE_NO_PROXY,
+                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) throw std::runtime_error("Windows could not open the Broker status connection.");
+    WinHttpSetTimeouts(session, 1000, 1000, 3000, 5000);
+    HINTERNET connection = WinHttpConnect(session, L"127.0.0.1", config.port, 0);
+    HINTERNET request = connection ? WinHttpOpenRequest(connection, method, path, nullptr,
+        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0) : nullptr;
+    BrokerHttpReply reply;
+    std::wstring headers = L"Accept: application/json\r\n";
+    const bool post = std::wstring_view(method) == L"POST";
+    if (post) headers += L"Content-Type: application/json\r\n";
+    if (!authorization.empty()) headers += L"Authorization: " + authorization + L"\r\n";
+    const char emptyBody[] = "{}";
+    const BOOL sent = request && WinHttpAddRequestHeaders(request, headers.c_str(),
+        static_cast<DWORD>(headers.size()), WINHTTP_ADDREQ_FLAG_ADD) &&
+        WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+            post ? const_cast<char*>(emptyBody) : WINHTTP_NO_REQUEST_DATA,
+            post ? 2 : 0, post ? 2 : 0, 0) && WinHttpReceiveResponse(request, nullptr);
+    std::string response;
+    if (sent) {
+        DWORD size = sizeof(reply.status);
+        WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &reply.status, &size, WINHTTP_NO_HEADER_INDEX);
+        char buffer[4096];
+        DWORD count = 0;
+        while (response.size() < 128 * 1024 && WinHttpReadData(request, buffer, sizeof(buffer), &count) && count)
+            response.append(buffer, count);
+    }
+    if (request) WinHttpCloseHandle(request);
+    if (connection) WinHttpCloseHandle(connection);
+    WinHttpCloseHandle(session);
+    if (!sent) return reply;
+    if (response.size() >= 128 * 1024) throw std::runtime_error("Broker returned an oversized control response.");
+    reply.body = Json::parse(response, nullptr, false);
+    if (reply.body.is_discarded()) throw std::runtime_error("Broker returned invalid control JSON.");
+    return reply;
+}
+
+int ReadBrokerStatus(const fs::path& mayaRoot, const fs::path& profile) {
+    try {
+        const Configuration config(mayaRoot, profile);
+        const auto reply = BrokerRequest(config, L"GET", L"/broker/status");
+        if (reply.status != 200 || !reply.body.is_object())
+            return WriteResult(Json{{"broker_enabled", false}, {"state", "disabled"},
+                {"status", "Maya Broker is not running."}}, 0);
+        Json result = reply.body;
+        result["broker_enabled"] = result.value("state", std::string()) != "disabled" &&
+                                   result.value("state", std::string()) != "failed";
+        result["status"] = result["broker_enabled"].get<bool>()
+            ? "Maya Broker is " + result.value("state", std::string("starting")) + "."
+            : "Maya Broker is not running.";
+        return WriteResult(result, 0);
+    } catch (const std::exception& e) {
+        return WriteResult(Json{{"broker_enabled", false}, {"state", "disabled"},
+            {"status", "Maya Broker is not running."}, {"detail", e.what()}}, 0);
+    }
+}
+
+int StopBroker(const fs::path& mayaRoot, const fs::path& profile) {
+    try {
+        const Configuration config(mayaRoot, profile);
+        auto current = BrokerRequest(config, L"GET", L"/broker/status");
+        if (current.status != 200 || !current.body.is_object())
+            return WriteResult(Json{{"broker_enabled", false}, {"state", "disabled"},
+                {"status", "Maya Broker is not running."}}, 0);
+        if (current.body.value("media_lease", false))
+            throw std::runtime_error("A media job is still active. Broker was left running; retry after it finishes.");
+        const bool mayaWasRunning = current.body.value("maya_was_running_before_broker", true);
+        auto key = maya_broker::BrokerAccessKeyStore().Ensure();
+        const auto stop = BrokerRequest(config, L"POST", L"/broker/control/stop", L"Bearer " + key.Get());
+        if (stop.status != 202)
+            throw std::runtime_error(stop.body.value("error", std::string("Broker rejected the stop request.")));
+
+        const ULONGLONG deadline = GetTickCount64() + 15ULL * 60 * 1000;
+        bool brokerStopped = false;
+        while (GetTickCount64() < deadline) {
+            try {
+                const auto status = BrokerRequest(config, L"GET", L"/broker/status");
+                if (status.status != 200) { brokerStopped = true; break; }
+            } catch (...) { brokerStopped = true; break; }
+            Sleep(500);
+        }
+        if (!brokerStopped) throw std::runtime_error("Broker has not returned Maya to its previous state yet.");
+
+        InitializeCOM();
+        bool mayaReady = false;
+        try {
+            MayaRuntime runtime(mayaRoot, config.port, profile);
+            if (mayaWasRunning) {
+                const ULONGLONG mayaDeadline = GetTickCount64() + 15ULL * 60 * 1000;
+                while (GetTickCount64() < mayaDeadline && !runtime.Ready()) Sleep(500);
+                mayaReady = runtime.Ready();
+            } else {
+                mayaReady = runtime.Owned().empty();
+            }
+            CoUninitialize();
+        } catch (...) { CoUninitialize(); throw; }
+        if (!mayaReady) throw std::runtime_error("Broker stopped, but Maya did not return to its previous running state.");
+        return WriteResult(Json{{"broker_enabled", false}, {"state", "disabled"},
+            {"maya_restored", mayaWasRunning}, {"status", mayaWasRunning
+                ? "Broker stopped; Maya is back on its configured address."
+                : "Broker stopped; Maya remains stopped as it was before Broker was enabled."}}, 0);
+    } catch (const std::exception& e) {
+        return WriteResult(Json{{"broker_enabled", true}, {"status", e.what()}}, 2);
+    }
+}
+
+int RunService(const fs::path& mayaRoot, const fs::path& managerRoot, const fs::path& profile) {
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\MayaXS.WinManager.MayaBroker");
+    if (!mutex) return WriteResult(Json{{"error", "Windows could not create the Broker single-instance lock."}}, 2);
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(mutex);
+        return WriteResult(Json{{"error", "A Maya Broker instance is already running."}}, 3);
+    }
+    try {
+        maya_broker::MayaBrokerService service(mayaRoot, managerRoot, profile);
+        service.Run();
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+        return 0;
+    } catch (const std::exception& e) {
+        try {
+            const auto logDirectory = managerRoot / L"Broker" / L"logs";
+            fs::create_directories(logDirectory);
+            std::ofstream log(logDirectory / L"latest.log", std::ios::binary | std::ios::trunc);
+            if (log) log << "Maya Broker startup/runtime error: " << e.what() << "\r\n";
+        } catch (...) {}
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+        return WriteResult(Json{{"error", e.what()}}, 2);
+    } catch (...) {
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+        return WriteResult(Json{{"error", "Maya Broker stopped after an unknown error."}}, 2);
+    }
+}
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc == 2 && std::wstring_view(argv[1]) == L"--version")
+        return WriteResult(Json{{"name", "Maya Broker"}, {"version", BrokerVersion}, {"architecture", "x64"}}, 0);
+    if (argc == 3 && std::wstring_view(argv[1]) == L"--mcp-stdio") {
+        wchar_t* end = nullptr;
+        const unsigned long value = std::wcstoul(argv[2], &end, 10);
+        if (!end || *end || value < 1 || value > 65535) return 64;
+        return maya_broker::RunMcpStdio(static_cast<unsigned short>(value));
+    }
+    if (argc == 2 && std::wstring_view(argv[1]) == L"--hf-accounts")
+        return ListHfAccounts();
+    if (argc == 2 && std::wstring_view(argv[1]) == L"--broker-access-key")
+        return CopyBrokerAccessKey();
+    if (argc == 4 && std::wstring_view(argv[1]) == L"--hf-account-add")
+        return SaveHfAccount(argv[2], argv[3]);
+    if (argc == 3 && std::wstring_view(argv[1]) == L"--hf-account-remove")
+        return RemoveHfAccount(argv[2]);
+    if (argc == 2 && std::wstring_view(argv[1]) == L"--mcp-tools")
+        return ListMcpTools();
+    if (argc == 3 && std::wstring_view(argv[1]) == L"--gallery-list")
+        return ListGallery(fs::path(argv[2]));
+    if (argc == 3 && std::wstring_view(argv[1]) == L"--media-roots")
+        return ListMediaRoots(fs::path(argv[2]));
+    if (argc == 3 && std::wstring_view(argv[1]) == L"--media-roots-save")
+        return SaveMediaRoots(fs::path(argv[2]));
+    if ((argc == 4 || argc == 5) && std::wstring_view(argv[1]) == L"--hf-tree")
+        return ListHfTree(argv[2], Utf8(argv[3]), argc == 5 ? Utf8(argv[4]) : "main");
+    if ((argc == 7 || argc == 8) && std::wstring_view(argv[1]) == L"--hf-download")
+        return DownloadHfFile(fs::path(argv[2]), argv[3], Utf8(argv[4]), Utf8(argv[5]),
+                              Utf8(argv[6]), argc == 8 ? Utf8(argv[7]) : "main");
+    if (argc == 4 && std::wstring_view(argv[1]) == L"--preflight")
+        return Preflight(fs::path(argv[2]), fs::path(argv[3]));
+    if (argc == 4 && std::wstring_view(argv[1]) == L"--broker-status")
+        return ReadBrokerStatus(fs::path(argv[2]), fs::path(argv[3]));
+    if (argc == 4 && std::wstring_view(argv[1]) == L"--broker-stop")
+        return StopBroker(fs::path(argv[2]), fs::path(argv[3]));
+    if (argc == 5 && std::wstring_view(argv[1]) == L"--serve")
+        return RunService(fs::path(argv[2]), fs::path(argv[3]), fs::path(argv[4]));
+    return WriteResult(Json{{"error", "Use --version, --mcp-stdio <Broker-port>, --mcp-tools, --gallery-list <Win-Manager-root>, --media-roots <Win-Manager-root>, --media-roots-save <Win-Manager-root> (JSON from stdin), --broker-access-key, --hf-accounts, --hf-account-add <alias> <label> (token from stdin), --hf-account-remove <alias>, --hf-tree <account-alias> <owner/model> [revision], --hf-download <Win-Manager-root> <account-alias> <owner/model> <repository-path> <category> [revision], --preflight <Maya-XS-root> <profile>, --broker-status <Maya-XS-root> <profile>, --broker-stop <Maya-XS-root> <profile>, or --serve <Maya-XS-root> <Win-Manager-root> <profile>"}}, 64);
+}

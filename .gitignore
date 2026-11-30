@@ -7,6 +7,14 @@
 /memory-gates/
 /native-backups/
 /win64/
+/Broker/build/
+/Broker/bin/
+/Broker/build-cache/
+/Broker/logs/
+/Broker/gallery/
+/Broker/assets/
+/Broker/slots/
+/Broker/runtime/
 
 # Local compiler scratch and diagnostics.
 .build-*/

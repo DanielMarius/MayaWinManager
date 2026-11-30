@@ -100,10 +100,18 @@ void InitializeCOM() {
         RPC_C_IMP_LEVEL_IMPERSONATE,nullptr,EOAC_NONE,nullptr);
     if (hr!=RPC_E_TOO_LATE) Check(hr);
 }
-MayaRuntime::MayaRuntime(fs::path directory,unsigned short port,fs::path profile)
-    : root(std::move(directory)),configPath(profile.is_absolute()?std::move(profile):root/profile),port(port) {
-    Configuration config(root,configPath); host=config.ConnectHost();
+MayaRuntime::MayaRuntime(fs::path directory,unsigned short port,fs::path profile,std::wstring loopbackHostOverride,
+    fs::path mcpConfig)
+    : root(std::move(directory)),configPath(profile.is_absolute()?std::move(profile):root/profile),port(port),
+      mcpConfigPath(std::move(mcpConfig)) {
+    Configuration config(root,configPath);
+    if(!loopbackHostOverride.empty() && loopbackHostOverride!=L"127.0.0.1")
+        throw std::runtime_error("A Maya runtime host override must be loopback.");
+    if(loopbackHostOverride.empty()) { listenHost=config.host; host=config.ConnectHost(); }
+    else { listenHost=std::move(loopbackHostOverride); host=listenHost; }
     if(this->port==65535) this->port=config.port;
+    if(!mcpConfigPath.empty() && !fs::is_regular_file(mcpConfigPath))
+        throw std::runtime_error("Maya Broker's MCP config is missing or is not a regular file.");
     std::wifstream file(root/L".venv"/L"pyvenv.cfg"); std::wstring line;
     while (std::getline(file,line)) if (line.rfind(L"home = ",0)==0) {
         if (!line.empty() && line.back()==L'\r') line.pop_back();
@@ -151,6 +159,7 @@ bool MayaRuntime::Ready() {
 }
 std::wstring MayaRuntime::Start() {
     if(!Owned().empty()) return Ready() ? L"Maya is running." : L"Maya is already starting.";
+    if(parentPipe!=INVALID_HANDLE_VALUE) { CloseHandle(parentPipe); parentPipe=INVALID_HANDLE_VALUE; }
     for(auto& p:Snapshot()) if(SamePath(p.exe,(root/L"build"/L"maya-ds4.exe").wstring()))
         throw std::runtime_error("A Maya engine exists without a verified server. Inspect it before starting another.");
     if(PortBusy(port)) throw std::runtime_error("The configured port belongs to another process. It was left untouched.");
@@ -158,7 +167,18 @@ std::wstring MayaRuntime::Start() {
     const auto launcher=root/L"maya.py";
     if(!fs::exists(pythonExe) || !fs::exists(launcher)) throw std::runtime_error("Maya's private Python launcher is missing.");
     Configuration config(root,configPath);
-    std::wstring command=L"\""+pythonExe.wstring()+L"\" -u \""+launcher.wstring()+L"\" --config \""+configPath.wstring()+L"\" --host \""+config.host+L"\" --port "+std::to_wstring(port);
+    auto quote=[](const fs::path& path) { return L"\""+path.wstring()+L"\""; };
+    std::wstring command;
+    if(mcpConfigPath.empty()) {
+        command=L"\""+pythonExe.wstring()+L"\" -u \""+launcher.wstring()+L"\" --config \""+
+            configPath.wstring()+L"\" --host \""+listenHost+L"\" --port "+std::to_wstring(port);
+    } else {
+        const auto server= root/L"serve"/L"server.py";
+        if(!fs::is_regular_file(server)) throw std::runtime_error("Maya's API server script is missing.");
+        command=quote(pythonExe)+L" -u "+quote(server)+L" --engine maya --config "+quote(configPath)+
+            L" --host "+quote(listenHost)+L" --port "+std::to_wstring(port)+L" --mcp-config "+quote(mcpConfigPath)+
+            L" --parent-pipe";
+    }
     const auto compilerTemp=root/L"build"/L"manager-compiler-tmp";
     std::error_code tempError;
     fs::create_directories(compilerTemp,tempError);
@@ -168,20 +188,77 @@ std::wstring MayaRuntime::Start() {
     SetEnvironmentVariableW(L"PYTHONIOENCODING",L"utf-8");
     STARTUPINFOW startup{}; startup.cb=sizeof(startup); startup.dwFlags=STARTF_USESHOWWINDOW; startup.wShowWindow=SW_HIDE;
     PROCESS_INFORMATION process{};
-    if(!CreateProcessW(pythonExe.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,root.c_str(),&startup,&process))
-        throw std::runtime_error("Windows could not start Maya (CreateProcess error "+std::to_string(GetLastError())+").");
+    if(mcpConfigPath.empty()) {
+        if(!CreateProcessW(pythonExe.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,root.c_str(),&startup,&process))
+            throw std::runtime_error("Windows could not start Maya (CreateProcess error "+std::to_string(GetLastError())+").");
+    } else {
+        SECURITY_ATTRIBUTES inherit{sizeof(inherit),nullptr,TRUE};
+        HANDLE childInput=INVALID_HANDLE_VALUE, parentInput=INVALID_HANDLE_VALUE;
+        if(!CreatePipe(&childInput,&parentInput,&inherit,0))
+            throw std::runtime_error("Windows could not create Maya's private parent pipe.");
+        if(!SetHandleInformation(parentInput,HANDLE_FLAG_INHERIT,0)) {
+            CloseHandle(childInput); CloseHandle(parentInput);
+            throw std::runtime_error("Windows could not protect Maya's parent pipe.");
+        }
+        HANDLE nullOutput=CreateFileW(L"NUL",GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,&inherit,
+            OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(nullOutput==INVALID_HANDLE_VALUE) {
+            CloseHandle(childInput); CloseHandle(parentInput);
+            throw std::runtime_error("Windows could not open a hidden output handle for Maya.");
+        }
+        SIZE_T attributeBytes=0;
+        InitializeProcThreadAttributeList(nullptr,1,0,&attributeBytes);
+        std::vector<unsigned char> attributeStorage(attributeBytes);
+        auto* attributes=reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(attributeStorage.data());
+        if(!InitializeProcThreadAttributeList(attributes,1,0,&attributeBytes)) {
+            CloseHandle(childInput); CloseHandle(parentInput); CloseHandle(nullOutput);
+            throw std::runtime_error("Windows could not prepare Maya's private launch handles.");
+        }
+        HANDLE inheritedHandles[]{childInput,nullOutput};
+        const BOOL updated=UpdateProcThreadAttribute(attributes,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            inheritedHandles,sizeof(inheritedHandles),nullptr,nullptr);
+        STARTUPINFOEXW extended{};
+        extended.StartupInfo.cb=sizeof(extended);
+        extended.StartupInfo.dwFlags=STARTF_USESHOWWINDOW|STARTF_USESTDHANDLES;
+        extended.StartupInfo.wShowWindow=SW_HIDE;
+        extended.StartupInfo.hStdInput=childInput;
+        extended.StartupInfo.hStdOutput=nullOutput;
+        extended.StartupInfo.hStdError=nullOutput;
+        extended.lpAttributeList=attributes;
+        const BOOL started=updated && CreateProcessW(pythonExe.c_str(),command.data(),nullptr,nullptr,TRUE,
+            CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT,nullptr,root.c_str(),
+            reinterpret_cast<LPSTARTUPINFOW>(&extended),&process);
+        const DWORD startError=started?ERROR_SUCCESS:GetLastError();
+        DeleteProcThreadAttributeList(attributes);
+        CloseHandle(childInput); CloseHandle(nullOutput);
+        if(!started) {
+            CloseHandle(parentInput);
+            throw std::runtime_error("Windows could not start Maya's Broker-owned API server (CreateProcess error "+
+                std::to_string(startError)+").");
+        }
+        parentPipe=parentInput;
+    }
     CloseHandle(process.hThread); CloseHandle(process.hProcess);
     return L"Maya is starting hidden. Allow 1-2 minutes to load.";
 }
 std::wstring MayaRuntime::Stop() {
-    auto owned=Owned(); if(owned.empty()) return L"Maya is not running.";
+    auto owned=Owned();
+    if(owned.empty()) {
+        if(parentPipe!=INVALID_HANDLE_VALUE) { CloseHandle(parentPipe); parentPipe=INVALID_HANDLE_VALUE; }
+        return L"Maya is not running.";
+    }
     if(owned.size()>MAXIMUM_WAIT_OBJECTS) throw std::runtime_error("Unexpected Maya process count; nothing was stopped.");
     std::vector<std::unique_ptr<Held>> handles;
     for(auto& p:owned) { auto h=std::make_unique<Held>(); h->process=p; h->handle=Verify(p); handles.push_back(std::move(h)); }
     // Hold verified handles before stopping anything; PID reuse cannot redirect a stop.
+    std::vector<HANDLE> wait; for(auto& h:handles) wait.push_back(h->handle);
+    if(parentPipe!=INVALID_HANDLE_VALUE) {
+        CloseHandle(parentPipe); parentPipe=INVALID_HANDLE_VALUE;
+        if(WaitForMultipleObjects(static_cast<DWORD>(wait.size()),wait.data(),TRUE,150000)==WAIT_OBJECT_0)
+            return L"Maya stopped gracefully.";
+    }
     for(auto& h:handles) if(h->process.server && WaitForSingleObject(h->handle,0)==WAIT_TIMEOUT)
         if(!TerminateProcess(h->handle,0)) throw std::runtime_error("Windows could not stop the Maya server.");
-    std::vector<HANDLE> wait; for(auto& h:handles) wait.push_back(h->handle);
     WaitForMultipleObjects(static_cast<DWORD>(wait.size()),wait.data(),TRUE,8000);
     for(auto& h:handles) if(WaitForSingleObject(h->handle,0)==WAIT_TIMEOUT)
         if(!TerminateProcess(h->handle,0)) throw std::runtime_error("Windows could not stop a verified Maya child.");

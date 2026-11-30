@@ -1,6 +1,6 @@
 # Maya Win-Manager
 
-**Version:** 0.0.1
+**Version:** 0.0.2
 
 **Maintainer:** DanielMarius
 
@@ -12,7 +12,7 @@ Maya Win-Manager is a native C++17, Win32 x64 desktop application for operating 
 
 ## Run
 
-Keep MayaNative.exe and MayaManagerWorker.exe together in the v0.0.1 folder. Double-click v0.0.1\MayaNative.exe from this repository. Windows requests administrator approval because the app manifest requires elevation.
+Keep MayaNative.exe and MayaManagerWorker.exe together in the v0.0.2 folder. Double-click v0.0.2\MayaNative.exe from this repository. Windows requests administrator approval because the app manifest requires elevation.
 
 The Manager searches parent directories for the Maya-XS root markers maya.py and serve\web. It reads installed model profiles from that root. Keep the Worker beside the Manager executable; the Manager starts it as a hidden helper for engine lifecycle and update operations.
 
@@ -34,6 +34,8 @@ From PowerShell in this folder, run:
 
 The build compiles the native Manager and Worker with the static MSVC runtime, embeds the Maya and DeepSeek icons, embeds administrator and version metadata, checks that both outputs are x64, and writes the executables to the version folder named by VERSION. Compiler scratch is temporary. If replacing existing executables, the script first makes and verifies timestamped backups.
 
+Pass the -KeepBuildScratch switch to retain compiler diagnostics instead of removing the scratch directory.
+
 The one vendored build dependency is nlohmann/json 3.12.0, included under src/third_party/nlohmann with its MIT license. The executable uses Windows system libraries; it does not bundle Python, model weights, CUDA, a browser, or third-party DLLs.
 
 ## What it does
@@ -41,6 +43,7 @@ The one vendored build dependency is nlohmann/json 3.12.0, included under src/th
 - Native Chat, Monitor, Models, Settings, Savings, Connect Your Tools, About, and update pages.
 - Maya profile selection, server controls, model switching, status and update preflight.
 - Streaming responses, reasoning display, image attachments, and request monitoring.
+- Optional Maya-only C++ Broker controls, Hugging Face media assets, an artifact gallery, and gallery-to-Chat attachments.
 - Windows startup and compact-controller options.
 - A companion Worker for Maya engine operations.
 
@@ -56,11 +59,11 @@ Maya’s own web app and its engine implementation remain in the Maya-XS reposit
 
 ## Development branches
 
-Work on dev. Do not push to main until the executable-signing path has been resolved and verified.
+Work on dev. Release commits are published to both dev and main on GitHub and Gitea.
 
 ## Code signing policy
 
-The v0.0.1 development binaries are currently **unsigned**. No signing key, certificate, or signing token belongs in this repository.
+The v0.0.2 binaries are **not Authenticode-signed**. GPG-signed Git commits and tags do not sign Windows executables. No signing key, certificate, or signing token belongs in this repository.
 
 We are evaluating SignPath Foundation’s free open-source program. Its published conditions include an OSI-approved license, active maintenance, a published release, documented functionality, source-verifiable builds, MFA for repository and SignPath accounts, defined author/reviewer/approver roles, and manual approval for each signing request. Its GitHub trusted-build integration requires a GitHub-hosted Actions workflow. If accepted, the signing policy and publisher wording will be updated before a signed release. The Foundation’s certificate identifies SignPath Foundation as publisher, not DanielMarius.
 

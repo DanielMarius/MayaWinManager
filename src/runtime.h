@@ -9,7 +9,8 @@ void InitializeCOM();
 class MayaRuntime {
 public:
     explicit MayaRuntime(std::filesystem::path directory, unsigned short port = 65535,
-        std::filesystem::path profile=L"maya-ds4.json");
+        std::filesystem::path profile=L"maya-ds4.json", std::wstring loopbackHostOverride={},
+        std::filesystem::path mcpConfig={});
     std::vector<Process> Owned();
     std::wstring Start();
     std::wstring Stop();
@@ -23,4 +24,7 @@ private:
     std::wstring python;
     unsigned short port;
     std::wstring host;
+    std::wstring listenHost;
+    std::filesystem::path mcpConfigPath;
+    HANDLE parentPipe = INVALID_HANDLE_VALUE;
 };

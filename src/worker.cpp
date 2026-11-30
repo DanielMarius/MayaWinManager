@@ -3,6 +3,7 @@
 #include "native/update_preflight.h"
 #include "native/update_preserve.h"
 #include "native/github_repo.h"
+#include "native/broker_process.h"
 #include <winhttp.h>
 #include <iostream>
 #include <thread>
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <iterator>
 #include <cctype>
 #ifdef MAYA_WORKER_INSTALL_LAUNCH_TEST
 extern "C" HINSTANCE WINAPI MayaWorkerInstallLaunchTestShellExecute(HWND, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, INT);
@@ -233,16 +235,264 @@ std::string FreshCheck(const std::filesystem::path& root) {
     return report+"\r\nFresh-install prerequisites: "+std::string(ready?"PASS":"BLOCKED")+
         "\r\nMaya setup will create the private .venv and ask about model download.";
 }
-std::pair<DWORD,std::string> RunHidden(const std::filesystem::path& exe,const std::wstring& args,const std::filesystem::path& cwd,DWORD timeout) {
-    SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};HANDLE rd=nullptr,wr=nullptr;if(!CreatePipe(&rd,&wr,&sa,0)||!SetHandleInformation(rd,HANDLE_FLAG_INHERIT,0))throw std::runtime_error("Cannot create updater output pipe.");
-    HANDLE nul=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,nullptr);STARTUPINFOW si{sizeof(si)};si.dwFlags=STARTF_USESTDHANDLES|STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;si.hStdOutput=wr;si.hStdError=wr;si.hStdInput=nul;
-    PROCESS_INFORMATION pi{};std::wstring cmd=Quote(exe.wstring())+L" "+args;BOOL ok=CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,cwd.c_str(),&si,&pi);CloseHandle(wr);if(nul!=INVALID_HANDLE_VALUE)CloseHandle(nul);if(!ok){CloseHandle(rd);throw std::runtime_error("Could not start the Maya updater command.");}
-    std::string out;ULONGLONG end=GetTickCount64()+timeout;char b[4096];while(WaitForSingleObject(pi.hProcess,50)!=WAIT_OBJECT_0&&GetTickCount64()<end){DWORD n=0;if(PeekNamedPipe(rd,nullptr,0,nullptr,&n,nullptr)&&n){DWORD got=0;if(ReadFile(rd,b,std::min<DWORD>(n,sizeof(b)),&got,nullptr)&&got&&out.size()<65536)out.append(b,std::min<size_t>(got,65536-out.size()));}}
+std::pair<DWORD,std::string> RunHidden(const std::filesystem::path& exe,const std::wstring& args,
+    const std::filesystem::path& cwd,DWORD timeout,const std::string& input={},size_t outputLimit=65536) {
+    SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
+    HANDLE rd=nullptr,wr=nullptr,inputRead=nullptr,inputWrite=nullptr,nul=INVALID_HANDLE_VALUE;
+    auto close=[&]{if(rd)CloseHandle(rd);if(wr)CloseHandle(wr);if(inputRead)CloseHandle(inputRead);if(inputWrite)CloseHandle(inputWrite);if(nul!=INVALID_HANDLE_VALUE)CloseHandle(nul);};
+    if(!CreatePipe(&rd,&wr,&sa,0)||!SetHandleInformation(rd,HANDLE_FLAG_INHERIT,0))throw std::runtime_error("Cannot create updater output pipe.");
+    if(input.empty()) nul=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,nullptr);
+    else if(input.size()>131072||!CreatePipe(&inputRead,&inputWrite,&sa,0)||!SetHandleInformation(inputWrite,HANDLE_FLAG_INHERIT,0)){
+        close();throw std::runtime_error("Cannot create the secure updater input pipe.");
+    }
+    if(input.empty()&&nul==INVALID_HANDLE_VALUE){close();throw std::runtime_error("Cannot open the hidden command input.");}
+    STARTUPINFOW si{sizeof(si)};si.dwFlags=STARTF_USESTDHANDLES|STARTF_USESHOWWINDOW;si.wShowWindow=SW_HIDE;
+    si.hStdOutput=wr;si.hStdError=wr;si.hStdInput=input.empty()?nul:inputRead;
+    PROCESS_INFORMATION pi{};std::wstring cmd=Quote(exe.wstring())+L" "+args;
+    BOOL ok=CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,cwd.c_str(),&si,&pi);
+    if(wr){CloseHandle(wr);wr=nullptr;}
+    if(inputRead){CloseHandle(inputRead);inputRead=nullptr;}
+    if(!ok){close();throw std::runtime_error("Could not start the Maya updater command.");}
+    std::string out;
+    auto appendOutput=[&](const char* data,DWORD bytes){
+        if(static_cast<size_t>(bytes)>outputLimit-out.size()){
+            TerminateProcess(pi.hProcess,ERROR_BUFFER_OVERFLOW);WaitForSingleObject(pi.hProcess,5000);
+            if(pi.hThread){CloseHandle(pi.hThread);pi.hThread=nullptr;}
+            if(pi.hProcess){CloseHandle(pi.hProcess);pi.hProcess=nullptr;}
+            close();
+            throw std::runtime_error("Hidden command exceeded its configured output limit.");
+        }
+        out.append(data,bytes);
+    };
+    if(inputWrite){size_t offset=0;while(offset<input.size()){DWORD sent=0;const DWORD chunk=static_cast<DWORD>(std::min<size_t>(input.size()-offset,32768));if(!WriteFile(inputWrite,input.data()+offset,chunk,&sent,nullptr)||!sent){CloseHandle(inputWrite);inputWrite=nullptr;TerminateProcess(pi.hProcess,1);WaitForSingleObject(pi.hProcess,1000);CloseHandle(pi.hThread);CloseHandle(pi.hProcess);close();throw std::runtime_error("Could not send the secure updater input.");}offset+=sent;}CloseHandle(inputWrite);inputWrite=nullptr;}
+    ULONGLONG end=GetTickCount64()+timeout;char b[4096];
+    while(WaitForSingleObject(pi.hProcess,50)!=WAIT_OBJECT_0&&GetTickCount64()<end){DWORD n=0;if(PeekNamedPipe(rd,nullptr,0,nullptr,&n,nullptr)&&n){DWORD got=0;if(ReadFile(rd,b,std::min<DWORD>(n,sizeof(b)),&got,nullptr)&&got)appendOutput(b,got);}}
     DWORD code=1;
-    if(WaitForSingleObject(pi.hProcess,0)==WAIT_OBJECT_0){DWORD n=0;while(PeekNamedPipe(rd,nullptr,0,nullptr,&n,nullptr)&&n){DWORD got=0;if(!ReadFile(rd,b,std::min<DWORD>(n,sizeof(b)),&got,nullptr)||!got)break;if(out.size()<65536)out.append(b,std::min<size_t>(got,65536-out.size()));}GetExitCodeProcess(pi.hProcess,&code);}
+    if(WaitForSingleObject(pi.hProcess,0)==WAIT_OBJECT_0){DWORD n=0;while(PeekNamedPipe(rd,nullptr,0,nullptr,&n,nullptr)&&n){DWORD got=0;if(!ReadFile(rd,b,std::min<DWORD>(n,sizeof(b)),&got,nullptr)||!got)break;appendOutput(b,got);}GetExitCodeProcess(pi.hProcess,&code);}
     else {TerminateProcess(pi.hProcess,ERROR_TIMEOUT);WaitForSingleObject(pi.hProcess,5000);code=ERROR_TIMEOUT;}
-    CloseHandle(pi.hThread);CloseHandle(pi.hProcess);CloseHandle(rd);return {code,out};
+    CloseHandle(pi.hThread);CloseHandle(pi.hProcess);close();return {code,out};
 }
+
+std::filesystem::path FindExecutable(const wchar_t* name) {
+    std::array<wchar_t,32768> path{};
+    const DWORD count=SearchPathW(nullptr,name,nullptr,static_cast<DWORD>(path.size()),path.data(),nullptr);
+    if(!count||count>=path.size())throw std::runtime_error("Required Windows command was not found: "+Utf8(name));
+    return path.data();
+}
+
+std::filesystem::path BrokerExecutable(const std::filesystem::path& managerRoot) {
+    const auto exe=managerRoot/L"Broker"/L"build"/L"MayaBroker.exe";
+    if(!std::filesystem::is_regular_file(exe))throw std::runtime_error("The native Maya Broker has not been compiled yet.");
+    return exe;
+}
+
+Json RunBrokerCommand(const std::filesystem::path& managerRoot,const std::wstring& args,
+    DWORD timeout=120000,const std::string& input={}) {
+    const auto exe=BrokerExecutable(managerRoot);
+    const size_t outputLimit=args.find(L"--hf-tree")!=std::wstring::npos?16*1024*1024:65536;
+    auto run=RunHidden(exe,args,managerRoot,timeout,input,outputLimit);
+    auto parsed=Json::parse(run.second,nullptr,false);
+    if(args.find(L"--broker-access-key")!=std::wstring::npos && !run.second.empty())
+        SecureZeroMemory(run.second.data(),run.second.size());
+    if(run.first!=0) {
+        const auto detail=parsed.is_object()?parsed.value("error",std::string()):std::string();
+        throw std::runtime_error(detail.empty()?"Maya Broker command failed: "+run.second:detail);
+    }
+    if(!parsed.is_object())throw std::runtime_error("Maya Broker returned invalid JSON.");
+    return parsed;
+}
+
+std::pair<DWORD,std::string> RunPowerShellFile(const std::filesystem::path& script,
+    const std::wstring& extraArgs,const std::filesystem::path& cwd,DWORD timeout) {
+    const auto powershell=FindExecutable(L"powershell.exe");
+    const auto args=L"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "+
+        Quote(script.wstring())+(extraArgs.empty()?L"":L" "+extraArgs);
+    return RunHidden(powershell,args,cwd,timeout);
+}
+
+Json BrokerPreflight(const std::filesystem::path& mayaRoot,const std::filesystem::path& profile,
+    const Configuration& config) {
+    const auto managerRoot=mayaRoot/L"WinManager";
+    Json report={{"ready",false},{"maya_api_address",Utf8(config.Address())},
+        {"checks",Json::array()},{"scope","read-only local checks and Maya status; no processes or configuration were changed"}};
+    auto add=[&](const std::string& name,bool passed,const std::string& detail){
+        report["checks"].push_back(Json{{"name",name},{"passed",passed},{"detail",detail}});
+    };
+    const bool mayaFiles=std::filesystem::is_regular_file(mayaRoot/L"maya.py")&&
+        std::filesystem::is_directory(mayaRoot/L"serve"/L"web");
+    add("Maya installation",mayaFiles,mayaFiles?"Maya-XS files found":"Maya-XS installation files are missing");
+    const bool privatePython=std::filesystem::is_regular_file(mayaRoot/L".venv"/L"Scripts"/L"python.exe");
+    add("Maya private runtime",privatePython,privatePython?"Existing Maya .venv found":"Maya .venv is missing; Broker will not install or alter it");
+    const auto health=Health(config);
+    if(!HealthHasModel(health))
+        add("Maya workload",true,"Maya does not report a loaded model; Broker will verify process ownership before changing anything");
+    else {
+        const auto server=ServerStatus(config);
+        const bool idle=server.contains("busy")&&server["busy"].is_boolean()&&!server["busy"].get<bool>()&&
+            server.contains("queued")&&server["queued"].is_number_integer()&&server["queued"].get<int64_t>()==0;
+        add("Maya workload",idle,idle?"Maya reports idle with no queued requests":"Maya is busy, queued, or its idle state cannot be verified");
+    }
+    const auto buildScript=managerRoot/L"Broker"/L"build.ps1";
+    const auto mediaScript=managerRoot/L"Broker"/L"build-media.ps1";
+    const bool scripts=std::filesystem::is_regular_file(buildScript)&&std::filesystem::is_regular_file(mediaScript);
+    add("Native source",scripts,scripts?"Broker and media build scripts found":"Broker build scripts are missing");
+    if(scripts) {
+        try {
+            auto command=RunPowerShellFile(mediaScript,L"-PreflightOnly",managerRoot,60000);
+            const bool passed=command.first==0&&command.second.find("PREFLIGHT PASS")!=std::string::npos;
+            add("CUDA media toolchain",passed,command.second.empty()?"Media build preflight returned no details":command.second);
+        } catch(const std::exception& e) { add("CUDA media toolchain",false,e.what()); }
+    }
+    report["ready"]=std::all_of(report["checks"].begin(),report["checks"].end(),[](const Json& check){return check.value("passed",false);});
+    return report;
+}
+
+void StartBrokerDetached(const std::filesystem::path& exe,const std::filesystem::path& mayaRoot,
+    const std::filesystem::path& managerRoot,const std::filesystem::path& profile) {
+    std::wstring command=Quote(exe.wstring())+L" --serve "+Quote(mayaRoot.wstring())+L" "+
+        Quote(managerRoot.wstring())+L" "+Quote(profile.wstring());
+    STARTUPINFOW startup{sizeof(startup)};startup.dwFlags=STARTF_USESHOWWINDOW;startup.wShowWindow=SW_HIDE;
+    PROCESS_INFORMATION process{};
+    if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,
+        managerRoot.c_str(),&startup,&process))
+        throw std::runtime_error("Windows could not start the hidden Maya Broker service (error "+std::to_string(GetLastError())+").");
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+}
+
+Json BrokerAction(const std::filesystem::path& mayaRoot,const std::filesystem::path& profile,
+    Json& request,const Configuration& config) {
+    const auto managerRoot=mayaRoot/L"WinManager";
+    const std::string operation=request.value("operation",std::string());
+    const auto managerText=Quote(managerRoot.wstring());
+    const auto mayaText=Quote(mayaRoot.wstring());
+    const auto profileText=Quote(profile.wstring());
+    const auto brokerPath=managerRoot/L"Broker"/L"build"/L"MayaBroker.exe";
+    if(operation=="snapshot") {
+        const bool built=std::filesystem::is_regular_file(brokerPath);
+        const bool processPresent=MayaBrokerProcessPresent();
+        Json broker{{"broker_enabled",processPresent},
+            {"state",!built?"not_built":processPresent?"unknown":"disabled"},
+            {"status",!built?"Maya Broker is not compiled yet.":processPresent
+                ?"Broker process detected; reading service status.":"Maya Broker is not running."}};
+        if(built&&processPresent) {
+            try {
+                broker=RunBrokerCommand(managerRoot,L"--broker-status "+mayaText+L" "+profileText,10000);
+                if(broker.value("state",std::string())=="disabled") {
+                    broker["broker_enabled"]=true;
+                    broker["state"]="unknown";
+                    broker["status"]="Broker process exists but its status endpoint is unavailable. Lifecycle controls remain locked.";
+                }
+            } catch(const std::exception& e) {
+                broker=Json{{"broker_enabled",true},{"state","unknown"},
+                    {"status","Broker process exists but its status could not be read. Lifecycle controls remain locked."},
+                    {"detail",e.what()}};
+            }
+        }
+        Json snapshot{{"broker",std::move(broker)}};
+        if(std::filesystem::is_regular_file(brokerPath)) {
+            snapshot["accounts"]=RunBrokerCommand(managerRoot,L"--hf-accounts",60000).value("accounts",Json::array());
+            snapshot["roots"]=RunBrokerCommand(managerRoot,L"--media-roots "+managerText,60000).value("roots",Json::array());
+            snapshot["gallery"]=RunBrokerCommand(managerRoot,L"--gallery-list "+managerText,60000).value("artifacts",Json::array());
+        } else {
+            snapshot["accounts"]=Json::array();
+            snapshot["roots"]=Json::array({Utf8((managerRoot/L"Broker"/L"assets").wstring())});
+            snapshot["gallery"]=Json::array();
+        }
+        return snapshot;
+    }
+    if(operation=="preflight") return BrokerPreflight(mayaRoot,profile,config);
+    if(operation=="enable") {
+        if(MayaBrokerProcessPresent()) {
+            return Json{{"ok",false},{"state","unknown"},
+                {"status","A Maya Broker process already owns the engine. Refresh Broker status; a second enable was refused."}};
+        }
+        auto preflight=BrokerPreflight(mayaRoot,profile,config);
+        if(!preflight.value("ready",false))return Json{{"ok",false},{"status","Preflight blocked; Maya was not changed."},{"preflight",preflight}};
+        auto build=RunPowerShellFile(managerRoot/L"Broker"/L"build.ps1",L"",managerRoot,60*60*1000);
+        if(build.first!=0)throw std::runtime_error("Native Broker compilation failed. "+build.second);
+        auto media=RunPowerShellFile(managerRoot/L"Broker"/L"build-media.ps1",L"",managerRoot,3*60*60*1000);
+        if(media.first!=0)throw std::runtime_error("CUDA media runtime compilation failed. "+media.second);
+        auto ready=RunBrokerCommand(managerRoot,L"--preflight "+mayaText+L" "+profileText,60000);
+        if(!ready.value("ready",false))throw std::runtime_error(ready.value("error",std::string("Broker installation preflight failed.")));
+        try {
+            auto status=RunBrokerCommand(managerRoot,L"--broker-status "+mayaText+L" "+profileText,10000);
+            if(status.value("state",std::string())=="ready")return Json{{"ok",true},{"status","Maya Broker is already ready."},{"broker",status}};
+        } catch(...) {}
+        StartBrokerDetached(brokerPath,mayaRoot,managerRoot,profile);
+        const ULONGLONG deadline=GetTickCount64()+15ULL*60*1000;
+        while(GetTickCount64()<deadline) {
+            if(std::filesystem::is_regular_file(managerRoot/L"Broker"/L"logs"/L"latest.log")) {
+                auto status=RunBrokerCommand(managerRoot,L"--broker-status "+mayaText+L" "+profileText,10000);
+                if(status.value("state",std::string())=="ready")return Json{{"ok",true},{"status","Maya Broker is ready; Maya is running behind its broker endpoint."},{"broker",status}};
+            }
+            Sleep(1000);
+            try {
+                auto status=RunBrokerCommand(managerRoot,L"--broker-status "+mayaText+L" "+profileText,10000);
+                if(status.value("state",std::string())=="ready")return Json{{"ok",true},{"status","Maya Broker is ready; Maya is running behind its broker endpoint."},{"broker",status}};
+            } catch(...) {}
+        }
+        return Json{{"ok",false},{"state","starting"},{"status","Broker startup is taking longer than 15 minutes. Maya Broker was left running; refresh its status before retrying."}};
+    }
+    if(operation=="status") {
+        if(!std::filesystem::is_regular_file(brokerPath))return Json{{"broker_enabled",false},{"state","not_built"},{"status","Maya Broker is not compiled yet."}};
+        return RunBrokerCommand(managerRoot,L"--broker-status "+mayaText+L" "+profileText,10000);
+    }
+    if(operation=="disable")return RunBrokerCommand(managerRoot,L"--broker-stop "+mayaText+L" "+profileText,16*60*1000);
+    if(operation=="access-key") {
+        const auto status=RunBrokerCommand(managerRoot,L"--broker-status "+mayaText+L" "+profileText,10000);
+        if(status.value("state",std::string())!="ready")throw std::runtime_error("Enable Maya Broker before copying its MCP access key.");
+        return RunBrokerCommand(managerRoot,L"--broker-access-key",60000);
+    }
+    if(operation=="accounts")return RunBrokerCommand(managerRoot,L"--hf-accounts",60000);
+    if(operation=="account-remove") {
+        const auto id=Wide(request.value("id",std::string()));
+        return RunBrokerCommand(managerRoot,L"--hf-account-remove "+Quote(id),60000);
+    }
+    if(operation=="account-add") {
+        if(!request.contains("token")||!request["token"].is_string())throw std::runtime_error("Enter a Hugging Face token.");
+        std::string token=std::move(request["token"].get_ref<std::string&>());
+        request.erase("token");
+        if(token.empty()||token.size()>4096||std::any_of(token.begin(),token.end(),[](unsigned char c){return c<0x21||c>0x7e;})){
+            if(!token.empty())SecureZeroMemory(token.data(),token.size());
+            throw std::runtime_error("Hugging Face tokens must contain only printable ASCII and be no longer than 4096 characters.");
+        }
+        const auto id=Wide(request.value("id",std::string()));
+        if(id.empty()||id.size()>64){SecureZeroMemory(token.data(),token.size());throw std::runtime_error("Choose an account label up to 64 characters.");}
+        token.push_back('\n');
+        auto saved=RunBrokerCommand(managerRoot,L"--hf-account-add "+Quote(id)+L" "+Quote(id),60000,token);
+        SecureZeroMemory(token.data(),token.size());
+        return saved;
+    }
+    if(operation=="tree") {
+        const auto id=Wide(request.value("id",std::string()));
+        const auto repo=Wide(request.value("repository",std::string()));
+        const auto revision=Wide(request.value("revision",std::string("main")));
+        return RunBrokerCommand(managerRoot,L"--hf-tree "+Quote(id)+L" "+Quote(repo)+L" "+Quote(revision),120000);
+    }
+    if(operation=="download") {
+        const auto id=Wide(request.value("id",std::string()));
+        const auto repo=Wide(request.value("repository",std::string()));
+        const auto path=Wide(request.value("path",std::string()));
+        const auto category=Wide(request.value("category",std::string()));
+        const auto revision=Wide(request.value("revision",std::string("main")));
+        return RunBrokerCommand(managerRoot,L"--hf-download "+managerText+L" "+Quote(id)+L" "+Quote(repo)+L" "+Quote(path)+L" "+Quote(category)+L" "+Quote(revision),3*60*60*1000);
+    }
+    if(operation=="media-roots")return RunBrokerCommand(managerRoot,L"--media-roots "+managerText,60000);
+    if(operation=="media-roots-save") {
+        if(!request.contains("roots")||!request["roots"].is_array())throw std::runtime_error("Media model folders are invalid.");
+        return RunBrokerCommand(managerRoot,L"--media-roots-save "+managerText,60000,request.dump());
+    }
+    if(operation=="gallery")return RunBrokerCommand(managerRoot,L"--gallery-list "+managerText,60000);
+    throw std::runtime_error("Unknown Maya Broker operation.");
+}
+
+std::string ReadBrokerInput() {
+    std::string input((std::istreambuf_iterator<char>(std::cin)),std::istreambuf_iterator<char>());
+    if(input.size()>131072)throw std::runtime_error("Broker request exceeds the input limit.");
+    return input;
+}
+
 std::filesystem::path GitPath(){std::array<wchar_t,32768> p{};DWORD n=SearchPathW(nullptr,L"git.exe",nullptr,(DWORD)p.size(),p.data(),nullptr);if(!n||n>=p.size())throw std::runtime_error("Git for Windows is required for an offline upgrade.");return p.data();}
 std::string Git(const std::filesystem::path& root,const std::wstring& args,DWORD timeout=60000){auto r=RunHidden(GitPath(),L"-C "+Quote(root.wstring())+L" "+args,root,timeout);if(r.first){const auto reason=r.first==ERROR_TIMEOUT?std::string("timed out"):"exited with code "+std::to_string(r.first);throw std::runtime_error("Git "+reason+" while running '"+Utf8(args)+"'. "+(r.second.empty()?std::string("Git returned no error text."):r.second));}return r.second;}
 std::vector<int> VersionParts(std::string v){if(!v.empty()&&(v[0]=='v'||v[0]=='V'))v.erase(0,1);std::vector<int> p;size_t n=0;while(n<v.size()){size_t e=v.find('.',n);auto s=v.substr(n,e==std::string::npos?e:e-n);if(s.empty()||s.find_first_not_of("0123456789")!=std::string::npos)return {};p.push_back(std::stoi(s));if(e==std::string::npos)break;n=e+1;}return p.size()==3?p:std::vector<int>{};}
@@ -694,7 +944,17 @@ int wmain(int argc,wchar_t** argv) {
         }
         Configuration config(root,profile);
         result["address"]=Utf8(config.Address()); result["model"]="Configured: "+Utf8(config.model);
+        if(action==L"broker") {
+            std::string input=ReadBrokerInput();
+            auto request=Json::parse(input,nullptr,false);
+            if(!input.empty())SecureZeroMemory(input.data(),input.size());
+            if(!request.is_object())throw std::runtime_error("Broker request JSON is invalid.");
+            auto broker=BrokerAction(root,profile,request,config);
+            std::cout<<broker.dump(); return 0;
+        }
         if(action==L"update-check" || action==L"update-start") {
+            if(action==L"update-start" && MayaBrokerProcessPresent())
+                throw std::runtime_error("Maya Broker owns the engine. Disable Broker from its page before updating Maya.");
             auto health=Health(config);bool online=HealthHasModel(health);
             result["online"]=online;
             if(online) {
@@ -770,6 +1030,8 @@ int wmain(int argc,wchar_t** argv) {
             std::cout<<result.dump(); return 0;
         }
         if(action!=L"status") {
+            if((action==L"start" || action==L"stop" || action==L"restart") && MayaBrokerProcessPresent())
+                throw std::runtime_error("Maya Broker owns the engine. Use the Broker page to manage its lifecycle.");
             InitializeCOM(); MayaRuntime runtime(root,65535,profile);
             if(action==L"start") message=runtime.Start();
             else if(action==L"stop") message=runtime.Stop();
@@ -813,6 +1075,9 @@ int wmain(int argc,wchar_t** argv) {
         }
         std::cout<<result.dump(); return 0;
     } catch(const std::exception& e) {
+        if(argc>1&&std::wstring_view(argv[1])==L"broker") {
+            std::cout<<Json{{"ok",false},{"error",e.what()}}.dump(); return 1;
+        }
         result["status"]=e.what(); std::cout<<result.dump(); return 1;
     }
 }

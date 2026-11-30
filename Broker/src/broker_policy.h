@@ -1,0 +1,68 @@
+#pragma once
+
+#include <string_view>
+
+namespace maya_broker {
+
+// States are deliberately explicit: a Broker must never start a media runtime
+// before Maya has confirmed its model is unloaded.
+enum class State {
+    disabled,
+    preflight,
+    starting_maya,
+    ready,
+    draining_requests,
+    unloading_maya,
+    starting_media,
+    media_running,
+    stopping_media,
+    restoring_maya,
+    stopping,
+    failed
+};
+
+constexpr bool CanTransition(State from, State to) noexcept {
+    switch (from) {
+    case State::disabled:
+        return to == State::preflight;
+    case State::preflight:
+        return to == State::starting_maya || to == State::ready || to == State::failed || to == State::disabled;
+    case State::starting_maya:
+        return to == State::ready || to == State::failed || to == State::stopping;
+    case State::ready:
+        return to == State::draining_requests || to == State::stopping || to == State::failed;
+    case State::draining_requests:
+        return to == State::unloading_maya || to == State::ready || to == State::failed;
+    case State::unloading_maya:
+        return to == State::starting_media || to == State::restoring_maya || to == State::failed;
+    case State::starting_media:
+        return to == State::media_running || to == State::stopping_media || to == State::restoring_maya || to == State::failed;
+    case State::media_running:
+        return to == State::stopping_media || to == State::failed;
+    case State::stopping_media:
+        return to == State::restoring_maya || to == State::failed;
+    case State::restoring_maya:
+        return to == State::ready || to == State::failed;
+    case State::stopping:
+        return to == State::disabled || to == State::failed;
+    case State::failed:
+        return to == State::preflight || to == State::stopping || to == State::disabled;
+    }
+    return false;
+}
+
+// While a media process owns the GPU, permit only read-only Maya status paths.
+// Requests not on this allow-list must wait at the Broker gateway, including
+// model load/unload calls, so clients cannot make Maya reload behind the lease.
+constexpr bool SafeDuringMediaLease(std::wstring_view method, std::wstring_view path) noexcept {
+    if (method != L"GET") return false;
+    return path == L"/health" || path == L"/metrics" || path == L"/status" ||
+           path == L"/api/ps" || path == L"/api/tags" || path == L"/models/sse" ||
+           path == L"/v1/models";
+}
+
+constexpr bool IsBrokerMcpPath(std::wstring_view path) noexcept {
+    return path == L"/broker/mcp";
+}
+
+} // namespace maya_broker
