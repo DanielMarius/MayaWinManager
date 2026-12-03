@@ -15,6 +15,7 @@
 #include <cwctype>
 #include <stdexcept>
 #include <shlobj.h>
+#include "runtime.h"
 #include "native/update_preflight.h"
 
 struct MayaBootstrapRelease
@@ -326,7 +327,7 @@ inline bool MayaBootstrapPathUnderProgramFiles(const std::filesystem::path &path
     if (candidate.size() < root.size()) return false;
     const auto prefix = MayaBootstrapLower(candidate.substr(0, root.size()));
     root = MayaBootstrapLower(root);
-    return prefix == root && (candidate.size() == root.size() || candidate[root.size()] == L'\\');
+    return prefix == root && candidate.size() > root.size() && candidate[root.size()] == L'\\';
 }
 
 inline bool MayaBootstrapGrantUserAccess(const std::filesystem::path &path)
@@ -366,6 +367,7 @@ inline bool MayaBootstrapGrantUserAccess(const std::filesystem::path &path)
 
 inline bool MayaBootstrapProvisionRoot(const std::filesystem::path &root)
 {
+    if (!MayaBootstrapPathUnderProgramFiles(root)) return false;
     std::error_code error;
     std::filesystem::create_directories(root, error);
     return !error && MayaBootstrapGrantUserAccess(root);
@@ -374,6 +376,7 @@ inline bool MayaBootstrapProvisionRoot(const std::filesystem::path &root)
 inline bool MayaBootstrapProvisionRootElevated(const std::filesystem::path &root,
                                                const std::filesystem::path &worker)
 {
+    if (!MayaBootstrapPathUnderProgramFiles(root)) return false;
     SHELLEXECUTEINFOW execute{sizeof(execute)};
     execute.fMask = SEE_MASK_NOCLOSEPROCESS;
     execute.lpVerb = L"runas";

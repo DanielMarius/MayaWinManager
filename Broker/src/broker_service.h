@@ -330,7 +330,7 @@ private:
             if (!fs::exists(mayaRoot_ / L"maya.py") || !fs::exists(mayaRoot_ / L"serve" / L"web"))
                 throw std::runtime_error("The selected Maya folder is not a complete Maya-XS install.");
             if (!fs::exists(profile_)) throw std::runtime_error("The selected Maya profile does not exist.");
-            if (!fs::is_regular_file(managerRoot_ / L"Broker" / L"bin" / L"sd-server.exe"))
+            if (!fs::is_regular_file(managerRoot_ / L"builds" / L"Broker" / L"bin" / L"sd-server.exe"))
                 throw std::runtime_error("The native media runtime is missing. Maya has not been changed.");
             const auto roots = BrokerSettingsStore().ModelRoots(managerRoot_);
             if (roots.empty() || roots.size() > 8)
@@ -498,7 +498,7 @@ private:
             {"kv_cache_persisted", false},
             {"kv_slot_retention_enabled", slotRetentionEnabled_},
             {"session_continuity", sessionContinuity},
-            {"media_runtime_ready", fs::is_regular_file(managerRoot_ / L"Broker" / L"bin" / L"sd-server.exe")},
+            {"media_runtime_ready", fs::is_regular_file(managerRoot_ / L"builds" / L"Broker" / L"bin" / L"sd-server.exe")},
             {"maya_private", current != State::disabled && current != State::failed}});
     }
 

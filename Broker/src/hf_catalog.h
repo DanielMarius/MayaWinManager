@@ -36,6 +36,51 @@ struct HubResponse {
 
 class HfCatalogClient {
 public:
+    Json ListModelRepositories(const std::wstring& accountId) const {
+        auto token = HfAccountStore().Read(accountId);
+        if (token.Empty())
+            throw std::runtime_error("Select a saved Hugging Face account to list its model repositories.");
+
+        Json repositories = Json::array();
+        std::set<std::wstring> visited;
+        std::string path = "/api/settings/repositories";
+        for (size_t page = 0; page < 1024 && !path.empty(); ++page) {
+            const auto response = Get(path, token.Get());
+            if (response.status == 401 || response.status == 403)
+                throw std::runtime_error("Hugging Face denied repository access. Check the selected account token.");
+            if (response.status != 200)
+                throw std::runtime_error("Hugging Face model repository listing failed (HTTP " + std::to_string(response.status) + ").");
+            if (!visited.insert(Wide(path)).second)
+                throw std::runtime_error("Hugging Face returned a repeated repository pagination link.");
+
+            const auto entries = Json::parse(response.body, nullptr, false);
+            if (!entries.is_array())
+                throw std::runtime_error("Hugging Face returned an unexpected model repository listing.");
+            for (const auto& entry : entries) {
+                if (!entry.is_object() || entry.value("type", std::string()) != "model" ||
+                    !entry.contains("id") || !entry["id"].is_string()) continue;
+                const auto id = entry["id"].get<std::string>();
+                try { ValidateRepository(id); }
+                catch (const std::exception&) { continue; }
+                Json item{{"id", id}, {"type", "model"}};
+                if (entry.contains("visibility") && entry["visibility"].is_string())
+                    item["visibility"] = entry["visibility"];
+                if (entry.contains("storage") && entry["storage"].is_number_unsigned())
+                    item["storage_bytes"] = entry["storage"];
+                else if (entry.contains("storage") && entry["storage"].is_number_integer() &&
+                         entry["storage"].get<int64_t>() >= 0)
+                    item["storage_bytes"] = entry["storage"];
+                repositories.push_back(std::move(item));
+                if (repositories.size() > 20000)
+                    throw std::runtime_error("Hugging Face model repository list exceeds the Broker safety limit.");
+            }
+            const auto nextPage = NextPagePath(response.link, L"/api/settings/repositories");
+            path = nextPage.empty() ? std::string() : Utf8(nextPage);
+        }
+        if (!path.empty()) throw std::runtime_error("Hugging Face model repository listing exceeded the page limit.");
+        return Json{{"repositories", std::move(repositories)}, {"token_exposed", false}};
+    }
+
     Json ListTree(const std::wstring& accountId, const std::string& repository,
                   const std::string& revision = "main") const {
         ValidateRepository(repository);
@@ -101,7 +146,7 @@ public:
                 files.push_back(std::move(item));
                 if (files.size() > 200000) throw std::runtime_error("Hugging Face listing exceeds the Broker safety limit.");
             }
-            const auto nextPage = NextPagePath(response.link);
+            const auto nextPage = NextPagePath(response.link, L"/api/models/");
             path = nextPage.empty() ? std::string() : Utf8(nextPage);
         }
         if (!path.empty()) throw std::runtime_error("Hugging Face repository listing exceeded the page limit.");
@@ -222,11 +267,22 @@ private:
             throw std::runtime_error("Cannot disable automatic redirects for the Hugging Face API request.");
         if (!token.empty() && std::any_of(token.begin(), token.end(), [](wchar_t c) { return c < 0x21 || c > 0x7e; }))
             throw std::runtime_error("The selected Hugging Face token is invalid.");
-        std::wstring requestHeaders = L"Accept: application/json\r\nUser-Agent: Maya-Win-Manager-Broker/0.0.1\r\n";
-        if (!token.empty()) requestHeaders += L"Authorization: Bearer " + token + L"\r\n";
-        SecretText headers(std::move(requestHeaders));
-        if (!WinHttpAddRequestHeaders(request, headers.Get().c_str(), static_cast<DWORD>(headers.Get().size()), WINHTTP_ADDREQ_FLAG_ADD) ||
-            !WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+        static constexpr std::wstring_view baseHeaders = L"Accept: application/json\r\nUser-Agent: Maya-Win-Manager-Broker/0.0.1\r\n";
+        static constexpr std::wstring_view authorizationPrefix = L"Authorization: Bearer ";
+        SecretText headers;
+        headers.Reserve(baseHeaders.size() + (token.empty() ? 0 : authorizationPrefix.size() + token.size() + 2));
+        headers.Append(baseHeaders);
+        if (!token.empty()) {
+            headers.Append(authorizationPrefix);
+            headers.Append(token);
+            headers.Append(L"\r\n");
+        }
+        const BOOL addedHeaders = WinHttpAddRequestHeaders(request, headers.Get().c_str(),
+            static_cast<DWORD>(headers.Get().size()), WINHTTP_ADDREQ_FLAG_ADD);
+        const BOOL requestSent = addedHeaders &&
+            WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+        headers.Clear();
+        if (!requestSent ||
             !WinHttpReceiveResponse(request, nullptr))
             throw std::runtime_error("Hugging Face repository request failed before returning a response.");
 
@@ -275,7 +331,7 @@ private:
         return value;
     }
 
-    static std::wstring NextPagePath(const std::wstring& link) {
+    static std::wstring NextPagePath(const std::wstring& link, std::wstring_view requiredPathPrefix) {
         auto relation = link.find(L"rel=\"next\"");
         if (relation == std::wstring::npos) relation = link.find(L"rel=next");
         if (relation == std::wstring::npos) return {};
@@ -293,7 +349,10 @@ private:
             throw std::runtime_error("Hugging Face returned a pagination link outside its HTTPS API host.");
         std::wstring path(components.lpszUrlPath, components.dwUrlPathLength);
         if (components.dwExtraInfoLength) path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
-        if (path.empty() || path.front() != L'/')
+        if (path.empty() || path.front() != L'/' || path.size() < requiredPathPrefix.size() ||
+            path.compare(0, requiredPathPrefix.size(), requiredPathPrefix.data(), requiredPathPrefix.size()) != 0 ||
+            (path.size() > requiredPathPrefix.size() && requiredPathPrefix.back() != L'/' &&
+             path[requiredPathPrefix.size()] != L'/' && path[requiredPathPrefix.size()] != L'?'))
             throw std::runtime_error("Hugging Face returned an invalid pagination path.");
         return path;
     }

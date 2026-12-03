@@ -8,13 +8,55 @@
 #include "../../src/native/sidebar_layout.h"
 #include "../../src/native/thought_display.h"
 #include "../../src/native/monitor_window_geometry.h"
+#include "../../src/native/maya_install_policy.h"
 #include "../../src/native/update_preflight.h"
+#include "../../src/native/comfy_package_policy.h"
+#include "../../src/maya_bootstrap.h"
 #include "../src/broker_stop_policy.h"
 #include <cassert>
 #include <iostream>
 
 int main()
 {
+    constexpr std::uint64_t GiB = 1024ULL * 1024ULL * 1024ULL;
+    const auto comfyNvidia = NativeEvaluateComfyPackagePreflight(
+        {true, true, 6 * GiB, {L"NVIDIA GeForce RTX 4080"}});
+    assert(comfyNvidia.ready && comfyNvidia.nvidiaDetected && !comfyNvidia.amdDetected);
+    assert(comfyNvidia.gpuSummary.find(L"NVIDIA") != std::wstring::npos);
+    const auto comfyAmd = NativeEvaluateComfyPackagePreflight(
+        {true, true, 6 * GiB, {L"AMD Radeon RX 7900"}});
+    assert(comfyAmd.ready && comfyAmd.amdDetected && !comfyAmd.nvidiaDetected);
+    const auto comfyCpu = NativeEvaluateComfyPackagePreflight({true, true, 6 * GiB, {}});
+    assert(comfyCpu.ready && comfyCpu.gpuSummary.find(L"CPU-only") != std::wstring::npos);
+    const auto comfyLowDisk = NativeEvaluateComfyPackagePreflight(
+        {true, true, 2 * GiB - 1, {L"NVIDIA GeForce RTX 4080"}});
+    assert(!comfyLowDisk.ready && comfyLowDisk.blocker.find(L"2 GiB") != std::wstring::npos);
+    const auto comfyLegacyWindows = NativeEvaluateComfyPackagePreflight(
+        {true, false, 6 * GiB, {L"NVIDIA GeForce RTX 4080"}});
+    assert(!comfyLegacyWindows.ready && comfyLegacyWindows.blocker.find(L"Windows 10") != std::wstring::npos);
+    const auto comfy32Bit = NativeEvaluateComfyPackagePreflight(
+        {false, true, 6 * GiB, {L"NVIDIA GeForce RTX 4080"}});
+    assert(!comfy32Bit.ready && comfy32Bit.blocker.find(L"64-bit") != std::wstring::npos);
+    const auto comfyAlternateBuildLocation = NativeEvaluateComfyPackagePreflight(
+        {true, true, 2 * GiB, {L"NVIDIA GeForce RTX 4080"}});
+    assert(comfyAlternateBuildLocation.ready &&
+           comfyAlternateBuildLocation.gpuSummary.find(L"4.85 GiB") != std::wstring::npos);
+
+    PWSTR programFilesValue = nullptr;
+    assert(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, nullptr, &programFilesValue)));
+    const std::filesystem::path programFiles(programFilesValue);
+    CoTaskMemFree(programFilesValue);
+    assert(MayaBootstrapPathUnderProgramFiles(programFiles / L"Maya-XS"));
+    assert(MayaBootstrapPathUnderProgramFiles(programFiles / L"mAyA-xS"));
+    assert(!MayaBootstrapPathUnderProgramFiles(programFiles));
+    assert(!MayaBootstrapPathUnderProgramFiles(programFiles.parent_path() /
+        (programFiles.filename().wstring() + L" Backup") / L"Maya-XS"));
+    assert(!MayaBootstrapPathUnderProgramFiles(programFiles / L".." / L"Windows" / L"Maya-XS"));
+    assert(NativeMayaInstallTargetFromParent(L"C:\\Program Files") ==
+           std::filesystem::path(L"C:\\Program Files\\Maya-XS"));
+    assert(NativeMayaInstallTargetFromParent(L"D:\\Models\\Maya-XS") ==
+           std::filesystem::path(L"D:\\Models\\Maya-XS"));
+    assert(NativeMayaInstallPathEndsWithProductFolder(L"D:\\Models\\mAyA-xS"));
     assert(NativeChatModelButtonName("deepseek-v4.1-flash") == "DeepSeek V4.1 Flash");
     assert(NativeChatModelButtonName("deepseek-v4.1-flash-abliterated") == "DeepSeek V4.1 Flash Abliterated");
     assert(NativeBrokerModeSwitchTarget(false));

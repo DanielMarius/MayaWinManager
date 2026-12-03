@@ -1136,14 +1136,112 @@ Correction to the previous status note: the current live UI inventory does not s
 
 - [x] Moved 100 generated build, verification, Broker-output, and CUDA-cache directories (18,975 files; about 6.19 GiB) under the single ignored `builds/` root. File counts and total byte sizes matched after each move; an inventory is recorded in the ignored local migration JSON.
 - [x] The root Manager build script now keeps compiler scratch in `builds/WinManager`; the Broker compiler, media-build cache, Manager lookup, MCP bridge, and live acceptance scripts use `builds/Broker`.
-- [x] Added a dev-only GitHub Actions workflow for x64 Manager/Worker/Broker compilation, a portable ZIP, and a Program Files Inno Setup installer. The Manager launch after install uses the original user's non-elevated credentials.
-- [ ] GitHub Actions run and uploaded artifacts still need verification after pushing `dev`; the workflow deliberately builds unsigned artifacts and contains no signing secrets.
+- [x] Added a GitHub Actions workflow for x64 Manager/Worker/Broker compilation, a portable ZIP, and a Program Files Inno Setup installer on pushes to `dev` and `main`. The Manager launch after install uses the original user's non-elevated credentials.
+- [x] GitHub Actions run 3 (`47188186392`, commit `d9b5a9c9e71f0c77c9d0a0be510ec577774c9d6f`) succeeded: Manager/Worker and Broker compiled, all nine offline smoke checks passed, and the unsigned x64 ZIP/installer artifact uploaded as artifact `15767408264` (8.8 MB; expires 2027-01-02). No signing secrets were used.
 - [ ] `main` remains at the last published release and contains no generated `builds/` content. The v0.0.4 tag/release is still pending final acceptance.
 
 ## Offline smoke runner and root artifact relocation - 2026-12-03
 
 - [x] Added `Broker/tests/run-offline-smokes.ps1`; it compiles and runs nine offline Broker/UI checks with all compiler output inside `builds/Broker/tests/`. It clears `MAYA_XS_ROOT` for isolation and does not read Hugging Face credentials, contact Maya, or invoke media models.
-- [x] Wired the same runner into the dev-only GitHub Actions job before packaging.
+- [x] Wired the same runner into the `dev` and `main` GitHub Actions job before packaging; generated `builds/ci/` files are not committed to source branches.
 - [x] Ran all nine targets locally: HF account/asset policy, HF SHA-256/Git OID integrity, HTTP framing, MCP cancellation with a synthetic key, Broker lifecycle policy, streaming proxy, and Manager UI policy. All passed; the HTTP tests used ephemeral loopback listeners.
 - [x] Moved 37 untracked compiler object files and build logs (50,909,524 bytes) from the repository root to `builds/root-generated-20261203T160213Z-8049c686/`. SHA-256 and length were checked after every move; the folder is ignored by Git and has a local migration manifest.
-- [ ] GitHub Actions upload/artifact verification still awaits the signed `dev` commit and push. The live Maya engine remains untouched; Maya/Broker switching, Maya updates, and model/media acceptance stay gated on Daniel's active-workload confirmation.
+- [x] GitHub Actions run 3 and artifact upload completed successfully. The live Maya engine remains untouched; Maya/Broker switching, Maya updates, and model/media acceptance stay gated on Daniel's active-workload confirmation.
+
+## Read-only Hugging Face account probe - 2026-12-03
+
+- [x] The authorized token file authenticated against Hugging Face's identity API, and an authenticated first-page model catalog request returned one entry. The token and account name were not printed or stored by this probe.
+- [ ] This confirms Hugging Face account/network access only. It does not verify Maya Win-Manager's Credential Manager-backed account flow, private repository access, download integrity, or a full asset download. No token was added to Credential Manager and no model or media file was downloaded.
+## Native Hugging Face metadata browse checkpoint - 2026-12-03
+
+- [x] The isolated native Broker candidate enumerated the existing `daniel-hf` Credential Manager alias and explicitly returned `tokens_returned:false`; no credential was created, replaced, or removed.
+- [x] The candidate read that alias and listed the public repository `DanielMarius/Realistic_Vision_V6.0_NV_B1_verified_20260704.safetensors` at pinned commit `ba86d7821477686bebf470a0501a9e37e10ae397`; six file entries returned with `token_exposed:false`. No asset was downloaded or model/media runtime started.
+- [ ] This verifies the native Credential Manager read and catalog request path, but the repository is public, so it does not prove Hugging Face accepted the token or that private repository access works. Full token validity, downloader/resume/integrity promotion, and private access remain unverified.
+
+## Authenticated Hugging Face model repository picker — 2026-12-03
+
+- [x] Added native Broker `--hf-repositories <account-alias>` support using Hugging Face's authenticated `/api/settings/repositories` endpoint. Pagination is limited to the HTTPS Hugging Face host and the expected repository-list route; only model repositories are returned, without token material.
+- [x] Routed the operation through Maya Manager's hidden Worker and added a **My models** button. Selecting a listed repository and clicking **Browse repository files** loads its existing file tree; manual `owner/model` entry remains supported. Changing the selected account clears stale list results.
+- [x] Increased the Worker output bound for repository catalog JSON to match the existing file-tree listing bound.
+- [x] Built isolated x64 Broker and Manager/Worker candidates under `builds/validation/`. The Broker is 1,109,504 bytes and passed its x64/no-browser-runtime PE checks. Manager/Worker candidates passed their x64/no-browser-runtime checks and did not replace production files.
+- [x] Ran all nine offline Broker/UI smoke targets after the final UI adjustment; all passed. A read-only native call through the stored `daniel-hf` alias returned 275 model repositories with `token_exposed:false`. A second candidate-only Worker-to-Broker call returned the same count and flag. No repository names or credentials were printed, and no files were downloaded.
+- [ ] The account returned no private model repositories; private-repository file listing and any asset download/integrity promotion remain unverified. Visual acceptance of the Manager picker is also pending.
+- [x] GitHub Actions run 3 and uploaded artifacts are verified. The workflow is present on `dev`, triggers on pushes to `dev` and `main`, and does not commit generated `builds/` files. Do not upgrade/restart Maya or run model/media tests until Daniel confirms Drakula's Malkah API task is finished.
+
+Official Hugging Face reference for the authenticated endpoint and pagination: https://github.com/huggingface/huggingface_hub/blob/main/src/huggingface_hub/hf_api.py#L2948-L2983
+
+## Comfy Desktop preflight policy checks — 2026-12-03
+
+- [x] Added offline assertions for NVIDIA and AMD detection, CPU-only fallback, the x64 and Windows 10 gates, the 2 GiB installer-staging minimum, and the 4.85 GiB alternate-build-location warning.
+- [x] Re-ran `Broker/tests/run-offline-smokes.ps1`; all nine targets passed, including the expanded Comfy preflight assertions.
+- [ ] No Comfy installer download, installation, or runtime launch was performed. Live hardware setup remains with the signed official installer.
+- [x] Ran `Broker/build-media.ps1 -PreflightOnly`: Git, CMake, CUDA 12.8, and Visual Studio x64 tools are present; 438 GiB is free on `C:`; configured target is CUDA SM 89. This check made no build or runtime changes.
+- [ ] Native media-server compilation and generation remain gated; no Maya or media workload was touched.
+- [x] Redirected media runtime output and lookups from ignored `Broker/bin/` to ignored `builds/Broker/bin/`; moved the existing inactive `sd-server.exe` and manifest there, with both SHA-256 values unchanged.
+- [x] Built an isolated x64 Broker candidate after the path update; PE checks passed and the production Broker was not replaced.
+
+## Authorization-header memory hygiene — 2026-12-03
+
+- [x] Extended `SecretText` with capacity reservation and direct append operations, and wipe moved-from input buffers after construction.
+- [x] HF catalog/download, MCP, Broker control, and Maya control authorization headers now avoid token-bearing concatenation temporaries and are cleared immediately after `WinHttpSendRequest` returns.
+- [x] Built isolated candidate `builds/validation/post-send-wipe/candidate-20261203-185730-656-3e70b9/MayaBroker.exe`; x64/no-browser PE checks passed, size was 1,108,992 bytes, SHA-256 `54B45B319C9AAA6867BEE66042643CEB48BB8FDF01E3752CB96D253A3222F0B4`, and production binaries were not replaced.
+- [x] Re-ran the offline Broker smoke runner after the final buffer-lifetime adjustment; all nine targets passed at `builds/Broker/tests/offline-smokes-20261203-185757-096-addfef`.
+- [ ] This source-level hardening does not verify authenticated private repository download or live credential use. No Maya, HF transfer, model, or media runtime was started.
+
+## Windows Actions failure and branch-promotion requirement — 2026-12-03
+
+- [x] Investigated Windows Actions run 2 (`47187284184`, commit `58fb1b4`). The Manager/Worker compiler completed and PE checks passed; the PowerShell workflow then failed because it inspected a stale `$LASTEXITCODE` after `build.ps1` had already reported a successful candidate build. This was a workflow exit-handling bug, not a C++ compilation failure.
+- [x] The existing `d9b5a9c` `dev` fix removed that stale check and relies on the build script's terminating errors and exit checks. GitHub Actions run 3 (`47188186392`) then passed Manager/Worker, Broker, all nine offline checks, packaging, and artifact upload (artifact `15767408264`).
+- [x] Maya and Broker were not stopped, restarted, or modified during CI diagnosis.
+- [ ] GitHub currently returns 404 for `.github/workflows/windows-x64.yml` on `main`; carry the workflow onto `main` during the planned promotion after `dev` acceptance. Keep generated `builds/ci/` outputs out of both source branches and do not promote unfinished `dev` work.
+
+## Native Hugging Face safetensors download acceptance — 2026-12-03
+
+- [x] Used an isolated x64 Broker candidate and the existing `daniel-hf` Credential Manager alias to download `hf-internal-testing/tiny-random-bert/model.safetensors` at pinned revision `f171d7baecaf37b5da5a3616d8833b9969753535`. The 520,212-byte file was written only under ignored `builds/validation/hf-download-acceptance-20261203T202718649Z/`; no Maya, Broker service, or model runtime was started.
+- [x] Broker selected the Hub Git SHA-1 integrity metadata. An independent Git blob hash over the completed file matched `0473a084265e924a69db9c05daaea027c7129156`; the pinned revision and size are recorded in the download manifest, the manifest exists, and no partial file remains.
+- [x] Repeating the same native download returned `already_present` after verifying the existing asset. The response did not contain a `token_exposed` field; the account-list and catalog responses reported `tokens_returned:false` / `token_exposed:false`.
+- [x] Later range-resume acceptance is recorded below. This public transfer does not prove private/gated access; the account catalog currently contains no private model repositories.
+- [ ] Private/gated repository access and live Manager download UI transfer remain unverified.
+
+## Native Hugging Face partial-resume acceptance — 2026-12-03
+
+- [x] Obtained the first 65,536 bytes of the same pinned safetensors fixture through an actual Hugging Face HTTP `206` range response and seeded the exact matching partial-state manifest in a separate ignored validation root.
+- [x] The native Broker downloader resumed from the partial offset using the saved `daniel-hf` alias, completed the 520,212-byte file, promoted it with the pinned manifest, and left no `.partial` files. An independent Git blob SHA-1 matched the Hub digest.
+- [x] Validation output is isolated under `builds/validation/hf-resume-acceptance-20261203T203406223Z/`; no Maya/Broker service or model runtime was started.
+- [x] The native downloader refused a 4 KiB partial with metadata for a different repository and a full-size corrupt partial. In both cases it returned a clear error, preserved byte-for-byte partial and state files, and created no final asset or download manifest. Fixtures are isolated under ignored `builds/validation/hf-partial-*` roots.
+- [x] These checks prove resume from a valid partial on a later invocation and fail-closed handling of stale metadata and corrupt complete partials. They do not prove recovery if the process or machine crashes during an active transfer.
+- [ ] Private/gated repository access and live Manager UI transfer remain unverified.
+
+## CI and authenticated Hub follow-up — 2026-12-03
+
+- [x] Rechecked the failed Windows Actions run 2 logs and successful run 3 job steps. The `d9b5a9c` stale-`$LASTEXITCODE` fix is active on `dev`; the successful Windows run built Manager/Worker and Broker, passed all nine offline checks, packaged the ZIP/installer, and uploaded the artifact.
+- [x] Used the saved `daniel-hf` Credential Manager alias to list model repositories. The Hub returned 275 repositories, all marked public, with `token_exposed: false`. No private/gated repository is available in this account listing; no further file was downloaded.
+- [ ] Private/gated repository download remains unverified until an accessible private or gated repository is available. The live Manager download UI also remains unverified.
+- [ ] Visual Manager acceptance remains blocked because Computer Use returned `GetCursorPos failed: Access is denied` on the initial activation and refreshed retry. No Manager was launched, and no Maya or Broker lifecycle action was taken.
+
+## Current-tree Windows build verification — 2026-12-03
+
+- [x] Built the current working tree into isolated x64 candidates under `builds/validation/ci-current-20261203-231438-302-b4e108/`. Manager/Worker passed x64 and no-browser-runtime PE checks; Broker passed the same checks. Their SHA-256 values are recorded in the local build output.
+- [x] Ran the existing offline Broker smoke suite from the current source; all nine targets passed under `builds/validation/ci-current-20261203-231438-302-b4e108/tests/`.
+- [x] Production executables and the running Maya/Broker lifecycle were untouched. No model or media runtime test was run.
+- [ ] These isolated build/smoke results do not replace end-to-end live acceptance, visual Manager checks, private/gated HF access, or video acceptance.
+
+## Win-Manager native regression coverage in Windows Actions — 2026-12-03
+
+- [x] Added `src/native/run-regression-tests.ps1` to build and run the Manager settings-flow, chat stream/model-management/catalog/switch HTTP fixture, and monitor window-geometry regression checks. Build output is confined to `builds/`.
+- [x] Wired the native regression runner into `.github/workflows/windows-x64.yml` after the Broker offline smoke step.
+- [x] The Chat fixture opts out of reading the Windows Credential Manager override; production configuration keeps that read enabled by default. This prevents CI tests from touching a developer's saved API key.
+- [x] Ran all three native regression fixtures successfully and rebuilt the Manager/Worker x64 candidate with no embedded browser runtime. Outputs are isolated under `builds/validation/manager-regressions-ci-test/` and `builds/validation/manager-regressions-current-build/`.
+- [ ] GitHub Actions execution of this added step is pending; it has not been pushed to `dev`. The existing successful run 3 verifies the earlier stale-`$LASTEXITCODE` workflow fix, not this new regression step.
+- [x] Maya and the active Maya/Broker lifecycle were left untouched; no model/media runtime test was run.
+
+## Windows Actions timeout follow-up — 2026-12-04
+
+- [x] GitHub Actions run 4 (`47209119359`, commit `433a095`) built Manager/Worker and Broker successfully, then ended as `cancelled` at 45 minutes while the existing Broker offline smoke step was still running. The new Manager regression step and packaging were skipped.
+- [x] The workflow configured `timeout-minutes: 45`; the run ended 45 minutes after it started. This identifies the workflow timeout as the cause of the cancellation, not a reported compiler or test failure.
+- [x] Raised the job timeout to 90 minutes to allow the sequential native builds and both offline test suites to finish on slower hosted runners.
+- [x] Signed commit `9a2ce3549eda298b079e9f0676346eda59b1344d` raised the job limit to 90 minutes and was pushed to GitHub and Gitea `dev`.
+- [x] GitHub Actions run 5 (`47217989379`, job `144652460751`) completed successfully on that commit. Manager/Worker and Broker builds passed, all nine Broker offline smokes passed, all three Win-Manager native regression fixtures passed, and the portable ZIP plus installer packaged and uploaded.
+- [x] Uploaded artifact `15785460994` (`MayaWinManager-windows-x64-9a2ce3549eda298b079e9f0676346eda59b1344d`) is 8,805,216 bytes with SHA-256 `a23220c1d945a31cc4a5666d7a55efa3d5fa0b905f2f43ba14882be28042775b`; it expires 2027-01-02.
+- [ ] The working tree has additional Broker/UI and release-documentation changes after this CI commit. They still need review, a signed `dev` commit, and their own Windows Actions run before v0.0.4 promotion.
+- [x] Maya and Broker were not touched. No model or media runtime test was run.

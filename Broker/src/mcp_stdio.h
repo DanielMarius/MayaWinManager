@@ -30,14 +30,18 @@ inline McpHttpReply PostMcpRequest(unsigned short port, const std::wstring& acce
     HINTERNET request = connection ? WinHttpOpenRequest(connection, L"POST", L"/broker/mcp", nullptr,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0) : nullptr;
     McpHttpReply reply;
-    std::wstring headers = L"Accept: application/json\r\nContent-Type: application/json\r\nAuthorization: Bearer " +
-                           accessKey + L"\r\n";
-    const BOOL sent = request && WinHttpAddRequestHeaders(request, headers.c_str(),
-        static_cast<DWORD>(headers.size()), WINHTTP_ADDREQ_FLAG_ADD) &&
-        WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-            body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
-            static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0) &&
-        WinHttpReceiveResponse(request, nullptr);
+    SecretText headers;
+    headers.Reserve(128 + accessKey.size());
+    headers.Append(L"Accept: application/json\r\nContent-Type: application/json\r\nAuthorization: Bearer ");
+    headers.Append(accessKey);
+    headers.Append(L"\r\n");
+    const BOOL addedHeaders = request && WinHttpAddRequestHeaders(request, headers.Get().c_str(),
+        static_cast<DWORD>(headers.Get().size()), WINHTTP_ADDREQ_FLAG_ADD);
+    const BOOL requestSent = addedHeaders && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+        body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
+        static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0);
+    headers.Clear();
+    const BOOL sent = requestSent && WinHttpReceiveResponse(request, nullptr);
     if (sent) {
         DWORD size = sizeof(reply.status);
         WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,

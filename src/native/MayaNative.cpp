@@ -158,7 +158,8 @@ constexpr UINT NativeBrokerEngineTabId = 9320, NativeBrokerHubTabId = 9321, Nati
                NativeBrokerAccountAddId = 9330,
                NativeBrokerAccountRemoveId = 9331, NativeBrokerTreeId = 9332, NativeBrokerDownloadId = 9333,
                NativeBrokerRootAddId = 9334, NativeBrokerRootRemoveId = 9335, NativeBrokerGalleryRefreshId = 9336,
-               NativeBrokerGalleryOpenId = 9337, NativeBrokerGalleryAttachId = 9338;
+               NativeBrokerGalleryOpenId = 9337, NativeBrokerGalleryAttachId = 9338,
+               NativeBrokerRepositoriesId = 9343;
 constexpr UINT NativeBrokerAccountListCtrlId = 9360, NativeBrokerAccountNameCtrlId = 9361,
                NativeBrokerTokenCtrlId = 9362, NativeBrokerRepositoryCtrlId = 9363,
                NativeBrokerRevisionCtrlId = 9364, NativeBrokerTreeCtrlId = 9365,
@@ -469,7 +470,7 @@ HWND g_headerLayer{}, g_nav[10]{}, g_sidebarToggle{}, g_navTooltip{}, g_buttonTo
 HWND g_brokerTabs[4]{}, g_brokerState{}, g_brokerDetails{}, g_brokerEndpoint{}, g_brokerStartModeLabel{},
     g_brokerStartMode{}, g_brokerSwitch{}, g_brokerStartModeHint{}, g_brokerPreflight{}, g_brokerEnable{},
     g_brokerDisable{}, g_brokerRefresh{}, g_brokerEndpointCopy{}, g_brokerKeyCopy{}, g_brokerAccountList{}, g_brokerAccountName{},
-    g_brokerToken{}, g_brokerAccountAdd{}, g_brokerAccountRemove{}, g_brokerRepository{}, g_brokerRevision{}, g_brokerCategory{}, g_brokerBrowse{},
+    g_brokerToken{}, g_brokerAccountAdd{}, g_brokerAccountRemove{}, g_brokerRepository{}, g_brokerRevision{}, g_brokerCategory{}, g_brokerBrowse{}, g_brokerMyRepos{},
     g_brokerTree{}, g_brokerDownload{}, g_brokerRootPath{}, g_brokerRoots{}, g_brokerRootAdd{}, g_brokerRootRemove{},
     g_brokerGallery{}, g_brokerGalleryDetails{}, g_brokerGalleryRefresh{}, g_brokerGalleryOpen{}, g_brokerGalleryAttach{},
     g_brokerPackageStatus{}, g_brokerPackageDetails{}, g_brokerComfyCheck{}, g_brokerComfyInstall{};
@@ -480,7 +481,7 @@ Json g_savingsData = Json::object();
 Json g_priceRequest = Json::object();
 Json g_brokerData = Json::object(), g_brokerRequest = Json::object();
 Json g_comfyPackageData = Json::object();
-std::vector<Json> g_brokerAccounts, g_brokerFiles, g_brokerRootValues, g_brokerArtifacts;
+std::vector<Json> g_brokerAccounts, g_brokerFiles, g_brokerRepositories, g_brokerRootValues, g_brokerArtifacts;
 std::unique_ptr<Image> g_brokerPreviewImage;
 std::string g_brokerOperation;
 bool g_brokerSwitchPendingAfterMetrics = false;
@@ -488,6 +489,7 @@ bool g_brokerModeSwitchDeferred = false;
 bool g_brokerModeSwitchOperation = false, g_brokerModeSwitchTargetBroker = false;
 bool g_brokerSwitchPendingAfterStatus = false;
 bool g_brokerSwitchAnimationRunning = false;
+bool g_brokerTreeShowsRepositories = false;
 std::wstring g_brokerPreviewPath;
 int g_brokerTab = 0, g_brokerSelectedArtifact = -1;
 bool g_brokerSnapshotLoaded = false;
@@ -5611,6 +5613,7 @@ void BeginBrokerRequest(Json request)
         operation == "switch-to-maya" ? L"Stopping Broker and starting Maya only…" :
         operation == "preflight" ? L"Checking local prerequisites…" :
         operation == "download" ? L"Downloading and verifying the selected Hugging Face file…" :
+        operation == "repositories" ? L"Loading your Hugging Face model repositories…" :
         operation == "tree" ? L"Loading Hugging Face repository files…" :
         L"Working with Broker settings…");
     SetText(g_brokerDetails, L"Runs in the hidden Manager worker. Media catalog and generation calls unload/reload Maya. " +
@@ -6519,7 +6522,7 @@ void SetPageControls()
                     g_brokerStartModeLabel, g_brokerStartMode, g_brokerStartModeHint,
                     g_brokerPreflight, g_brokerEnable, g_brokerDisable, g_brokerRefresh, g_brokerEndpointCopy, g_brokerKeyCopy,
                    g_brokerAccountList, g_brokerAccountName, g_brokerToken, g_brokerAccountAdd, g_brokerAccountRemove,
-                   g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerBrowse, g_brokerTree, g_brokerDownload, g_brokerRootPath, g_brokerRoots,
+                   g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerMyRepos, g_brokerBrowse, g_brokerTree, g_brokerDownload, g_brokerRootPath, g_brokerRoots,
                    g_brokerRootAdd, g_brokerRootRemove, g_brokerGallery, g_brokerGalleryDetails,
                    g_brokerGalleryRefresh, g_brokerGalleryOpen, g_brokerGalleryAttach,
                    g_brokerPackageStatus, g_brokerPackageDetails, g_brokerComfyCheck, g_brokerComfyInstall})
@@ -6715,15 +6718,18 @@ void SetPageControls()
         else if (g_brokerTab == 1)
         {
             for (auto h : {g_brokerAccountList, g_brokerAccountName, g_brokerToken, g_brokerAccountAdd,
-                           g_brokerAccountRemove, g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerBrowse, g_brokerTree,
+                           g_brokerAccountRemove, g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerMyRepos, g_brokerBrowse, g_brokerTree,
                            g_brokerDownload, g_brokerRootPath, g_brokerRoots, g_brokerRootAdd, g_brokerRootRemove})
                 if (h) ShowWindow(h, SW_SHOW);
             const int selectedAccount = (int)SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0);
             const bool removableAccount = selectedAccount >= 0 && selectedAccount < (int)g_brokerAccounts.size() &&
                 g_brokerAccounts[selectedAccount].value("id", std::string()) != "@public";
+            EnableWindow(g_brokerAccountList, g_busy == J_NONE);
             EnableWindow(g_brokerAccountRemove, removableAccount);
+            EnableWindow(g_brokerMyRepos, removableAccount && g_busy == J_NONE);
+            EnableWindow(g_brokerBrowse, g_busy == J_NONE);
             EnableWindow(g_brokerDownload, SendMessageW(g_brokerTree, LB_GETCURSEL, 0, 0) != LB_ERR &&
-                SendMessageW(g_brokerCategory, CB_GETCURSEL, 0, 0) > 0 && g_busy == J_NONE);
+                SendMessageW(g_brokerCategory, CB_GETCURSEL, 0, 0) > 0 && !g_brokerTreeShowsRepositories && g_busy == J_NONE);
             EnableWindow(g_brokerRootRemove, SendMessageW(g_brokerRoots, LB_GETCURSEL, 0, 0) > 0 && g_busy == J_NONE);
             EnableWindow(g_brokerAccountAdd, g_busy == J_NONE);
         }
@@ -7442,13 +7448,14 @@ void Layout()
         Place(g_brokerAccountAdd, formX, accountY + 92, accountButtonW, 34);
         Place(g_brokerAccountRemove, formX + accountButtonW + smallGap, accountY + 92, formW - accountButtonW - smallGap, 34);
         const int browseX = x + bodyW - 192;
-        const int fieldsW = std::max(3, bodyW - 232);
+        const int fieldsW = std::max(3, bodyW - 344);
         const int repositoryW = fieldsW * 45 / 100;
         const int revisionW = fieldsW * 20 / 100;
         const int categoryW = std::max(1, fieldsW - repositoryW - revisionW);
         Place(g_brokerRepository, x + 16, repoY + 12, repositoryW, 32);
         Place(g_brokerRevision, x + 24 + repositoryW, repoY + 12, revisionW, 32);
         Place(g_brokerCategory, x + 32 + repositoryW + revisionW, repoY + 12, categoryW, 32);
+        Place(g_brokerMyRepos, browseX - 112, repoY + 12, 104, 32);
         Place(g_brokerBrowse, browseX, repoY + 12, 176, 32);
         Place(g_brokerTree, x + 16, repoY + 52, std::max(1, bodyW - 32), std::max(54, repoH - 96));
         Place(g_brokerDownload, x + bodyW - 220, repoY + repoH - 38, 204, 32);
@@ -8501,6 +8508,7 @@ void CreateUi()
     for (const auto &category : BrokerAssetCategories)
         SendMessageW(g_brokerCategory, CB_ADDSTRING, 0, (LPARAM)category.label);
     SendMessageW(g_brokerCategory, CB_SETCURSEL, 0, 0);
+    g_brokerMyRepos = Button(L"My models", NativeBrokerRepositoriesId);
     g_brokerBrowse = Button(L"Browse repository files", NativeBrokerTreeId);
     g_brokerTree = CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeBrokerTreeCtrlId, g_inst, nullptr);
     g_brokerDownload = Button(L"Download selected file", NativeBrokerDownloadId);
@@ -8900,7 +8908,7 @@ void CreateUi()
           g_brokerStartModeLabel, g_brokerStartMode, g_brokerSwitch, g_brokerStartModeHint,
           g_brokerPreflight, g_brokerEnable, g_brokerDisable, g_brokerRefresh, g_brokerEndpointCopy, g_brokerKeyCopy,
           g_brokerAccountList, g_brokerAccountName, g_brokerToken, g_brokerAccountAdd, g_brokerAccountRemove,
-          g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerBrowse, g_brokerTree, g_brokerDownload, g_brokerRootPath,
+          g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerMyRepos, g_brokerBrowse, g_brokerTree, g_brokerDownload, g_brokerRootPath,
           g_brokerRoots, g_brokerRootAdd, g_brokerRootRemove, g_brokerGallery, g_brokerGalleryDetails,
           g_brokerGalleryRefresh, g_brokerGalleryOpen, g_brokerGalleryAttach,
           g_brokerPackageStatus, g_brokerPackageDetails, g_brokerComfyCheck, g_brokerComfyInstall})
@@ -12862,6 +12870,24 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     BeginBrokerRequest(Json{{"operation", "account-remove"}, {"id", accountId}});
                 return 0;
             }
+            if (id == NativeBrokerRepositoriesId)
+            {
+                const int selected = (int)SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0);
+                if (selected < 0 || selected >= (int)g_brokerAccounts.size() ||
+                    g_brokerAccounts[selected].value("id", std::string()) == "@public")
+                {
+                    SetText(g_brokerState, L"Select a saved Hugging Face account to list its model repositories.");
+                    return 0;
+                }
+                g_brokerRepositories.clear();
+                g_brokerFiles.clear();
+                g_brokerTreeShowsRepositories = true;
+                SetWindowTextW(g_brokerRepository, L"");
+                SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);
+                BeginBrokerRequest(Json{{"operation", "repositories"},
+                    {"id", g_brokerAccounts[selected].value("id", std::string())}});
+                return 0;
+            }
             if (id == NativeBrokerTreeId)
             {
                 const int selected = (int)SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0);
@@ -12870,7 +12896,33 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     SetText(g_brokerState, L"Select a Hugging Face account first.");
                     return 0;
                 }
-                const auto repository = ControlText(g_brokerRepository);
+                auto repository = ControlText(g_brokerRepository);
+                if (g_brokerTreeShowsRepositories)
+                {
+                    const int selectedRepository = (int)SendMessageW(g_brokerTree, LB_GETCURSEL, 0, 0);
+                    if (selectedRepository < 0 || selectedRepository >= (int)g_brokerRepositories.size())
+                    {
+                        SetText(g_brokerState, L"Select one of your model repositories first.");
+                        return 0;
+                    }
+                    const auto selectedRepositoryId = g_brokerRepositories[selectedRepository].value("id", std::string());
+                    if (repository.empty() || repository == selectedRepositoryId)
+                    {
+                        repository = selectedRepositoryId;
+                        SetWindowTextW(g_brokerRepository, W(repository).c_str());
+                    }
+                    else
+                    {
+                        g_brokerRepositories.clear();
+                        SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);
+                    }
+                    g_brokerTreeShowsRepositories = false;
+                }
+                if (repository.empty())
+                {
+                    SetText(g_brokerState, L"Enter a model repository ID or select one from My models.");
+                    return 0;
+                }
                 auto revision = ControlText(g_brokerRevision);
                 if (revision.empty()) revision = "main";
                 BeginBrokerRequest(Json{{"operation", "tree"},
@@ -12880,6 +12932,11 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             if (id == NativeBrokerDownloadId)
             {
+                if (g_brokerTreeShowsRepositories)
+                {
+                    SetText(g_brokerState, L"Choose a model repository and browse its files before downloading.");
+                    return 0;
+                }
                 const int selected = (int)SendMessageW(g_brokerTree, LB_GETCURSEL, 0, 0);
                 const int accountIndex = (int)SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0);
                 if (selected < 0 || selected >= (int)g_brokerFiles.size() || accountIndex < 0 || accountIndex >= (int)g_brokerAccounts.size()) return 0;
@@ -12977,7 +13034,15 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (g_page == BROKER && HIWORD(w) == LBN_SELCHANGE)
         {
-            if (id == NativeBrokerGalleryCtrlId)
+            if (id == NativeBrokerAccountListCtrlId)
+            {
+                g_brokerRepositories.clear();
+                g_brokerFiles.clear();
+                g_brokerTreeShowsRepositories = false;
+                SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);
+                SetText(g_brokerState, L"Selected Hugging Face account changed. Load its model repositories or browse a repository ID.");
+            }
+            else if (id == NativeBrokerGalleryCtrlId)
                 SelectBrokerArtifact((int)SendMessageW(g_brokerGallery, LB_GETCURSEL, 0, 0));
             SetPageControls();
             return 0;
@@ -14345,10 +14410,37 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     : d->value.value("removed", false) ? "Hugging Face account removed from Windows Credential Manager."
                     : "Hugging Face accounts loaded."));
                 if (operation == "account-add" || operation == "account-remove")
+                {
+                    g_brokerRepositories.clear();
+                    g_brokerFiles.clear();
+                    g_brokerTreeShowsRepositories = false;
+                    SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);
                     BeginBrokerRequest(Json{{"operation", "snapshot"}});
+                }
+            }
+            else if (operation == "repositories")
+            {
+                const auto repositories = d->value.value("repositories", Json::array());
+                g_brokerRepositories = repositories.is_array() ? repositories.get<std::vector<Json>>() : std::vector<Json>{};
+                g_brokerFiles.clear();
+                g_brokerTreeShowsRepositories = true;
+                SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);
+                const size_t visible = std::min<size_t>(g_brokerRepositories.size(), 5000);
+                for (size_t i = 0; i < visible; ++i)
+                {
+                    const auto &repository = g_brokerRepositories[i];
+                    const auto label = W(repository.value("id", std::string())) + L"  [" +
+                        W(repository.value("visibility", std::string("visibility unknown"))) + L"]";
+                    SendMessageW(g_brokerTree, LB_ADDSTRING, 0, (LPARAM)label.c_str());
+                }
+                SetText(g_brokerState, g_brokerRepositories.empty()
+                    ? L"No model repositories were returned for this Hugging Face account."
+                    : L"Model repositories loaded: " + std::to_wstring(g_brokerRepositories.size()) +
+                      L". Select one, then click Browse repository files. The list shows up to 5,000 entries.");
             }
             else if (operation == "tree")
             {
+                g_brokerTreeShowsRepositories = false;
                 const auto files = d->value.value("files", Json::array());
                 g_brokerFiles = files.is_array() ? files.get<std::vector<Json>>() : std::vector<Json>{};
                 SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);

@@ -201,6 +201,14 @@ int ListHfTree(const std::wstring& accountId, const std::string& repository, con
     }
 }
 
+int ListHfRepositories(const std::wstring& accountId) {
+    try {
+        return WriteResult(maya_broker::HfCatalogClient().ListModelRepositories(accountId), 0);
+    } catch (const std::exception& e) {
+        return WriteResult(Json{{"error", e.what()}, {"token_exposed", false}}, 2);
+    }
+}
+
 int DownloadHfFile(const fs::path& managerRoot, const std::wstring& accountId,
                    const std::string& repository, const std::string& repositoryPath,
                    const std::string& category, const std::string& revision) {
@@ -279,16 +287,24 @@ BrokerHttpReply BrokerRequest(const Configuration& config, const wchar_t* method
     HINTERNET request = connection ? WinHttpOpenRequest(connection, method, path, nullptr,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0) : nullptr;
     BrokerHttpReply reply;
-    std::wstring headers = L"Accept: application/json\r\n";
+    maya_broker::SecretText headers;
+    headers.Reserve(128 + authorization.size());
+    headers.Append(L"Accept: application/json\r\n");
     const bool post = std::wstring_view(method) == L"POST";
-    if (post) headers += L"Content-Type: application/json\r\n";
-    if (!authorization.empty()) headers += L"Authorization: " + authorization + L"\r\n";
-    const BOOL sent = request && WinHttpAddRequestHeaders(request, headers.c_str(),
-        static_cast<DWORD>(headers.size()), WINHTTP_ADDREQ_FLAG_ADD) &&
-        WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-            post ? const_cast<char*>(body.data()) : WINHTTP_NO_REQUEST_DATA,
-            post ? static_cast<DWORD>(body.size()) : 0,
-            post ? static_cast<DWORD>(body.size()) : 0, 0) && WinHttpReceiveResponse(request, nullptr);
+    if (post) headers.Append(L"Content-Type: application/json\r\n");
+    if (!authorization.empty()) {
+        headers.Append(L"Authorization: ");
+        headers.Append(authorization);
+        headers.Append(L"\r\n");
+    }
+    const BOOL addedHeaders = request && WinHttpAddRequestHeaders(request, headers.Get().c_str(),
+        static_cast<DWORD>(headers.Get().size()), WINHTTP_ADDREQ_FLAG_ADD);
+    const BOOL requestSent = addedHeaders && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+        post ? const_cast<char*>(body.data()) : WINHTTP_NO_REQUEST_DATA,
+        post ? static_cast<DWORD>(body.size()) : 0,
+        post ? static_cast<DWORD>(body.size()) : 0, 0);
+    headers.Clear();
+    const BOOL sent = requestSent && WinHttpReceiveResponse(request, nullptr);
     std::string response;
     if (sent) {
         DWORD size = sizeof(reply.status);
@@ -362,10 +378,16 @@ int StopBroker(const fs::path& mayaRoot, const fs::path& profile, bool ensureMay
             throw std::runtime_error("Broker did not report Maya's previous model state. It was left running.");
         const bool mayaWasLoaded = mayaWasRunning ? loadedState->get<bool>() : false;
         auto key = maya_broker::BrokerAccessKeyStore().Ensure();
+        maya_broker::SecretText authorization;
+        authorization.Reserve(7 + key.Get().size());
+        authorization.Append(L"Bearer ");
+        authorization.Append(key.Get());
+        key.Clear();
         const auto stopOptions = ensureMayaRunning
             ? std::string("{\"ensure_maya_running\":true}") : std::string("{}");
         const auto stop = BrokerRequest(config, L"POST", L"/broker/control/stop",
-                                        L"Bearer " + key.Get(), stopOptions);
+                                        authorization.Get(), stopOptions);
+        authorization.Clear();
         if (stop.status != 202)
             throw std::runtime_error(stop.body.value("error", std::string("Broker rejected the stop request.")));
 
@@ -477,6 +499,8 @@ int wmain(int argc, wchar_t** argv) {
         return SaveHfAccount(argv[2], argv[3]);
     if (argc == 3 && std::wstring_view(argv[1]) == L"--hf-account-remove")
         return RemoveHfAccount(argv[2]);
+    if (argc == 3 && std::wstring_view(argv[1]) == L"--hf-repositories")
+        return ListHfRepositories(argv[2]);
     if (argc == 2 && std::wstring_view(argv[1]) == L"--mcp-tools")
         return ListMcpTools();
     if (argc == 3 && std::wstring_view(argv[1]) == L"--gallery-list")
@@ -500,5 +524,5 @@ int wmain(int argc, wchar_t** argv) {
         return StopBroker(fs::path(argv[2]), fs::path(argv[3]), true);
     if (argc == 5 && std::wstring_view(argv[1]) == L"--serve")
         return RunService(fs::path(argv[2]), fs::path(argv[3]), fs::path(argv[4]));
-    return WriteResult(Json{{"error", "Use --version, --mcp-stdio <Broker-port>, --mcp-tools, --gallery-list <Win-Manager-root>, --media-roots <Win-Manager-root>, --media-roots-save <Win-Manager-root> (JSON from stdin), --broker-access-key, --hf-accounts, --hf-account-add <alias> <label> (token from stdin), --hf-account-remove <alias>, --hf-tree <account-alias> <owner/model> [revision], --hf-download <Win-Manager-root> <account-alias> <owner/model> <repository-path> <category> [revision], --preflight <Maya-XS-root> <profile>, --broker-status <Maya-XS-root> <profile>, --broker-stop <Maya-XS-root> <profile>, --broker-switch-maya <Maya-XS-root> <profile>, or --serve <Maya-XS-root> <Win-Manager-root> <profile>"}}, 64);
+    return WriteResult(Json{{"error", "Use --version, --mcp-stdio <Broker-port>, --mcp-tools, --gallery-list <Win-Manager-root>, --media-roots <Win-Manager-root>, --media-roots-save <Win-Manager-root> (JSON from stdin), --broker-access-key, --hf-accounts, --hf-account-add <alias> <label> (token from stdin), --hf-account-remove <alias>, --hf-repositories <account-alias>, --hf-tree <account-alias> <owner/model> [revision], --hf-download <Win-Manager-root> <account-alias> <owner/model> <repository-path> <category> [revision], --preflight <Maya-XS-root> <profile>, --broker-status <Maya-XS-root> <profile>, --broker-stop <Maya-XS-root> <profile>, --broker-switch-maya <Maya-XS-root> <profile>, or --serve <Maya-XS-root> <Win-Manager-root> <profile>"}}, 64);
 }

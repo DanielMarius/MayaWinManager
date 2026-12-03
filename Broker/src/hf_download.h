@@ -285,12 +285,27 @@ private:
         DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
         if (!WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy)))
             throw std::runtime_error("Cannot disable automatic redirects for the Hugging Face download.");
-        std::wstring headers = L"Accept: application/octet-stream\r\nUser-Agent: Maya-Win-Manager-Broker/0.0.1\r\n";
-        if (!token.empty()) headers += L"Authorization: Bearer " + token + L"\r\n";
-        if (offset) headers += L"Range: bytes=" + std::to_wstring(offset) + L"-\r\n";
-        SecretText secureHeaders(std::move(headers));
-        if (!WinHttpAddRequestHeaders(request, secureHeaders.Get().c_str(), static_cast<DWORD>(secureHeaders.Get().size()), WINHTTP_ADDREQ_FLAG_ADD) ||
-            !WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+        static constexpr std::wstring_view baseHeaders = L"Accept: application/octet-stream\r\nUser-Agent: Maya-Win-Manager-Broker/0.0.1\r\n";
+        static constexpr std::wstring_view authorizationPrefix = L"Authorization: Bearer ";
+        SecretText secureHeaders;
+        secureHeaders.Reserve(baseHeaders.size() + token.size() + 64);
+        secureHeaders.Append(baseHeaders);
+        if (!token.empty()) {
+            secureHeaders.Append(authorizationPrefix);
+            secureHeaders.Append(token);
+            secureHeaders.Append(L"\r\n");
+        }
+        if (offset) {
+            secureHeaders.Append(L"Range: bytes=");
+            secureHeaders.Append(std::to_wstring(offset));
+            secureHeaders.Append(L"-\r\n");
+        }
+        const BOOL addedHeaders = WinHttpAddRequestHeaders(request, secureHeaders.Get().c_str(),
+            static_cast<DWORD>(secureHeaders.Get().size()), WINHTTP_ADDREQ_FLAG_ADD);
+        const BOOL requestSent = addedHeaders &&
+            WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+        secureHeaders.Clear();
+        if (!requestSent ||
             !WinHttpReceiveResponse(request, nullptr))
             throw std::runtime_error("The Hugging Face download request failed before returning a response.");
         DWORD status = 0, bytes = sizeof(status);

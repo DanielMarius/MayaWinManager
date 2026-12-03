@@ -292,7 +292,8 @@ std::filesystem::path BrokerExecutable(const std::filesystem::path& managerRoot)
 Json RunBrokerCommand(const std::filesystem::path& managerRoot,const std::wstring& args,
     DWORD timeout=120000,const std::string& input={}) {
     const auto exe=BrokerExecutable(managerRoot);
-    const size_t outputLimit=args.find(L"--hf-tree")!=std::wstring::npos?16*1024*1024:65536;
+    const size_t outputLimit=(args.find(L"--hf-tree")!=std::wstring::npos ||
+        args.find(L"--hf-repositories")!=std::wstring::npos)?16*1024*1024:65536;
     auto run=RunHidden(exe,args,managerRoot,timeout,input,outputLimit);
     auto parsed=Json::parse(run.second,nullptr,false);
     if(args.find(L"--broker-access-key")!=std::wstring::npos && !run.second.empty())
@@ -455,6 +456,10 @@ Json BrokerAction(const std::filesystem::path& mayaRoot,const std::filesystem::p
         return RunBrokerCommand(managerRoot,L"--broker-access-key",60000);
     }
     if(operation=="accounts")return RunBrokerCommand(managerRoot,L"--hf-accounts",60000);
+    if(operation=="repositories") {
+        const auto id=Wide(request.value("id",std::string()));
+        return RunBrokerCommand(managerRoot,L"--hf-repositories "+Quote(id),120000);
+    }
     if(operation=="account-remove") {
         const auto id=Wide(request.value("id",std::string()));
         return RunBrokerCommand(managerRoot,L"--hf-account-remove "+Quote(id),60000);

@@ -333,7 +333,7 @@ inline MediaRunResult RunMediaGeneration(const fs::path& managerRoot,
                                          const std::function<void(State)>& reportState = {}) {
     ThrowIfMcpCancelled(isCancelled);
     const auto brokerRoot = managerRoot / L"Broker";
-    const auto serverExecutable = brokerRoot / L"bin" / L"sd-server.exe";
+    const auto serverExecutable = managerRoot / L"builds" / L"Broker" / L"bin" / L"sd-server.exe";
     if (!fs::is_regular_file(serverExecutable))
         throw std::runtime_error("The native media runtime has not been built yet. Maya was left loaded.");
     for (const auto& root : modelRoots)
@@ -398,7 +398,7 @@ inline Json RunMediaCatalog(const fs::path& managerRoot,
                             const std::function<void(State)>& reportState = {}) {
     ThrowIfMcpCancelled(isCancelled);
     const auto brokerRoot = managerRoot / L"Broker";
-    const auto serverExecutable = brokerRoot / L"bin" / L"sd-server.exe";
+    const auto serverExecutable = managerRoot / L"builds" / L"Broker" / L"bin" / L"sd-server.exe";
     if (!fs::is_regular_file(serverExecutable))
         throw std::runtime_error("The native media runtime has not been built yet. Maya was left unchanged.");
 

@@ -6,6 +6,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "hf_account_policy.h"
@@ -22,7 +23,7 @@ struct HfAccount {
 class SecretText {
 public:
     SecretText() = default;
-    explicit SecretText(std::wstring value) : value_(std::move(value)) {}
+    explicit SecretText(std::wstring value) : value_(std::move(value)) { Wipe(value); }
     SecretText(const SecretText&) = delete;
     SecretText& operator=(const SecretText&) = delete;
     SecretText(SecretText&& other) noexcept : value_(std::move(other.value_)) { other.Clear(); }
@@ -34,12 +35,20 @@ public:
 
     const std::wstring& Get() const noexcept { return value_; }
     bool Empty() const noexcept { return value_.empty(); }
+    void Reserve(size_t capacity) { value_.reserve(capacity); }
+    void Append(std::wstring_view value) {
+        if (!value.empty()) value_.append(value.data(), value.size());
+    }
     void Clear() noexcept {
-        if (!value_.empty()) SecureZeroMemory(value_.data(), value_.size() * sizeof(wchar_t));
-        value_.clear();
+        Wipe(value_);
     }
 
 private:
+    static void Wipe(std::wstring& value) noexcept {
+        if (!value.empty()) SecureZeroMemory(value.data(), value.size() * sizeof(wchar_t));
+        value.clear();
+    }
+
     std::wstring value_;
 };
 

@@ -7,6 +7,8 @@ Each section describes the user-facing changes in a tagged release and how to us
 ### Added
 
 - GitHub Actions Windows x64 build for the Manager, Worker, and Broker, with unsigned portable ZIP and installer artifacts for later trusted signing.
+- The build pipeline runs on pushes to `dev` and `main`; generated CI builds remain workflow artifacts and are not committed to either source branch.
+- Added three native Manager regression fixtures to GitHub Actions for settings flow, Chat streaming/model catalog behavior, and monitor geometry.
 - Added a reusable offline Broker smoke runner. Nine non-mutating native smoke targets run in CI and keep compiler output under the ignored `builds/Broker/tests/` directory.
 - A single ignored `builds/` root for generated Manager, Broker, media-build cache, and verification outputs; Broker startup and test paths now use `builds/Broker/MayaBroker.exe`.
 
@@ -15,11 +17,14 @@ Each section describes the user-facing changes in a tagged release and how to us
 - Added optional Comfy Desktop installation from Broker > Packages. Preflight checks Windows 10+, x64, staging space, and reports detected display hardware. A dedicated GPU is recommended but CPU-only use is allowed. The official installer is opened only after its Authenticode chain and publisher are verified; the native Broker does not require Comfy Desktop.
 - Added image and video opening in Chat, artifact gallery preview/open controls, and gallery-to-Chat attachment support.
 - Added discovery of installed model profiles so regular and abliterated profiles appear together.
+- Added a **My models** picker under Broker > Hugging Face. It lists model repositories for a saved account and opens the selected repository's files for role-based downloads; account tokens remain in Windows Credential Manager.
 - Added Maya update orchestration that records the selected profile and runtime mode for restoration after an update.
 - Added `package-release.ps1` to verify signed binary versions and make a release archive from tracked Manager/Broker source and documentation. Local runtime folders, profiles, models, and generated media executables are excluded.
 
 ### Changed
 
+- Kept the generated native media server and its manifest under the ignored `builds/Broker/bin/` directory, alongside the other build outputs.
+- Hardened transient Hugging Face, Broker, and Maya control authorization headers: build them in wipe-on-destruction buffers, avoid token-bearing concatenation temporaries, and clear the buffers after the request is sent.
 - Updated Chat thought toggles to replace the affected disclosure range in place while preserving the transcript viewport, selection, and other message links.
 - Kept the header visible while page content and the Settings submenu scroll beneath it; reduced full-page redraws during navigation and live monitor refresh.
 - Reworked the Monitor cards and legends for throughput, context, expert placement, GPU and VRAM use, and recent requests.
@@ -34,6 +39,7 @@ Each section describes the user-facing changes in a tagged release and how to us
 - **Install Maya:** open About and updates, run the preflight, choose a destination or keep the Program Files default, then follow Project Maya's setup prompts. Program Files may request one-time folder permission; the Manager itself remains non-elevated.
 - **Install optional Comfy Desktop:** open Broker > Packages, run the check, review detected hardware and staging space, then choose Download and install. Comfy's setup selects the local build and storage location; models use additional space.
 - **Choose Maya or Broker mode:** use the header's runtime switch. Broker activation checks that Maya is idle and has no queued request.
+- **Browse Hugging Face models:** under Broker > Hugging Face, select a saved account, click **My models**, choose a repository, then click **Browse repository files**. Choose a file role before downloading.
 - **Open media:** click an image or video in Chat, or select a gallery artifact to preview/open it or attach it to Chat.
 
 ### Release checks
