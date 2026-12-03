@@ -1,0 +1,78 @@
+param(
+    [string]$VcVars64Path = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat',
+    [string]$BuildRoot = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+$buildsRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot 'builds'))
+$buildRoot = if ([string]::IsNullOrWhiteSpace($BuildRoot)) {
+    Join-Path $buildsRoot 'Broker\tests'
+} else {
+    [IO.Path]::GetFullPath($BuildRoot)
+}
+$buildRoot = [IO.Path]::GetFullPath($buildRoot)
+$buildsPrefix = $buildsRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+if (-not $buildRoot.StartsWith($buildsPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Offline smoke output must stay under builds/: $buildRoot"
+}
+if (-not (Test-Path -LiteralPath $VcVars64Path -PathType Leaf)) {
+    throw "Visual Studio x64 setup was not found: $VcVars64Path"
+}
+
+$stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6)
+$runRoot = Join-Path $buildRoot ('offline-smokes-' + $stamp)
+if (Test-Path -LiteralPath $runRoot) { throw "Smoke output already exists: $runRoot" }
+$objectRoot = Join-Path $runRoot 'obj'
+New-Item -ItemType Directory -Path $objectRoot -Force | Out-Null
+
+$tests = @(
+    'hf_account_policy_smoke',
+    'hf_asset_policy_smoke',
+    'hf_integrity_smoke',
+    'hf_lfs_oid_smoke',
+    'http_server_smoke',
+    'mcp_stdio_cancel_smoke',
+    'policy_smoke',
+    'proxy_smoke',
+    'ui_midcheck_smoke'
+)
+$libraries = 'winhttp.lib advapi32.lib crypt32.lib ole32.lib oleaut32.lib shell32.lib ws2_32.lib bcrypt.lib wbemuuid.lib iphlpapi.lib comctl32.lib urlmon.lib'
+$commands = [Collections.Generic.List[string]]::new()
+$commands.Add('@echo off')
+$commands.Add('setlocal')
+$commands.Add(('set "TMP={0}"' -f $objectRoot))
+$commands.Add(('set "TEMP={0}"' -f $objectRoot))
+$commands.Add('set "MAYA_XS_ROOT="')
+$commands.Add(('call "{0}" >nul' -f $VcVars64Path))
+$commands.Add('if errorlevel 1 exit /b 1')
+$commands.Add(('cd /d "{0}"' -f $runRoot))
+$commands.Add(('set "LIBS={0}"' -f $libraries))
+
+foreach ($test in $tests) {
+    $source = Join-Path $PSScriptRoot ($test + '.cpp')
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Smoke source is missing: $source" }
+    $object = Join-Path $objectRoot ($test + '.obj')
+    $executable = Join-Path $runRoot ($test + '.exe')
+    $commands.Add(('cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /I"{0}" /Fo"{1}" "{2}" /Fe"{3}" /link %LIBS%' -f (Join-Path $repoRoot 'src'), $object, $source, $executable))
+    $commands.Add('if errorlevel 1 exit /b 1')
+    $commands.Add(('"{0}"' -f $executable))
+    $commands.Add('if errorlevel 1 exit /b 1')
+    $commands.Add(('echo {0}=passed' -f $test))
+}
+
+$commandPath = Join-Path $runRoot 'run-offline-smokes.cmd'
+$stdoutPath = Join-Path $runRoot 'stdout.log'
+$stderrPath = Join-Path $runRoot 'stderr.log'
+[IO.File]::WriteAllLines($commandPath, $commands, [Text.Encoding]::ASCII)
+$process = Start-Process -FilePath $env:ComSpec -ArgumentList @('/d', '/c', ('"' + $commandPath + '"')) `
+    -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+if (Test-Path -LiteralPath $stdoutPath) { Get-Content -LiteralPath $stdoutPath }
+if (Test-Path -LiteralPath $stderrPath) { Get-Content -LiteralPath $stderrPath }
+if ($process.ExitCode -ne 0) {
+    $global:LASTEXITCODE = $process.ExitCode
+    throw "Offline Broker smoke checks failed with exit code $($process.ExitCode). Output retained under $runRoot"
+}
+
+$global:LASTEXITCODE = 0
+Write-Output "Offline Broker smoke checks passed: $($tests.Count) targets. Output: $runRoot"

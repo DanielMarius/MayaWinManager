@@ -7,6 +7,7 @@ Each section describes the user-facing changes in a tagged release and how to us
 ### Added
 
 - GitHub Actions Windows x64 build for the Manager, Worker, and Broker, with unsigned portable ZIP and installer artifacts for later trusted signing.
+- Added a reusable offline Broker smoke runner. Nine non-mutating native smoke targets run in CI and keep compiler output under the ignored `builds/Broker/tests/` directory.
 - A single ignored `builds/` root for generated Manager, Broker, media-build cache, and verification outputs; Broker startup and test paths now use `builds/Broker/MayaBroker.exe`.
 
 - Added a runtime selector for Maya-only or Maya + Broker operation, with guarded state checks and a visible transition state.

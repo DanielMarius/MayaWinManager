@@ -1139,3 +1139,11 @@ Correction to the previous status note: the current live UI inventory does not s
 - [x] Added a dev-only GitHub Actions workflow for x64 Manager/Worker/Broker compilation, a portable ZIP, and a Program Files Inno Setup installer. The Manager launch after install uses the original user's non-elevated credentials.
 - [ ] GitHub Actions run and uploaded artifacts still need verification after pushing `dev`; the workflow deliberately builds unsigned artifacts and contains no signing secrets.
 - [ ] `main` remains at the last published release and contains no generated `builds/` content. The v0.0.4 tag/release is still pending final acceptance.
+
+## Offline smoke runner and root artifact relocation - 2026-12-03
+
+- [x] Added `Broker/tests/run-offline-smokes.ps1`; it compiles and runs nine offline Broker/UI checks with all compiler output inside `builds/Broker/tests/`. It clears `MAYA_XS_ROOT` for isolation and does not read Hugging Face credentials, contact Maya, or invoke media models.
+- [x] Wired the same runner into the dev-only GitHub Actions job before packaging.
+- [x] Ran all nine targets locally: HF account/asset policy, HF SHA-256/Git OID integrity, HTTP framing, MCP cancellation with a synthetic key, Broker lifecycle policy, streaming proxy, and Manager UI policy. All passed; the HTTP tests used ephemeral loopback listeners.
+- [x] Moved 37 untracked compiler object files and build logs (50,909,524 bytes) from the repository root to `builds/root-generated-20261203T160213Z-8049c686/`. SHA-256 and length were checked after every move; the folder is ignored by Git and has a local migration manifest.
+- [ ] GitHub Actions upload/artifact verification still awaits the signed `dev` commit and push. The live Maya engine remains untouched; Maya/Broker switching, Maya updates, and model/media acceptance stay gated on Daniel's active-workload confirmation.

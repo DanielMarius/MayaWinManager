@@ -48,7 +48,7 @@ The build compiles the native Manager and Worker with the static MSVC runtime, e
 
 Pass the -KeepBuildScratch switch to retain compiler diagnostics under `builds/WinManager`. The Worker links Windows URLMon and trust libraries for the optional Comfy Desktop package check and verified installer handoff.
 
-GitHub Actions runs the unsigned Windows x64 Manager, Worker, and Broker build on pushes to `dev`, then publishes an unsigned portable ZIP and Inno Setup installer as run artifacts. The installer defaults to `%ProgramFiles%\Maya-XS\WinManager`, beside Maya's default install folder, and starts the Manager with the original user's non-elevated credentials. The installer artifact is prepared for a later trusted signing step; no signing key or certificate is stored in CI.
+GitHub Actions runs nine offline Broker smoke checks plus the unsigned Windows x64 Manager, Worker, and Broker builds on pushes to `dev`, then publishes an unsigned portable ZIP and Inno Setup installer as run artifacts. The installer defaults to `%ProgramFiles%\Maya-XS\WinManager`, beside Maya's default install folder, and starts the Manager with the original user's non-elevated credentials. The installer artifact is prepared for a later trusted signing step; no signing key or certificate is stored in CI.
 
 The one vendored build dependency is nlohmann/json 3.12.0, included under src/third_party/nlohmann with its MIT license. The executables use Windows system libraries; they do not bundle Python, model weights, CUDA, a browser, or third-party DLLs.
 

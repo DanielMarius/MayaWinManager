@@ -41,6 +41,12 @@ jobs:
           & .\Broker\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -OutputRoot 'builds\ci\broker' -CandidateOnly
           if ($LASTEXITCODE -ne 0) { throw 'The Broker build failed.' }
 
+      - name: Run offline Broker smoke checks
+        shell: pwsh
+        run: |
+          & .\Broker\tests\run-offline-smokes.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}'
+          if ($LASTEXITCODE -ne 0) { throw 'The offline Broker smoke checks failed.' }
+
       - name: Package portable ZIP and installer
         shell: pwsh
         run: |
@@ -84,7 +90,7 @@ jobs:
           Write-Output "Built unsigned x64 ZIP and installer for v$version. No signing credentials were used."
 
       - name: Upload unsigned distribution artifacts
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: MayaWinManager-windows-x64-${{ github.sha }}
           path: builds/ci/dist/*
