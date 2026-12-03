@@ -284,7 +284,7 @@ std::filesystem::path FindExecutable(const wchar_t* name) {
 }
 
 std::filesystem::path BrokerExecutable(const std::filesystem::path& managerRoot) {
-    const auto exe=managerRoot/L"Broker"/L"build"/L"MayaBroker.exe";
+    const auto exe=managerRoot/L"builds"/L"Broker"/L"MayaBroker.exe";
     if(!std::filesystem::is_regular_file(exe))throw std::runtime_error("The native Maya Broker has not been compiled yet.");
     return exe;
 }
@@ -374,7 +374,7 @@ Json BrokerAction(const std::filesystem::path& mayaRoot,const std::filesystem::p
     const auto managerText=Quote(managerRoot.wstring());
     const auto mayaText=Quote(mayaRoot.wstring());
     const auto profileText=Quote(profile.wstring());
-    const auto brokerPath=managerRoot/L"Broker"/L"build"/L"MayaBroker.exe";
+    const auto brokerPath=managerRoot/L"builds"/L"Broker"/L"MayaBroker.exe";
     if(operation=="snapshot") {
         const bool built=std::filesystem::is_regular_file(brokerPath);
         const bool processPresent=MayaBrokerProcessPresent();
@@ -1126,7 +1126,7 @@ Json StartBrokerAfterMayaUpdate(const std::filesystem::path &root,
                                 std::string &recoveryNote)
 {
     const auto managerRoot = root / L"WinManager";
-    const auto brokerPath = managerRoot / L"Broker" / L"build" / L"MayaBroker.exe";
+    const auto brokerPath = managerRoot / L"builds" / L"Broker" / L"MayaBroker.exe";
     Json enableRequest{{"operation", "enable"}};
     try
     {

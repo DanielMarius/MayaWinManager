@@ -1,5 +1,6 @@
 param(
     [string]$VcVars64Path = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat',
+    [string]$OutputRoot = '',
     [switch]$CandidateOnly
 )
 
@@ -17,7 +18,7 @@ function Get-Sha256Hex([string]$Path) {
 
 $brokerRoot = $PSScriptRoot
 $managerRoot = Split-Path -Parent $brokerRoot
-$buildRoot = Join-Path $brokerRoot 'build'
+$buildRoot = if ([string]::IsNullOrWhiteSpace($OutputRoot)) { Join-Path $managerRoot 'builds\Broker' } else { [IO.Path]::GetFullPath($OutputRoot) }
 $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6)
 $outputRoot = if ($CandidateOnly) { Join-Path $buildRoot ('candidate-' + $stamp) } else { $buildRoot }
 $objectRoot = Join-Path $outputRoot 'obj'

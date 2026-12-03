@@ -1,5 +1,6 @@
 param(
     [string]$VcVars64Path = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat',
+    [string]$BuildRoot = '',
     [switch]$KeepBuildScratch,
     [switch]$CandidateOnly,
     [switch]$AllowUnsigned
@@ -9,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $mayaRoot = Split-Path -Parent $root
 $source = Join-Path $root 'src'
+$BuildRoot = if ([string]::IsNullOrWhiteSpace($BuildRoot)) { Join-Path $root 'builds\WinManager' } else { [IO.Path]::GetFullPath($BuildRoot) }
 $version = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw).Trim()
 
 function Get-Sha256Hex([string]$Path) {
@@ -22,7 +24,7 @@ function Get-Sha256Hex([string]$Path) {
 }
 
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION value: $version" }
-if (!(Test-Path -LiteralPath (Join-Path $mayaRoot 'maya.py') -PathType Leaf)) {
+if (!$CandidateOnly -and !(Test-Path -LiteralPath (Join-Path $mayaRoot 'maya.py') -PathType Leaf)) {
     throw 'Place WinManager directly under the Maya-XS folder containing maya.py.'
 }
 if (!(Test-Path -LiteralPath $VcVars64Path -PathType Leaf)) { throw "Visual Studio x64 setup not found: $VcVars64Path" }
@@ -59,7 +61,8 @@ if (!$signTool) {
 }
 if ($signingCertificate -and !$signTool) { throw 'A local signing certificate exists, but SignTool is unavailable.' }
 $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6)
-$build = Join-Path $root ('.build-' + $stamp)
+New-Item -ItemType Directory -Path $BuildRoot -Force | Out-Null
+$build = Join-Path $BuildRoot ('.build-' + $stamp)
 $release = $root
 New-Item -ItemType Directory -Path $build | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $build 'obj-app'),(Join-Path $build 'obj-worker'),(Join-Path $build 'obj-icon') | Out-Null

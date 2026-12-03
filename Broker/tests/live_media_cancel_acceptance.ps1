@@ -14,7 +14,7 @@ if ($CancelDelaySeconds -lt 2 -or $CancelDelaySeconds -gt 30) {
 
 $managerRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $mayaRoot = Split-Path -Parent $managerRoot
-$brokerExe = Join-Path $managerRoot 'Broker\build\MayaBroker.exe'
+$brokerExe = Join-Path $managerRoot 'builds\Broker\MayaBroker.exe'
 $checkpoint = Join-Path $managerRoot 'Broker\assets\checkpoints\v1-5-pruned-emaonly.safetensors'
 $gallery = Join-Path $managerRoot 'Broker\gallery'
 if (-not (Test-Path -LiteralPath $brokerExe -PathType Leaf)) { throw 'The built MayaBroker.exe is missing.' }

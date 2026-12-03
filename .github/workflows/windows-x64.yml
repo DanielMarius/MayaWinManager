@@ -1,0 +1,92 @@
+name: Windows x64 build
+
+on:
+  push:
+    branches:
+      - dev
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build native apps and installer
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Find Visual Studio x64 tools
+        id: vs
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (!(Test-Path -LiteralPath $vswhere -PathType Leaf)) { throw 'vswhere.exe was not found on the Windows runner.' }
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Visual Studio x64 C++ tools were not found.' }
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          if (!(Test-Path -LiteralPath $vcvars -PathType Leaf)) { throw 'Visual Studio vcvars64.bat was not found.' }
+          "vcvars=$vcvars" >> $env:GITHUB_OUTPUT
+
+      - name: Build Manager and Worker
+        shell: pwsh
+        run: |
+          & .\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -BuildRoot 'builds\ci\manager' -CandidateOnly
+          if ($LASTEXITCODE -ne 0) { throw 'The Manager/Worker build failed.' }
+
+      - name: Build Broker
+        shell: pwsh
+        run: |
+          & .\Broker\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -OutputRoot 'builds\ci\broker' -CandidateOnly
+          if ($LASTEXITCODE -ne 0) { throw 'The Broker build failed.' }
+
+      - name: Package portable ZIP and installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -LiteralPath 'VERSION' -Raw).Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION: $version" }
+          $manager = Get-ChildItem 'builds\ci\manager' -Directory -Filter '.build-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+          $broker = Get-ChildItem 'builds\ci\broker' -Directory -Filter 'candidate-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+          if (!$manager -or !$broker) { throw 'A compiled candidate directory is missing.' }
+          foreach ($file in @('MayaNative.exe','MayaManagerWorker.exe')) {
+            if (!(Test-Path -LiteralPath (Join-Path $manager.FullName $file) -PathType Leaf)) { throw "Missing Manager output: $file" }
+          }
+          if (!(Test-Path -LiteralPath (Join-Path $broker.FullName 'MayaBroker.exe') -PathType Leaf)) { throw 'Missing Broker output.' }
+
+          $dist = Join-Path $env:GITHUB_WORKSPACE 'builds\ci\dist'
+          $portable = Join-Path $dist "MayaWinManager-$version-win-x64-unsigned"
+          New-Item -ItemType Directory -Path $portable -Force | Out-Null
+          foreach ($file in @('MayaNative.exe','MayaManagerWorker.exe')) { Copy-Item -LiteralPath (Join-Path $manager.FullName $file) -Destination $portable }
+          $portableBroker = Join-Path $portable 'builds\Broker'
+          New-Item -ItemType Directory -Path $portableBroker -Force | Out-Null
+          Copy-Item -LiteralPath (Join-Path $broker.FullName 'MayaBroker.exe') -Destination $portableBroker
+          foreach ($file in @('VERSION','LICENSE','README.md','CHANGELOG.md','REQUIREMENTS.md')) { Copy-Item -LiteralPath $file -Destination $portable }
+          Copy-Item -LiteralPath 'build.ps1' -Destination $portable
+          $portableBrokerSource = Join-Path $portable 'Broker'
+          New-Item -ItemType Directory -Path $portableBrokerSource -Force | Out-Null
+          Copy-Item -LiteralPath 'Broker\build.ps1','Broker\build-media.ps1' -Destination $portableBrokerSource -Force
+          Copy-Item -LiteralPath 'src' -Destination $portable -Recurse
+          Copy-Item -LiteralPath 'Broker\src' -Destination $portableBrokerSource -Recurse
+          $zip = Join-Path $dist "MayaWinManager-$version-win-x64-unsigned.zip"
+          Compress-Archive -Path (Join-Path $portable '*') -DestinationPath $zip -CompressionLevel Optimal
+
+          $iscc = (Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
+          if (!$iscc) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed.' }
+            $iscc = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup*') -Filter 'ISCC.exe' -File -Recurse | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (!$iscc -or !(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'ISCC.exe was not found after installing Inno Setup.' }
+          & $iscc "/DAppVersion=$version" "/DManagerBuildDir=$($manager.FullName)" "/DBrokerBuildDir=$($broker.FullName)" "/DRepoRoot=$env:GITHUB_WORKSPACE" "/DOutputDir=$dist" 'installer\MayaWinManager.iss'
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installer compilation failed.' }
+          Write-Output "Built unsigned x64 ZIP and installer for v$version. No signing credentials were used."
+
+      - name: Upload unsigned distribution artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: MayaWinManager-windows-x64-${{ github.sha }}
+          path: builds/ci/dist/*
+          if-no-files-found: error
+          retention-days: 30

@@ -158,7 +158,7 @@ private:
     }
 
     fs::path EnsureMcpConfig() const {
-        const auto brokerExe = managerRoot_ / L"Broker" / L"build" / L"MayaBroker.exe";
+        const auto brokerExe = managerRoot_ / L"builds" / L"Broker" / L"MayaBroker.exe";
         if (!fs::is_regular_file(brokerExe))
             throw std::runtime_error("The native Maya Broker executable is missing; its MCP bridge was not configured.");
         const Json config{{"mcpServers", Json{{"maya_broker", Json{

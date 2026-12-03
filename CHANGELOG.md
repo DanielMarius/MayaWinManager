@@ -2,9 +2,12 @@
 
 Each section describes the user-facing changes in a tagged release and how to use them. The v0.0.1–v0.0.3 notes are reconstructed from signed tags and repository history.
 
-## [0.0.4] - 2026-12-03
+## [0.0.4] - Unreleased
 
 ### Added
+
+- GitHub Actions Windows x64 build for the Manager, Worker, and Broker, with unsigned portable ZIP and installer artifacts for later trusted signing.
+- A single ignored `builds/` root for generated Manager, Broker, media-build cache, and verification outputs; Broker startup and test paths now use `builds/Broker/MayaBroker.exe`.
 
 - Added a runtime selector for Maya-only or Maya + Broker operation, with guarded state checks and a visible transition state.
 - Added a fresh Maya install flow that fetches current Project Maya source, offers a destination folder, defaults to `%ProgramFiles%\Maya-XS`, runs Maya's own checks, and hands setup to its upstream launcher.
@@ -36,11 +39,11 @@ Each section describes the user-facing changes in a tagged release and how to us
 
 - Built and verified the x64 candidate; PE checks found no browser-runtime imports.
 - Built a separate native Broker candidate; its x64 PE checks passed and the live Broker was not replaced.
-- Offline checks passed for Comfy preflight rules, multi-monitor geometry, Broker transition policy, Hugging Face account/asset policies, and Manager UI policy smoke cases.
+- All 10 Broker C++ offline smoke tests passed, covering HF account/asset policy and integrity, loopback HTTP/SSE proxy, MCP cancellation, and Broker/UI policy. Five focused Manager tests passed for Comfy preflight, multi-monitor geometry, settings/update flow, Chat syntax highlighting, and runtime ownership. No Maya or media workload was used.
 - Verified Hide thoughts in the live Chat: it collapses only the selected block, leaves other disclosures collapsed, and preserves later tool/media messages.
 - Updated and tested the Comfy preflight against the official Windows requirements. The current official installer download is Authenticode-valid and signed by Drip Artificial Inc; it was not run.
 - Verified the first-install package boundary: only the Manager/Worker, documentation, Manager source, Broker source, and Broker build scripts are copied into a new Maya checkout; local Broker runtime, assets, profiles, and generated binaries are excluded.
-- Release executables use the local self-signed publisher certificate; Git commits and tags are GPG-signed. The local Authenticode certificate does not establish public publisher trust on another PC.
+- The local production executables are Authenticode-signed under the self-signed publisher certificate. New GitHub Actions artifacts are intentionally unsigned until a trusted signing workflow is configured. The v0.0.4 tag and release publication remain pending; the local certificate does not establish public publisher trust on another PC.
 - Maya and Broker were not stopped, switched, or updated during this release work. Live Maya/Broker switching, multi-monitor visual acceptance, first-time setup, Comfy installation, and Broker-active Maya update restoration remain unverified here.
 
 ## [0.0.3] - 2026-11-30

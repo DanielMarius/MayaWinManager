@@ -1124,3 +1124,18 @@ Correction to the previous status note: the current live UI inventory does not s
 - [x] `Broker/tests/ui_midcheck_smoke.cpp` compiled and ran with the normal `/DNOMINMAX` build flag; result `ui-midcheck-smokes=passed`.
 - [ ] Hide thoughts and scroll behavior still need live visual verification. MayaNative PID 178520, Maya PID 45568, and Broker PID 176168 were present and unchanged; do not restart the Manager, Maya, or Broker while the active Malkah workload remains gated.
 - [ ] Complete the standalone Maya bootstrap, install-folder chooser, Program Files write policy, and optional ComfyUI package decision before v0.0.4 release.
+
+## Broker-aware update implementation and offline verification - 2026-12-03
+
+- [x] Worker source implements guarded Maya + Broker updates: preflight checks Broker readiness, no media lease, matching profile, loaded model and Maya idleness; it hands off to Maya-only, updates through the Manager path, then restores and verifies Broker readiness, profile and model. Failure handling attempts Broker recovery and reports when recovery fails.
+- [x] Offline policy assertions cover the supported handoff/legacy-restore decision, preflight blockers and restored-state matching.
+- [x] Ran all 10 Broker C++ offline smoke tests and five focused Manager native tests; all passed. Test outputs were isolated under the user Temp directory. No live Maya update, Broker switch, model, or media operation was executed.
+- [ ] Live Broker-aware update and round-trip acceptance remain pending Daniel's confirmation that Drakula's active Malkah task is finished.
+
+## Generated build layout and GitHub Actions - 2026-12-03
+
+- [x] Moved 100 generated build, verification, Broker-output, and CUDA-cache directories (18,975 files; about 6.19 GiB) under the single ignored `builds/` root. File counts and total byte sizes matched after each move; an inventory is recorded in the ignored local migration JSON.
+- [x] The root Manager build script now keeps compiler scratch in `builds/WinManager`; the Broker compiler, media-build cache, Manager lookup, MCP bridge, and live acceptance scripts use `builds/Broker`.
+- [x] Added a dev-only GitHub Actions workflow for x64 Manager/Worker/Broker compilation, a portable ZIP, and a Program Files Inno Setup installer. The Manager launch after install uses the original user's non-elevated credentials.
+- [ ] GitHub Actions run and uploaded artifacts still need verification after pushing `dev`; the workflow deliberately builds unsigned artifacts and contains no signing secrets.
+- [ ] `main` remains at the last published release and contains no generated `builds/` content. The v0.0.4 tag/release is still pending final acceptance.

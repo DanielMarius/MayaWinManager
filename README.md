@@ -42,11 +42,13 @@ Requirements:
 - Visual Studio 2022 C++ build tools and Windows SDK
 - The Manager folder placed under the Maya-XS root
 
-Run build.ps1 from PowerShell in this folder.
+Run build.ps1 from PowerShell in this folder. Manager build scratch and Broker outputs are kept under the ignored `builds/` directory; production Manager binaries remain beside this README.
 
-The build compiles the native Manager and Worker with the static MSVC runtime, embeds the Maya and DeepSeek icons, embeds the standard-user execution manifest and version metadata, checks that both outputs are x64, and writes the current executables directly beside this README. Compiler scratch is temporary. If replacing existing executables, the script first makes and verifies timestamped backups.
+The build compiles the native Manager and Worker with the static MSVC runtime, embeds the Maya and DeepSeek icons, embeds the standard-user execution manifest and version metadata, checks that both outputs are x64, and writes the current executables directly beside this README. If replacing existing executables, the script first makes and verifies timestamped backups.
 
-Pass the -KeepBuildScratch switch to retain compiler diagnostics instead of removing the scratch directory. The Worker links Windows URLMon and trust libraries for the optional Comfy Desktop package check and verified installer handoff.
+Pass the -KeepBuildScratch switch to retain compiler diagnostics under `builds/WinManager`. The Worker links Windows URLMon and trust libraries for the optional Comfy Desktop package check and verified installer handoff.
+
+GitHub Actions runs the unsigned Windows x64 Manager, Worker, and Broker build on pushes to `dev`, then publishes an unsigned portable ZIP and Inno Setup installer as run artifacts. The installer defaults to `%ProgramFiles%\Maya-XS\WinManager`, beside Maya's default install folder, and starts the Manager with the original user's non-elevated credentials. The installer artifact is prepared for a later trusted signing step; no signing key or certificate is stored in CI.
 
 The one vendored build dependency is nlohmann/json 3.12.0, included under src/third_party/nlohmann with its MIT license. The executables use Windows system libraries; they do not bundle Python, model weights, CUDA, a browser, or third-party DLLs.
 
@@ -71,7 +73,7 @@ Maya's own web app and its engine implementation remain in the Project Maya repo
 
 ## Development branches
 
-Work on dev. The production main branch contains only the current version at the repository root; version-named build directories stay off main. Signed release tags and downloadable archives point to the current release.
+Work on dev. Generated build output is kept under the local, ignored `builds/` directory and is never committed to `main`. The production main branch contains only release source and supporting files at the repository root. Signed release tags and downloadable archives point to the current release.
 
 ## Code signing policy
 

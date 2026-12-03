@@ -40,7 +40,7 @@ foreach ($relative in $trackedSource) {
     if ($relative -notmatch '^(src/|Broker/src/|Broker/build\.ps1$|Broker/build-media\.ps1$)') {
         throw "Unexpected release source path: $relative"
     }
-    if ($relative -match '(^|/)(runtime|assets|bin|models|gallery|slots|logs)(/|$)|(^|/)(HF\.txt|config\.local\.json|mcp-config[^/]*\.json)$') {
+    if ($relative -match '^Broker/(runtime|assets|bin|models|gallery|slots|logs)/|(^|/)(HF\.txt|config\.local\.json|mcp-config[^/]*\.json)$') {
         throw "Private or generated data is not allowed in a release package: $relative"
     }
     $path = Join-Path $repoRoot $relative.Replace('/', '\')
@@ -73,7 +73,7 @@ try {
     foreach ($required in @('MayaNative.exe', 'MayaManagerWorker.exe', 'VERSION', 'LICENSE', 'README.md', 'CHANGELOG.md', 'REQUIREMENTS.md', 'src/third_party/nlohmann/json.hpp', 'Broker/src/main.cpp', 'Broker/build.ps1', 'Broker/build-media.ps1')) {
         if ($names -notcontains $required) { throw "Release archive is missing required content: $required" }
     }
-    if ($names | Where-Object { $_ -match '(^|/)(runtime|assets|bin|models|gallery|slots|logs)(/|$)|HF\.txt|config\.local\.json' }) {
+    if ($names | Where-Object { $_ -match '^Broker/(runtime|assets|bin|models|gallery|slots|logs)/|(^|/)(HF\.txt|config\.local\.json|mcp-config[^/]*\.json)$' }) {
         throw 'Release archive contains a local runtime, model, or credential path.'
     }
 }

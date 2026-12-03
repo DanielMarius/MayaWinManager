@@ -13,7 +13,7 @@ if ($Steps -lt 4 -or $Steps -gt 40) {
 }
 
 $managerRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$brokerExe = Join-Path $managerRoot 'Broker\build\MayaBroker.exe'
+$brokerExe = Join-Path $managerRoot 'builds\Broker\MayaBroker.exe'
 $gallery = Join-Path $managerRoot 'Broker\gallery'
 if (-not (Test-Path -LiteralPath $brokerExe -PathType Leaf)) { throw 'The built MayaBroker.exe is missing.' }
 $nvidiaPath = (Get-Command nvidia-smi.exe -ErrorAction Stop).Source

@@ -1,5 +1,7 @@
 # Keep the previous live runtime local until its process exits.
 /native/
+/builds/*
+!/builds/README.md
 /.codex-mem-win/
 /audit-artifacts/
 /audit-backups/

@@ -15,7 +15,7 @@ if ($TimeoutMinutes -lt 2 -or $TimeoutMinutes -gt 40) {
 
 $managerRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if ([string]::IsNullOrWhiteSpace($BrokerExecutable)) {
-    $BrokerExecutable = Join-Path $managerRoot 'Broker\build\MayaBroker.exe'
+    $BrokerExecutable = Join-Path $managerRoot 'builds\Broker\MayaBroker.exe'
 }
 if (-not (Test-Path -LiteralPath $BrokerExecutable -PathType Leaf)) {
     throw 'The selected native Maya Broker executable is missing.'
