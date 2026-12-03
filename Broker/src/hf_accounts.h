@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "hf_account_policy.h"
 
 namespace maya_broker {
 
@@ -52,7 +53,7 @@ public:
         DWORD count = 0;
         if (!CredEnumerateW(L"MayaXS.WinManager.Broker.HF.*", 0, &count, &entries)) {
             const DWORD error = GetLastError();
-            if (error == ERROR_NOT_FOUND) return {};
+            if (error == ERROR_NOT_FOUND) return {{HfPublicAccountId, HfPublicAccountLabel}};
             throw std::runtime_error("Windows Credential Manager could not list Hugging Face accounts.");
         }
         std::vector<HfAccount> result;
@@ -71,6 +72,7 @@ public:
             throw;
         }
         WipeAndFree(entries, count);
+        result.push_back({HfPublicAccountId, HfPublicAccountLabel});
         std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
         return result;
     }
@@ -96,6 +98,7 @@ public:
     }
 
     SecretText Read(const std::wstring& id) const {
+        if (id == HfPublicAccountId) return SecretText{};
         if (!ValidId(id)) throw std::runtime_error("Invalid Hugging Face account alias.");
         PCREDENTIALW credential = nullptr;
         const auto target = Target(id);
@@ -124,11 +127,7 @@ public:
 
 private:
     static bool ValidId(const std::wstring& id) noexcept {
-        return !id.empty() && id.size() <= 48 &&
-            std::all_of(id.begin(), id.end(), [](wchar_t c) {
-                return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
-                       (c >= L'0' && c <= L'9') || c == L'-' || c == L'_';
-            });
+        return IsValidHfAccountAlias(id);
     }
 
     static void Validate(const std::wstring& id, const std::wstring& label, const std::wstring& token) {

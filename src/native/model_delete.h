@@ -9,6 +9,7 @@ inline std::vector<std::string> ModelDeleteTargets(const Json &models)
     if (!models.is_array()) return targets;
     for (const auto &model : models)
         if (model.is_object() && !model.value("running", false) && model.value("ok", false) &&
+            !model.value("broker_external_profile", false) &&
             model.contains("file") && model["file"].is_string() && !model["file"].get<std::string>().empty())
             targets.push_back(model["file"].get<std::string>());
     return targets;
@@ -88,7 +89,8 @@ inline std::string ModelDeleteOutcomeText(const Json &outcome)
 
 inline bool ModelDeleteEnabled(const Json &model, const Json &models, bool restarts)
 {
-    return !model.value("running", false) || (restarts && !ModelDeleteTargets(models).empty());
+    return model.is_object() && !model.value("broker_external_profile", false) &&
+           (!model.value("running", false) || (restarts && !ModelDeleteTargets(models).empty()));
 }
 
 inline std::string ModelDeleteItemLabel(const Json &item)

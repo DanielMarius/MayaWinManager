@@ -79,6 +79,10 @@ public:
                                          const std::string& resumeJob={}) const {
         auto session=OpenSession();auto conn=WinHttpConnect(session,cfg.ConnectHost().c_str(),cfg.port,0);
         if(!conn){WinHttpCloseHandle(session);throw std::runtime_error("Maya chat connection failed.");}
+        // Deep prefill and MCP jobs can leave a stream idle for longer than the normal API timeout.
+        if(!WinHttpSetTimeouts(session,5000,5000,30000,600000)){
+            WinHttpCloseHandle(conn);WinHttpCloseHandle(session);throw std::runtime_error("Maya chat stream timeout could not be configured.");
+        }
         const auto headers=Headers(true,true);const auto data=body.dump(-1,' ',false,Json::error_handler_t::replace);
         std::string job=resumeJob;size_t received=0;bool finished=false,wasCancelled=false,apiError=false;DWORD lastStatus=0;
         auto read=[&](const wchar_t* method,const std::wstring& path,const std::string* payload)->bool {
@@ -96,7 +100,14 @@ public:
                 DWORD n=sizeof(lastStatus);WinHttpQueryHeaders(req,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&lastStatus,&n,nullptr);
                 if(lastStatus<200||lastStatus>=300){std::string err;ReadAll(req,err,2*1024*1024);if(NativeChatNeedsApiKeyHint(lastStatus,payload!=nullptr))throw std::runtime_error(NativeChatApiKeyRequiredMessage);throw std::runtime_error(NativeHttpApiErrorText(err,lastStatus,true));}
                 std::string pending;char buf[8192];DWORD got=0;bool ended=false;
-                for(;;){got=0;if(!WinHttpReadData(req,buf,sizeof(buf),&got)||!got)break;pending.append(buf,got);size_t p=0;
+                for(;;){got=0;if(!WinHttpReadData(req,buf,sizeof(buf),&got)){
+                        const DWORD error=GetLastError();
+                        if(job.empty())throw std::runtime_error(error==ERROR_WINHTTP_TIMEOUT?
+                            "Maya chat stream timed out before providing a resumable job ID.":
+                            "Maya chat stream disconnected before providing a resumable job ID.");
+                        break;
+                    }
+                    if(!got)break;pending.append(buf,got);size_t p=0;
                     for(;;){auto e=pending.find('\n',p);if(e==std::string::npos){pending.erase(0,p);break;}std::string line=pending.substr(p,e-p);if(!line.empty()&&line.back()=='\r')line.pop_back();p=e+1;
                         if(line.rfind("data:",0)!=0)continue;auto s=line.substr(5);while(!s.empty()&&s.front()==' ')s.erase(s.begin());if(s=="[DONE]"){ended=true;continue;}auto j=Json::parse(s,nullptr,false);if(j.is_discarded())continue;
                         if(j.contains("id")&&j["id"].is_string()&&job.empty())job=j["id"].get<std::string>();

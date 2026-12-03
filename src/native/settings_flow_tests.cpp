@@ -38,6 +38,9 @@
 #include "model_switch_result.h"
 #include "model_switch_watch.h"
 #include "thought_display.h"
+#include "broker_mode_toggle.h"
+#include "broker_update_policy.h"
+#include "page_scroll_policy.h"
 #include "about_report.h"
 #include "keyboard_shortcuts.h"
 #include "startup_question.h"
@@ -433,11 +436,11 @@ int main()
     for (size_t i = 0; i < normalIdeas.size(); ++i)
         assert(normalIdeas[i].label == normalIdeaLabels[i] && normalIdeas[i].prompt == normalIdeaPrompts[i]);
     assert(turboIdeas[0].label == turboIdeaLabels[0] &&
-           turboIdeas[0].prompt == L"Write a Python function that merges overlapping intervals in a list of (start, end) pairs, with a few tests.");
+           std::wstring(turboIdeas[0].prompt) == L"Write a Python function that merges overlapping intervals in a list of (start, end) pairs, with a few tests.");
     assert(turboIdeas[1].label == turboIdeaLabels[1] && turboIdeas[1].prompt == normalIdeas[0].prompt);
     assert(turboIdeas[2].label == turboIdeaLabels[2] && turboIdeas[2].prompt == normalIdeas[1].prompt);
     assert(turboIdeas[3].label == turboIdeaLabels[3] &&
-           turboIdeas[3].prompt == L"This function should return the median of a list but is wrong for even lengths. Find the bug and fix it:\n\n```python\n\n```");
+           std::wstring(turboIdeas[3].prompt) == L"This function should return the median of a list but is wrong for even lengths. Find the bug and fix it:\n\n```python\n\n```");
     assert(ChatSamplingPresetName(Json{{"temperature", 0}}) == "Precise");
     assert(ChatSamplingPresetName(Json{{"temperature", 0.6}, {"top_p", 0.95}, {"top_k", 20}, {"min_p", 0}}) == "Balanced");
     assert(ChatSamplingPresetName(Json{{"temperature", 1.0}, {"top_p", 0.95}, {"top_k", 0}, {"min_p", 0.05}}) == "Creative");
@@ -629,6 +632,9 @@ int main()
     assert(!NativeChatCancelReady(true, false, false));
     assert(!NativeChatCancelReady(true, true, true));
     assert(NativeChatCancelReady(true, false, true));
+    assert(!NativeChatStopCanCloseStream(false, true));
+    assert(NativeChatStopCanCloseStream(false, false));
+    assert(NativeChatStopCanCloseStream(true, true));
     assert(NativeChatStopped(true, false));
     assert(NativeChatFailureText(true, "Maya chat stream disconnected.").empty());
     assert(NativeChatFailureText(false, "Maya chat stream disconnected.") == "Maya chat stream disconnected.");
@@ -705,6 +711,10 @@ int main()
         {"newer", true}, {"can_update", true}, {"latest", {{"version", "1.1.51"}, {"tag", "v1.1.51"}, {"summary", "Engine and catalog updates."},
                                        {"url", "https://github.com/mw00/project-maya/releases/tag/v1.1.51"}}}}}};
     assert(MayaUpdateCheckVerified(updateCard["update"]));
+    assert(MayaUpdateManagerFallbackForBlocker("files in this folder were changed by hand (git status lists them)"));
+    assert(MayaUpdateManagerFallbackForBlocker("this server was not started by ./setup.sh or START-MAYA.bat, which start it again after an update."));
+    assert(!MayaUpdateManagerFallbackForBlocker("Maya has active requests; wait for its queue to become idle."));
+    assert(!MayaUpdateManagerFallbackForBlocker("dependency check failed."));
     assert(MayaUpdateCanStart(updateCard));
     assert(MayaUpdateStatusText(updateCard) == "Update available; choose Install in About and updates.");
     assert(MayaUpdateSummaryText(updateCard).find("Maya v1.1.51 is available.") != std::string::npos);
@@ -1683,6 +1693,10 @@ int main()
     assert(BuildApiConnectInfo("2001:db8::1", 8082, "Maya", true, false).anthropicBase == "http://[2001:db8::1]:8082");
     assert(IsNativeChatDataPath("C:/Users/Daniel/AppData/Local",
         "C:/Users/Daniel/AppData/Local/MayaXS/WinManager/chats"));
+    assert(IsNativeChatDataPath("C:/Users/Daniel/AppData/Local",
+        "C:/Users/Daniel/AppData/LocalLow/MayaXS/WinManager/chats"));
+    assert(NativeLowIntegrityChatDataPath("C:/Users/Daniel/AppData/Local") ==
+        fs::path("C:/Users/Daniel/AppData/LocalLow/MayaXS/WinManager/chats"));
     assert(!IsNativeChatDataPath("C:/Users/Daniel/AppData/Local",
         "C:/Users/Daniel/AppData/Local/MayaXS/WinManager"));
     std::vector<int> clearDataSteps;
@@ -1818,13 +1832,54 @@ int main()
     assert(ThoughtLinkHit(10, 20, 14, 15));
     assert(ThoughtLinkHit(10, 20, 20, 20) == false);
     assert(ThoughtLinkHit(10, 20, 12, 12));
+    assert(ThoughtLinkRequestsCollapse(true));
+    assert(!ThoughtLinkRequestsCollapse(false));
+    assert(ThoughtLinkHit(40, 52, 48, 48));
+    assert(!ThoughtLinkHit(40, 52, 52, 52));
+    assert(NativeThoughtInsertedLength(20, 26) == 6);
+    assert(NativeThoughtInsertedLength(20, 20) == 0);
+    assert(NativeThoughtInsertedLength(26, 20) == 0);
+    long thoughtRangeStart = 2, thoughtRangeEnd = 12;
+    ShiftThoughtRangeAfterReplace(thoughtRangeStart, thoughtRangeEnd, 12, 15, 7);
+    assert(thoughtRangeStart == 2 && thoughtRangeEnd == 12);
+    thoughtRangeStart = 10; thoughtRangeEnd = 20;
+    ShiftThoughtRangeAfterReplace(thoughtRangeStart, thoughtRangeEnd, 12, 15, 7);
+    assert(thoughtRangeStart == 10 && thoughtRangeEnd == 24);
+    thoughtRangeStart = 30; thoughtRangeEnd = 40;
+    ShiftThoughtRangeAfterReplace(thoughtRangeStart, thoughtRangeEnd, 12, 15, 7);
+    assert(thoughtRangeStart == 34 && thoughtRangeEnd == 44);
+    assert(ShiftThoughtPositionAfterReplace(14, 12, 15, 7) == 14);
     std::set<std::string> expandedThoughts, collapsedThoughts;
     assert(!ThoughtIsExpanded(expandedThoughts, collapsedThoughts, "chat:2", false));
     assert(ThoughtIsExpanded(expandedThoughts, collapsedThoughts, "chat:2", true));
-    assert(!ToggleThoughtExpansion(expandedThoughts, collapsedThoughts, "chat:2", true));
+    SetThoughtExpansion(expandedThoughts, collapsedThoughts, "chat:2", false); // Hide thoughts
     assert(!ThoughtIsExpanded(expandedThoughts, collapsedThoughts, "chat:2", true));
-    assert(ToggleThoughtExpansion(expandedThoughts, collapsedThoughts, "chat:2", false));
+    SetThoughtExpansion(expandedThoughts, collapsedThoughts, "chat:2", false); // duplicate click is safe
+    assert(!ThoughtIsExpanded(expandedThoughts, collapsedThoughts, "chat:2", true));
+    SetThoughtExpansion(expandedThoughts, collapsedThoughts, "chat:2", true); // click to expand
+    SetThoughtExpansion(expandedThoughts, collapsedThoughts, "chat:2", true); // duplicate click is safe
     assert(ThoughtIsExpanded(expandedThoughts, collapsedThoughts, "chat:2", false));
+    assert(NativeBrokerModeSwitchTarget(false, false, false));  // stopped Maya -> select Broker
+    assert(!NativeBrokerModeSwitchTarget(false, false, true));  // stopped Broker mode -> select Maya
+    assert(NativeBrokerModeSwitchTarget(false, true, true));    // live Maya -> switch to Broker
+    assert(!NativeBrokerModeSwitchTarget(true, true, false));   // live Broker -> switch to Maya
+    assert(std::string_view(NativeBrokerUpdateReleaseOperation(true, false, false)) == "switch-to-maya");
+    assert(std::string_view(NativeBrokerUpdateReleaseOperation(false, true, true)) == "disable");
+    assert(NativeBrokerUpdateReleaseOperation(false, false, true) == nullptr);
+    assert(NativeBrokerUpdatePreflightAllows(true, false, true, true, true));
+    assert(!NativeBrokerUpdatePreflightAllows(true, true, true, true, true));
+    assert(!NativeBrokerUpdatePreflightAllows(true, false, false, true, true));
+    assert(!NativeBrokerUpdatePreflightAllows(true, false, true, false, true));
+    assert(NativeBrokerUpdateRestorationMatches(true, true, true, true, true, "deepseek", "deepseek"));
+    assert(!NativeBrokerUpdateRestorationMatches(true, true, false, true, true, "deepseek", "deepseek"));
+    assert(NativeBrokerModeSwitchWaitsForMetrics(true, false));
+    assert(NativeBrokerModeSwitchWaitsForMetrics(false, true));
+    assert(!NativeBrokerModeSwitchWaitsForMetrics(false, false));
+    const auto underHeader = NativePageClipChildRegion(116, 236, NativePageHeaderBottom, 500);
+    assert(underHeader.visible && underHeader.top == 20 && underHeader.bottom == 120);
+    assert(!NativePageClipChildRegion(40, NativePageHeaderBottom, NativePageHeaderBottom, 500).visible);
+    assert(NativePageScrolledY(160, 80, true) == 160); // fixed header chrome never scrolls
+    assert(NativePageScrolledY(160, 80, false) == 80);
     long thoughtLinkStart = 18, thoughtLinkEnd = 32;
     ShiftThoughtRangeAfterInsert(thoughtLinkStart, thoughtLinkEnd, 18, 4);
     assert(thoughtLinkStart == 22 && thoughtLinkEnd == 36);
@@ -1836,6 +1891,8 @@ int main()
     assert(ChatSavedProfile(Json{{"profile", "maya-ds4.json"}}) == L"maya-ds4.json" &&
            ChatSavedProfile(Json{{"profile", "unknown.json"}}) == L"maya-ds4-abliterated.json" &&
            ChatSavedProfile(Json::object()) == L"maya-ds4-abliterated.json");
+    assert(ChatSavedProfile(Json{{"profile", "maya-qwen3.json"}}) == L"maya-qwen3.json" &&
+           ChatSavedProfile(Json{{"profile", "maya-../outside.json"}}) == L"maya-ds4-abliterated.json");
     assert(ChatPreferences("", true, Json::object(), "", "", nullptr, true, {}, true, {}, {},
                            "maya-ds4.json")["profile"] == "maya-ds4.json");
     const Json turboSnapshot{{"family", "deepseek"}, {"fast", "none"}};
@@ -3040,6 +3097,14 @@ int main()
     assert(compactToolResult.find(std::wstring(200, L'x')) != std::wstring::npos &&
            compactToolResult.find(longToolResult) == std::wstring::npos);
     assert(McpSavedText(writingTools[0]).find(L"(being written)") != std::wstring::npos);
+    assert(NativeMcpMediaArtifactFilename(Json{{"tool", "media_generation"}, {"state", "done"},
+        {"result", "Media artifact created: output.png (123 bytes). Saved."}}) == "output.png");
+    assert(NativeMcpMediaArtifactFilename(Json{{"name", "media_generation"}, {"state", "done"},
+        {"result", "Media artifact created: clip.mp4 (456 bytes). Saved."}}) == "clip.mp4");
+    assert(NativeMcpMediaArtifactFilename(Json{{"tool", "media_catalog"}, {"state", "done"},
+        {"result", "Media artifact created: output.png (123 bytes). Saved."}}).empty());
+    assert(NativeMcpMediaArtifactFilename(Json{{"tool", "media_generation"}, {"state", "done"},
+        {"result", "Media artifact created: ..\\outside.png (123 bytes). Saved."}}).empty());
     writingTools.push_back({{"state", "running"}});
     writingTools.push_back({{"state", "done"}});
     writingTools.push_back({{"state", "error"}});

@@ -47,6 +47,11 @@ inline bool NativeChatCancelReady(bool requested, bool sent, bool hasJobId) noex
     return requested && !sent && hasJobId;
 }
 
+inline bool NativeChatStopCanCloseStream(bool hasJobId, bool awaitingJobId) noexcept
+{
+    return hasJobId || !awaitingJobId;
+}
+
 inline bool NativeChatStopped(bool requested, bool serverStopped) noexcept
 {
     return requested || serverStopped;
@@ -61,6 +66,24 @@ inline std::string McpTextField(const Json &object, const char *key, std::string
 {
     return object.is_object() && object.contains(key) && object[key].is_string()
                ? object[key].get<std::string>() : std::move(fallback);
+}
+
+inline std::string NativeMcpMediaArtifactFilename(const Json &tool)
+{
+    if (!tool.is_object() || tool.value("state", std::string()) != "done" ||
+        (McpTextField(tool, "tool") != "media_generation" &&
+         McpTextField(tool, "name") != "media_generation"))
+        return {};
+    const auto result = McpTextField(tool, "result");
+    static constexpr char prefix[] = "Media artifact created: ";
+    if (result.rfind(prefix, 0) != 0) return {};
+    const auto end = result.find(" (", sizeof(prefix) - 1);
+    if (end == std::string::npos) return {};
+    const auto filename = result.substr(sizeof(prefix) - 1, end - (sizeof(prefix) - 1));
+    if (filename.empty() || filename == "." || filename == ".." ||
+        filename.find_first_of("/\\:\r\n\t") != std::string::npos)
+        return {};
+    return filename;
 }
 
 inline void ApplyMcpEvent(Json &tools, int &limit, const Json &event, size_t textAt, size_t reasoningAt)

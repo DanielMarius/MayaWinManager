@@ -1,0 +1,84 @@
+#include "../src/broker_policy.h"
+#include "../src/media_tool.h"
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+
+void Require(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+}
+
+int main() {
+    using maya_broker::CanTransition;
+    using maya_broker::BrokerAllowsRequest;
+    using maya_broker::IsBrokerMcpPath;
+    using maya_broker::SafeDuringMediaLease;
+    using maya_broker::State;
+    using maya_broker::MediaRequest;
+    using maya_broker::MediaShouldOffloadWeightsToCpu;
+    using maya_broker::DeepSeekSlotRetentionEnabled;
+
+    Require(DeepSeekSlotRetentionEnabled("1"), "DeepSeek disk-slot retention was not recognized as enabled.");
+    Require(!DeepSeekSlotRetentionEnabled("0"), "A disabled DeepSeek disk-slot setting was treated as enabled.");
+    Require(!DeepSeekSlotRetentionEnabled("true"), "A non-canonical DeepSeek disk-slot value was treated as enabled.");
+    Require(!DeepSeekSlotRetentionEnabled(""), "An unset DeepSeek disk-slot value was treated as enabled.");
+
+    MediaRequest imageRequest;
+    imageRequest.mode = "image";
+    MediaRequest videoRequest;
+    videoRequest.mode = "video";
+    Require(!MediaShouldOffloadWeightsToCpu(imageRequest), "Image media unexpectedly enabled CPU offload.");
+    Require(MediaShouldOffloadWeightsToCpu(videoRequest), "Video media did not enable CPU offload.");
+
+    Require(CanTransition(State::disabled, State::preflight), "Disabled Broker cannot enter preflight.");
+    Require(!CanTransition(State::disabled, State::media_running), "Broker skipped preflight and Maya unload.");
+    Require(CanTransition(State::ready, State::draining_requests), "Ready Broker cannot drain for a media lease.");
+    Require(!CanTransition(State::ready, State::starting_media), "Broker can start media without draining and unloading Maya.");
+    Require(CanTransition(State::draining_requests, State::unloading_maya), "Broker cannot unload Maya after draining.");
+    Require(CanTransition(State::unloading_maya, State::starting_media), "Broker cannot start media after Maya unload.");
+    Require(CanTransition(State::media_running, State::stopping_media), "Running media cannot enter shutdown.");
+    Require(CanTransition(State::stopping_media, State::restoring_maya), "Broker cannot restore Maya after media shutdown.");
+    Require(CanTransition(State::restoring_maya, State::ready), "Broker cannot return to ready after Maya restoration.");
+    Require(!CanTransition(State::media_running, State::ready), "Broker bypassed media shutdown and Maya restoration.");
+    const State successfulMediaLifecycle[] = {State::ready, State::draining_requests, State::unloading_maya,
+        State::starting_media, State::media_running, State::stopping_media, State::restoring_maya, State::ready};
+    for (size_t i = 1; i < std::size(successfulMediaLifecycle); ++i)
+        Require(CanTransition(successfulMediaLifecycle[i - 1], successfulMediaLifecycle[i]),
+                "A successful media job contains an invalid state transition.");
+    Require(CanTransition(State::unloading_maya, State::restoring_maya),
+            "Broker cannot restore Maya when media startup fails after unload.");
+    Require(CanTransition(State::starting_media, State::stopping_media),
+            "Broker cannot stop a partially started media server after startup failure.");
+    Require(CanTransition(State::stopping_media, State::restoring_maya),
+            "Broker cannot restore Maya after media cancellation or shutdown.");
+
+    Require(SafeDuringMediaLease(L"GET", L"/health"), "Read-only health check was blocked during a media lease.");
+    Require(SafeDuringMediaLease(L"GET", L"/status"), "Read-only status check was blocked during a media lease.");
+    Require(SafeDuringMediaLease(L"GET", L"/v1/models"), "Model listing was blocked during a media lease.");
+    Require(SafeDuringMediaLease(L"GET", L"/v1/strata/stream"), "Resumable chat stream was blocked during a media lease.");
+    Require(SafeDuringMediaLease(L"POST", L"/v1/strata/cancel"), "Chat cancellation was blocked during a media lease.");
+    Require(!SafeDuringMediaLease(L"GET", L"/v1/strata/cancel"), "GET cancellation path was allowed during a media lease.");
+    Require(!SafeDuringMediaLease(L"POST", L"/v1/strata/cancel/other"), "A non-exact cancellation path was allowed.");
+    Require(!SafeDuringMediaLease(L"GET", L"/v1/chat/completions"), "Chat generation was allowed during a media lease.");
+    Require(!SafeDuringMediaLease(L"POST", L"/v1/chat/completions"), "Chat generation was allowed during a media lease.");
+    Require(!SafeDuringMediaLease(L"POST", L"/broker/mcp"), "MCP request was allowed during a media lease.");
+    Require(BrokerAllowsRequest(State::media_running, true, L"POST", L"/v1/strata/cancel"),
+            "A matching chat-cancel route was blocked during a media lease.");
+    Require(BrokerAllowsRequest(State::media_running, true, L"GET", L"/v1/strata/stream"),
+            "A resumable chat stream was blocked during a media lease.");
+    Require(!BrokerAllowsRequest(State::media_running, true, L"POST", L"/v1/chat/completions"),
+            "The Broker allowed a new chat while media owns the GPU.");
+    Require(!BrokerAllowsRequest(State::starting_maya, false, L"POST", L"/v1/strata/cancel"),
+            "The Broker allowed a cancel write outside an active media lease.");
+    Require(BrokerAllowsRequest(State::ready, false, L"POST", L"/v1/chat/completions"),
+            "A ready Maya Broker blocked ordinary chat.");
+
+    Require(IsBrokerMcpPath(L"/broker/mcp"), "Broker MCP path was not recognized.");
+    Require(!IsBrokerMcpPath(L"/broker/mcp/other"), "A non-MCP path was recognized as Broker MCP.");
+
+    std::cout << "Broker policy smoke passed: lifecycle ordering, media-lease read allowlist, and MCP path match.\n";
+    return 0;
+}

@@ -13,6 +13,10 @@ struct MediaRequest {
     Json payload = Json::object();
 };
 
+inline bool MediaShouldOffloadWeightsToCpu(const MediaRequest& request) noexcept {
+    return request.mode == "video";
+}
+
 inline bool MediaTextSafe(const std::string& value, size_t maximum, bool allowLineBreaks = false) noexcept {
     return !value.empty() && value.size() <= maximum &&
         std::none_of(value.begin(), value.end(), [allowLineBreaks](unsigned char c) {
@@ -142,7 +146,7 @@ inline MediaRequest ParseMediaRequest(const Json& args) {
 
 inline Json MediaGenerationToolDefinition() {
     return Json{{"name", "media_generation"},
-        {"description", "Generate one image or short video using a compatible recipe and files shown by media_catalog. Maya's built-in MCP loop keeps the chat text and continues after Broker reloads the model, but the engine KV cache is rebuilt. External API clients must retain and replay their own history. The result includes a gallery link; Maya's current MCP adapter does not pass returned image pixels into its vision input."},
+        {"description", "Generate one image or short video using a compatible recipe and files shown by media_catalog. When the selected profile sets MAYA_DS4_SLOT_KEEP=1, Maya may restore matching DeepSeek conversation slots from disk after reload; this is not a snapshot of the active in-memory KV. Clients must retain and replay the same prompt and tool history. The result includes a gallery link; Maya's current MCP adapter does not pass returned image pixels into its vision input."},
         {"inputSchema", Json{
             {"type", "object"},
             {"properties", Json{

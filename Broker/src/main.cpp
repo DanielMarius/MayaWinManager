@@ -1,14 +1,16 @@
 #include <winsock2.h>
 #include "broker_policy.h"
+#include "broker_stop_policy.h"
 #include "hf_accounts.h"
 #include "hf_catalog.h"
 #include "hf_download.h"
-#include "http_sys.h"
+#include "http_server.h"
 #include "media_artifacts.h"
 #include "media_tool.h"
 #include "maya_control.h"
 #include "broker_service.h"
 #include "mcp_stdio.h"
+#include "../../src/native/broker_process.h"
 #include <fstream>
 #include <iostream>
 #include <cwchar>
@@ -48,17 +50,73 @@ int Preflight(const fs::path& mayaRoot, const fs::path& selectedProfile) {
         if (!fs::exists(mayaRoot / L".venv" / L"Scripts" / L"python.exe"))
             throw std::runtime_error("Maya's existing private runtime is missing; Broker will not install or alter it.");
 
+        InitializeCOM();
+        MayaRuntime runtime(mayaRoot, 65535, profile);
+        const auto owned = runtime.Owned();
+        result["maya_running"] = !owned.empty();
+        if (!owned.empty()) {
+            if (!runtime.Ready())
+                throw std::runtime_error("Maya is still starting or not healthy; Broker will not change it.");
+            runtime.CheckStopAccess();
+            result["can_stop_current_maya"] = true;
+            maya_broker::MayaControl maya(mayaRoot, profile);
+            const auto status = maya.Status();
+            if (!status.contains("busy") || !status["busy"].is_boolean() ||
+                !status.contains("queued") || !status["queued"].is_number_integer())
+                throw std::runtime_error("Maya did not provide a verifiable request queue status; Broker will not change it.");
+            result["maya_busy"] = status["busy"];
+            result["maya_queued"] = status["queued"];
+            if (status["busy"].get<bool>() || status["queued"].get<int64_t>() != 0)
+                throw std::runtime_error("Maya has active or queued requests; wait for it to become idle before enabling Broker.");
+            const auto health = maya.Health();
+            if (!health.contains("unloaded") || !health["unloaded"].is_boolean())
+                throw std::runtime_error("Maya did not confirm its current model state; Broker will not change it.");
+            result["maya_model_loaded"] = !health["unloaded"].get<bool>();
+        } else if (runtime.Ready()) {
+            result["maya_running"] = true;
+            result["maya_api_responding"] = true;
+            result["maya_process_identity_verified"] = false;
+            result["can_stop_current_maya"] = false;
+            maya_broker::MayaControl maya(mayaRoot, profile);
+            const auto status = maya.Status();
+            if (!status.contains("busy") || !status["busy"].is_boolean() ||
+                !status.contains("queued") || !status["queued"].is_number_integer())
+                throw std::runtime_error("Maya's API is responding, but its listener process identity is not verifiable. Broker left it untouched.");
+            result["maya_busy"] = status["busy"];
+            result["maya_queued"] = status["queued"];
+            const auto health = maya.Health();
+            if (!health.contains("unloaded") || !health["unloaded"].is_boolean())
+                throw std::runtime_error("Maya's API is responding, but neither its process identity nor model state is verifiable. Broker left it untouched.");
+            result["maya_model_loaded"] = !health["unloaded"].get<bool>();
+            if (status["busy"].get<bool>() || status["queued"].get<int64_t>() != 0)
+                throw std::runtime_error("Maya has active or queued requests; Broker will not change it.");
+            throw std::runtime_error("Maya is healthy and idle, but Windows will not expose its elevated process identity to this Broker. Run Maya and Broker under the same non-elevated user token before enabling Broker.");
+        } else if (!runtime.PortAvailable()) {
+            result["maya_running"] = false;
+            result["maya_api_responding"] = false;
+            result["maya_process_identity_verified"] = false;
+            result["can_stop_current_maya"] = false;
+            throw std::runtime_error("The configured Maya port is occupied by an unverified process; Broker left it untouched.");
+        } else {
+            result["maya_api_responding"] = false;
+            result["maya_process_identity_verified"] = true;
+            result["can_stop_current_maya"] = true;
+            result["maya_busy"] = false;
+            result["maya_queued"] = 0;
+            result["maya_model_loaded"] = false;
+        }
+
         result["ready"] = true;
         result["profile"] = Utf8(profile.filename().wstring());
         result["model"] = Utf8(config.model);
         result["maya_api_address"] = Utf8(config.Address());
         result["model_management"] = true;
-        result["scope"] = "read-only local checks; Maya API and processes were not contacted";
+        result["scope"] = "read-only local, Maya health/queue, and process-stop-access checks; no lifecycle changes";
         return WriteResult(result, 0);
     } catch (const std::exception& e) {
         result["ready"] = false;
         result["error"] = e.what();
-        result["scope"] = "read-only local checks; Maya API and processes were not contacted";
+        result["scope"] = "read-only preflight; no Maya lifecycle changes were made";
         return WriteResult(result, 2);
     }
 }
@@ -211,7 +269,8 @@ struct BrokerHttpReply {
 };
 
 BrokerHttpReply BrokerRequest(const Configuration& config, const wchar_t* method,
-                              const wchar_t* path, const std::wstring& authorization = {}) {
+                              const wchar_t* path, const std::wstring& authorization = {},
+                              const std::string& body = "{}") {
     HINTERNET session = WinHttpOpen(L"Maya Win-Manager Broker", WINHTTP_ACCESS_TYPE_NO_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) throw std::runtime_error("Windows could not open the Broker status connection.");
@@ -224,12 +283,12 @@ BrokerHttpReply BrokerRequest(const Configuration& config, const wchar_t* method
     const bool post = std::wstring_view(method) == L"POST";
     if (post) headers += L"Content-Type: application/json\r\n";
     if (!authorization.empty()) headers += L"Authorization: " + authorization + L"\r\n";
-    const char emptyBody[] = "{}";
     const BOOL sent = request && WinHttpAddRequestHeaders(request, headers.c_str(),
         static_cast<DWORD>(headers.size()), WINHTTP_ADDREQ_FLAG_ADD) &&
         WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-            post ? const_cast<char*>(emptyBody) : WINHTTP_NO_REQUEST_DATA,
-            post ? 2 : 0, post ? 2 : 0, 0) && WinHttpReceiveResponse(request, nullptr);
+            post ? const_cast<char*>(body.data()) : WINHTTP_NO_REQUEST_DATA,
+            post ? static_cast<DWORD>(body.size()) : 0,
+            post ? static_cast<DWORD>(body.size()) : 0, 0) && WinHttpReceiveResponse(request, nullptr);
     std::string response;
     if (sent) {
         DWORD size = sizeof(reply.status);
@@ -270,52 +329,103 @@ int ReadBrokerStatus(const fs::path& mayaRoot, const fs::path& profile) {
     }
 }
 
-int StopBroker(const fs::path& mayaRoot, const fs::path& profile) {
+int StopBroker(const fs::path& mayaRoot, const fs::path& profile, bool ensureMayaRunning = false) {
     try {
         const Configuration config(mayaRoot, profile);
         auto current = BrokerRequest(config, L"GET", L"/broker/status");
-        if (current.status != 200 || !current.body.is_object())
+        const bool brokerProcessPresent = MayaBrokerProcessPresent();
+        if (current.status != 200 || !current.body.is_object()) {
+            if (brokerProcessPresent)
+                throw std::runtime_error("A Maya Broker process still owns the engine, but its status endpoint is unavailable. Broker was left running; refresh status before retrying.");
+            if (ensureMayaRunning)
+                throw std::runtime_error("Maya Broker is already stopped. Refresh runtime status before requesting a live Maya-only switch.");
             return WriteResult(Json{{"broker_enabled", false}, {"state", "disabled"},
                 {"status", "Maya Broker is not running."}}, 0);
+        }
+        const auto brokerState = current.body.value("state", std::string("unknown"));
+        if (brokerState != "ready") {
+            if (!brokerProcessPresent && !ensureMayaRunning)
+                return WriteResult(Json{{"broker_enabled", false}, {"state", "disabled"},
+                    {"status", "Maya Broker is not running."}}, 0);
+            throw std::runtime_error("Maya Broker is " + brokerState + "; wait for it to return to ready before switching runtimes.");
+        }
+        if (!brokerProcessPresent)
+            throw std::runtime_error("Broker status says ready but its ownership lock is missing. No runtime was changed; refresh Broker status.");
         if (current.body.value("media_lease", false))
             throw std::runtime_error("A media job is still active. Broker was left running; retry after it finishes.");
-        const bool mayaWasRunning = current.body.value("maya_was_running_before_broker", true);
+        const auto runningState = current.body.find("maya_was_running_before_broker");
+        if (runningState == current.body.end() || !runningState->is_boolean())
+            throw std::runtime_error("Broker did not report whether Maya was running before handoff. It was left running.");
+        const bool mayaWasRunning = runningState->get<bool>();
+        const auto loadedState = current.body.find("maya_model_was_loaded_before_broker");
+        if (mayaWasRunning && (loadedState == current.body.end() || !loadedState->is_boolean()))
+            throw std::runtime_error("Broker did not report Maya's previous model state. It was left running.");
+        const bool mayaWasLoaded = mayaWasRunning ? loadedState->get<bool>() : false;
         auto key = maya_broker::BrokerAccessKeyStore().Ensure();
-        const auto stop = BrokerRequest(config, L"POST", L"/broker/control/stop", L"Bearer " + key.Get());
+        const auto stopOptions = ensureMayaRunning
+            ? std::string("{\"ensure_maya_running\":true}") : std::string("{}");
+        const auto stop = BrokerRequest(config, L"POST", L"/broker/control/stop",
+                                        L"Bearer " + key.Get(), stopOptions);
         if (stop.status != 202)
             throw std::runtime_error(stop.body.value("error", std::string("Broker rejected the stop request.")));
 
         const ULONGLONG deadline = GetTickCount64() + 15ULL * 60 * 1000;
         bool brokerStopped = false;
         while (GetTickCount64() < deadline) {
+            bool brokerEndpointGone = false;
             try {
                 const auto status = BrokerRequest(config, L"GET", L"/broker/status");
-                if (status.status != 200) { brokerStopped = true; break; }
-            } catch (...) { brokerStopped = true; break; }
+                brokerEndpointGone = status.status != 200 || !status.body.is_object();
+            } catch (...) { brokerEndpointGone = true; }
+            brokerStopped = BrokerStopServiceExited(brokerEndpointGone, !MayaBrokerProcessPresent());
+            if (brokerStopped) break;
             Sleep(500);
         }
-        if (!brokerStopped) throw std::runtime_error("Broker has not returned Maya to its previous state yet.");
+        if (!brokerStopped) throw std::runtime_error("Broker has not released its API endpoint and ownership lock. It was left running; refresh status before retrying.");
 
         InitializeCOM();
+        const bool shouldMayaRun = BrokerStopShouldStartMaya(mayaWasRunning, ensureMayaRunning);
         bool mayaReady = false;
         try {
             MayaRuntime runtime(mayaRoot, config.port, profile);
-            if (mayaWasRunning) {
+            if (shouldMayaRun) {
                 const ULONGLONG mayaDeadline = GetTickCount64() + 15ULL * 60 * 1000;
-                while (GetTickCount64() < mayaDeadline && !runtime.Ready()) Sleep(500);
-                mayaReady = runtime.Ready();
+                maya_broker::MayaControl normal(mayaRoot, profile);
+                while (GetTickCount64() < mayaDeadline) {
+                    try {
+                        if (runtime.Ready()) {
+                            const auto health = normal.Health();
+                            const auto unloaded = health.find("unloaded");
+                            const bool modelStateKnown = unloaded != health.end() && unloaded->is_boolean();
+                            const bool mayaIsLoaded = modelStateKnown && !unloaded->get<bool>();
+                            mayaReady = BrokerStopMayaStateRestored(mayaWasRunning, ensureMayaRunning,
+                                true, modelStateKnown, mayaWasLoaded, mayaIsLoaded, false);
+                            if (mayaReady) break;
+                        }
+                    } catch (...) {}
+                    Sleep(500);
+                }
             } else {
-                mayaReady = runtime.Owned().empty();
+                mayaReady = BrokerStopMayaStateRestored(false, false, false, false,
+                                                         false, false, runtime.Owned().empty());
             }
             CoUninitialize();
         } catch (...) { CoUninitialize(); throw; }
-        if (!mayaReady) throw std::runtime_error("Broker stopped, but Maya did not return to its previous running state.");
+        if (!mayaReady) throw std::runtime_error("Broker stopped, but Maya did not return to its previous running and model-loaded state.");
         return WriteResult(Json{{"broker_enabled", false}, {"state", "disabled"},
-            {"maya_restored", mayaWasRunning}, {"status", mayaWasRunning
-                ? "Broker stopped; Maya is back on its configured address."
-                : "Broker stopped; Maya remains stopped as it was before Broker was enabled."}}, 0);
+            {"maya_restored", mayaWasRunning},
+            {"maya_started", ensureMayaRunning && !mayaWasRunning},
+            {"maya_running", shouldMayaRun},
+            {"status", ensureMayaRunning && !mayaWasRunning
+                ? "Broker stopped; Maya was started on its configured address."
+                : mayaWasRunning
+                    ? "Broker stopped; Maya is back on its configured address and previous model state."
+                    : "Broker stopped; Maya remains stopped as it was before Broker was enabled."}}, 0);
     } catch (const std::exception& e) {
-        return WriteResult(Json{{"broker_enabled", true}, {"status", e.what()}}, 2);
+        const bool brokerStillPresent = MayaBrokerProcessPresent();
+        return WriteResult(Json{{"broker_enabled", brokerStillPresent},
+            {"state", brokerStillPresent ? "unknown" : "disabled"},
+            {"maya_running", false}, {"status", e.what()}}, 2);
     }
 }
 
@@ -385,8 +495,10 @@ int wmain(int argc, wchar_t** argv) {
     if (argc == 4 && std::wstring_view(argv[1]) == L"--broker-status")
         return ReadBrokerStatus(fs::path(argv[2]), fs::path(argv[3]));
     if (argc == 4 && std::wstring_view(argv[1]) == L"--broker-stop")
-        return StopBroker(fs::path(argv[2]), fs::path(argv[3]));
+        return StopBroker(fs::path(argv[2]), fs::path(argv[3]), false);
+    if (argc == 4 && std::wstring_view(argv[1]) == L"--broker-switch-maya")
+        return StopBroker(fs::path(argv[2]), fs::path(argv[3]), true);
     if (argc == 5 && std::wstring_view(argv[1]) == L"--serve")
         return RunService(fs::path(argv[2]), fs::path(argv[3]), fs::path(argv[4]));
-    return WriteResult(Json{{"error", "Use --version, --mcp-stdio <Broker-port>, --mcp-tools, --gallery-list <Win-Manager-root>, --media-roots <Win-Manager-root>, --media-roots-save <Win-Manager-root> (JSON from stdin), --broker-access-key, --hf-accounts, --hf-account-add <alias> <label> (token from stdin), --hf-account-remove <alias>, --hf-tree <account-alias> <owner/model> [revision], --hf-download <Win-Manager-root> <account-alias> <owner/model> <repository-path> <category> [revision], --preflight <Maya-XS-root> <profile>, --broker-status <Maya-XS-root> <profile>, --broker-stop <Maya-XS-root> <profile>, or --serve <Maya-XS-root> <Win-Manager-root> <profile>"}}, 64);
+    return WriteResult(Json{{"error", "Use --version, --mcp-stdio <Broker-port>, --mcp-tools, --gallery-list <Win-Manager-root>, --media-roots <Win-Manager-root>, --media-roots-save <Win-Manager-root> (JSON from stdin), --broker-access-key, --hf-accounts, --hf-account-add <alias> <label> (token from stdin), --hf-account-remove <alias>, --hf-tree <account-alias> <owner/model> [revision], --hf-download <Win-Manager-root> <account-alias> <owner/model> <repository-path> <category> [revision], --preflight <Maya-XS-root> <profile>, --broker-status <Maya-XS-root> <profile>, --broker-stop <Maya-XS-root> <profile>, --broker-switch-maya <Maya-XS-root> <profile>, or --serve <Maya-XS-root> <Win-Manager-root> <profile>"}}, 64);
 }

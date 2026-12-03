@@ -12,6 +12,8 @@ public:
         std::filesystem::path profile=L"maya-ds4.json", std::wstring loopbackHostOverride={},
         std::filesystem::path mcpConfig={});
     std::vector<Process> Owned();
+    void CheckStopAccess();
+    bool PortAvailable() const;
     std::wstring Start();
     std::wstring Stop();
     bool Ready();

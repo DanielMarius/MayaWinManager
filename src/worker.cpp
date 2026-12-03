@@ -4,6 +4,9 @@
 #include "native/update_preserve.h"
 #include "native/github_repo.h"
 #include "native/broker_process.h"
+#include "native/broker_update_policy.h"
+#include "comfy_package.h"
+#include "maya_bootstrap.h"
 #include <winhttp.h>
 #include <iostream>
 #include <thread>
@@ -295,7 +298,11 @@ Json RunBrokerCommand(const std::filesystem::path& managerRoot,const std::wstrin
     if(args.find(L"--broker-access-key")!=std::wstring::npos && !run.second.empty())
         SecureZeroMemory(run.second.data(),run.second.size());
     if(run.first!=0) {
-        const auto detail=parsed.is_object()?parsed.value("error",std::string()):std::string();
+        std::string detail;
+        if(parsed.is_object()) {
+            detail=parsed.value("error",std::string());
+            if(detail.empty())detail=parsed.value("status",std::string());
+        }
         throw std::runtime_error(detail.empty()?"Maya Broker command failed: "+run.second:detail);
     }
     if(!parsed.is_object())throw std::runtime_error("Maya Broker returned invalid JSON.");
@@ -438,7 +445,10 @@ Json BrokerAction(const std::filesystem::path& mayaRoot,const std::filesystem::p
         if(!std::filesystem::is_regular_file(brokerPath))return Json{{"broker_enabled",false},{"state","not_built"},{"status","Maya Broker is not compiled yet."}};
         return RunBrokerCommand(managerRoot,L"--broker-status "+mayaText+L" "+profileText,10000);
     }
-    if(operation=="disable")return RunBrokerCommand(managerRoot,L"--broker-stop "+mayaText+L" "+profileText,16*60*1000);
+    // StopBroker has sequential 15-minute Broker-release and Maya-restoration waits.
+    // Keep this child alive for both windows plus one minute of command overhead.
+    if(operation=="disable")return RunBrokerCommand(managerRoot,L"--broker-stop "+mayaText+L" "+profileText,31*60*1000);
+    if(operation=="switch-to-maya")return RunBrokerCommand(managerRoot,L"--broker-switch-maya "+mayaText+L" "+profileText,31*60*1000);
     if(operation=="access-key") {
         const auto status=RunBrokerCommand(managerRoot,L"--broker-status "+mayaText+L" "+profileText,10000);
         if(status.value("state",std::string())!="ready")throw std::runtime_error("Enable Maya Broker before copying its MCP access key.");
@@ -452,17 +462,26 @@ Json BrokerAction(const std::filesystem::path& mayaRoot,const std::filesystem::p
     if(operation=="account-add") {
         if(!request.contains("token")||!request["token"].is_string())throw std::runtime_error("Enter a Hugging Face token.");
         std::string token=std::move(request["token"].get_ref<std::string&>());
+        struct WipeOnExit {
+            std::string& value;
+            ~WipeOnExit() noexcept {
+                if(!value.empty()) SecureZeroMemory(value.data(),value.size());
+            }
+        } wipeToken{token};
         request.erase("token");
         if(token.empty()||token.size()>4096||std::any_of(token.begin(),token.end(),[](unsigned char c){return c<0x21||c>0x7e;})){
-            if(!token.empty())SecureZeroMemory(token.data(),token.size());
             throw std::runtime_error("Hugging Face tokens must contain only printable ASCII and be no longer than 4096 characters.");
         }
         const auto id=Wide(request.value("id",std::string()));
-        if(id.empty()||id.size()>64){SecureZeroMemory(token.data(),token.size());throw std::runtime_error("Choose an account label up to 64 characters.");}
-        token.push_back('\n');
-        auto saved=RunBrokerCommand(managerRoot,L"--hf-account-add "+Quote(id)+L" "+Quote(id),60000,token);
+        if(id.empty()||id.size()>64)throw std::runtime_error("Choose an account label up to 64 characters.");
+        std::string tokenInput;
+        WipeOnExit wipeTokenInput{tokenInput};
+        tokenInput.reserve(token.size()+1);
+        tokenInput.append(token);
         SecureZeroMemory(token.data(),token.size());
-        return saved;
+        token.clear();
+        tokenInput.push_back('\n');
+        return RunBrokerCommand(managerRoot,L"--hf-account-add "+Quote(id)+L" "+Quote(id),60000,tokenInput);
     }
     if(operation=="tree") {
         const auto id=Wide(request.value("id",std::string()));
@@ -557,7 +576,7 @@ Json OfflineUpdate(const std::filesystem::path &root, const Configuration &cfg, 
                 {
                     const auto simulated = RunHidden(GitPath(), L"-C " + Quote(root.wstring()) + L" merge-tree --write-tree " +
                         Quote(L"refs/tags/" + Wide(tag)) + L" " + Quote(Wide(snapshot)), root, 120000);
-                    if (simulated.first != 0)
+                    if (simulated.first != 0 && !MayaUpdateOnlyVersionConflict(simulated.second))
                         blocker = "Local tracked changes conflict with Maya " + tag + "; the source was not changed.";
                 }
             }
@@ -582,8 +601,11 @@ Json OfflineUpdate(const std::filesystem::path &root, const Configuration &cfg, 
     const auto dependencies = DependencyCheck(root, profile);
     update["dependency_ok"] = dependencies.first;
     update["dependency_report"] = dependencies.second;
-    update["preserve_tracked_changes"] = blocker.empty() && !tracked.empty();
-    update["preserved_paths"] = tracked.size();
+    const bool localVersion = std::find(tracked.begin(), tracked.end(), "VERSION") != tracked.end();
+    const auto preservedPaths = tracked.size() - (localVersion ? 1u : 0u);
+    update["preserve_tracked_changes"] = blocker.empty() && preservedPaths != 0;
+    update["preserved_paths"] = preservedPaths;
+    update["normalized_version"] = blocker.empty() && localVersion;
     if (blocker.empty() && !dependencies.first) blocker = "Maya's build/dependency preflight failed.";
     update["blocker"] = blocker.empty() ? Json(nullptr) : Json(blocker);
     update["can_update"] = blocker.empty();
@@ -671,6 +693,18 @@ std::pair<size_t,uint64_t> BackupSourceFiles(const std::filesystem::path &root,
     return {copied,bytes};
 }
 
+void RestoreVersionFromBackup(const std::filesystem::path &root, const std::filesystem::path &sourceFiles)
+{
+    const auto backup = sourceFiles / L"VERSION";
+    const auto target = root / L"VERSION";
+    if (!std::filesystem::is_regular_file(backup))
+        throw std::runtime_error("The verified pre-update VERSION backup is missing.");
+    std::error_code error;
+    if (!std::filesystem::copy_file(backup, target, std::filesystem::copy_options::overwrite_existing, error) || error ||
+        !ByteFilesEqual(backup, target))
+        throw std::runtime_error("The original VERSION file could not be restored from its verified backup.");
+}
+
 OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const Configuration &cfg,
                                         const std::string &tag, const std::filesystem::path &profile)
 {
@@ -728,33 +762,62 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
     backups.sourceFileCount=sourceBackup.first;
     backups.sourceBytes=sourceBackup.second;
     std::string stashId;
+    const bool normalizeVersion = std::find(tracked.begin(), tracked.end(), "VERSION") != tracked.end();
+    const auto originalHead = Git(root, L"rev-parse HEAD", 10000);
     if (!tracked.empty())
     {
         Git(root, L"diff --binary HEAD --output=" + Quote(backups.patch.wstring()), 120000);
         std::error_code error;
         if (!std::filesystem::exists(backups.patch, error) || error || std::filesystem::file_size(backups.patch, error) == 0 || error)
             throw std::runtime_error("Could not create the local-changes patch backup; the Maya source was not changed.");
-        Git(root, L"stash push --message " + Quote(L"Maya Manager pre-update " + std::wstring(stamp)), 120000);
-        stashId = Git(root, L"rev-parse refs/stash", 10000);
-        stashId.erase(std::remove_if(stashId.begin(), stashId.end(), [](unsigned char c) { return std::isspace(c); }), stashId.end());
-        if (stashId.size() != 40 && stashId.size() != 64)
-            throw std::runtime_error("Could not verify the Git stash containing local changes; patch backup: " + Utf8(backups.patch.wstring()));
-        if (!Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames HEAD", 20000).empty())
-            throw std::runtime_error("Tracked changes remain after creating the stash; patch backup: " + Utf8(backups.patch.wstring()));
     }
 
     try
     {
+        if (normalizeVersion)
+        {
+            // VERSION is release metadata, not a local runtime customization. Keep its exact old bytes
+            // in the verified source backup and let the target Maya tag supply the new value.
+            Git(root, L"restore --source=HEAD --staged --worktree -- VERSION", 120000);
+            const auto afterVersionReset = MayaUpdatePathList(
+                Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames HEAD", 20000));
+            if (std::find(afterVersionReset.begin(), afterVersionReset.end(), "VERSION") != afterVersionReset.end())
+                throw std::runtime_error("The local VERSION value could not be reset to the current Maya release.");
+        }
+        const auto remainingTracked = MayaUpdatePathList(
+            Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames HEAD", 20000));
+        if (!remainingTracked.empty())
+        {
+            Git(root, L"stash push --message " + Quote(L"Maya Manager pre-update " + std::wstring(stamp)), 120000);
+            stashId = Git(root, L"rev-parse refs/stash", 10000);
+            stashId.erase(std::remove_if(stashId.begin(), stashId.end(), [](unsigned char c) { return std::isspace(c); }), stashId.end());
+            if (stashId.size() != 40 && stashId.size() != 64)
+                throw std::runtime_error("Could not verify the Git stash containing local changes; patch backup: " + Utf8(backups.patch.wstring()));
+            if (!Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames HEAD", 20000).empty())
+                throw std::runtime_error("Tracked changes remain after creating the stash; patch backup: " + Utf8(backups.patch.wstring()));
+        }
         Git(root, L"merge --ff-only refs/tags/" + Wide(tag), 120000);
     }
     catch (const std::exception &error)
     {
-        if (!stashId.empty())
+        std::string recovery;
+        std::string currentHead;
+        try { currentHead = Git(root, L"rev-parse HEAD", 10000); } catch (...) {}
+        if (currentHead == originalHead)
         {
-            try { Git(root, L"stash apply --index " + Wide(stashId), 120000); }
-            catch (...) { throw std::runtime_error(std::string(error.what()) + "; local edits remain in Git stash and patch backup: " + Utf8(backups.patch.wstring())); }
+            if (!stashId.empty())
+            {
+                try { Git(root, L"stash apply --index " + Wide(stashId), 120000); }
+                catch (...) { recovery += " Local edits remain in the Git stash and patch backup: " + Utf8(backups.patch.wstring()) + "."; }
+            }
+            if (normalizeVersion)
+            {
+                try { RestoreVersionFromBackup(root, backups.sourceFiles); }
+                catch (const std::exception &restoreError) { recovery += " " + std::string(restoreError.what()); }
+            }
         }
-        throw;
+        else recovery += " Maya's Git head changed unexpectedly; verified source backups remain at " + Utf8(backups.sourceFiles.wstring()) + ".";
+        throw std::runtime_error(std::string(error.what()) + recovery);
     }
     if (!stashId.empty())
     {
@@ -770,9 +833,14 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
         const auto restored=MayaUpdatePathList(
             Git(root,L"-c core.quotepath=false diff --name-only -z HEAD",20000));
         for(const auto &path:tracked)
+        {
+            if(normalizeVersion && path=="VERSION") continue;
             if(std::find(restored.begin(),restored.end(),path)==restored.end())
                 throw std::runtime_error("Maya updated, but a tracked local edit could not be verified after reapplying it. "
                     "The Git stash and verified source copies remain at: "+Utf8(backups.sourceFiles.wstring()));
+        }
+        if(normalizeVersion && std::find(restored.begin(),restored.end(),"VERSION")!=restored.end())
+            throw std::runtime_error("Maya updated, but VERSION does not match the selected Maya release tag. The original file remains backed up at: "+Utf8(backups.sourceFiles.wstring()));
     }
     return backups;
 }
@@ -916,28 +984,295 @@ Json ManagedUpdate(const std::filesystem::path &root, const Configuration &confi
     return result;
 }
 
+Json StartBrokerAfterMayaUpdate(const std::filesystem::path &root,
+                                const std::filesystem::path &profile,
+                                const Configuration &config,
+                                std::string &recoveryNote);
+
+Json UpdateWithActiveBroker(const std::filesystem::path &root, const Configuration &config,
+                            const std::filesystem::path &profile, const Json &apiUpdate)
+{
+    if (!MayaUpdateCheckVerified(apiUpdate) || !apiUpdate.value("newer", false))
+        throw std::runtime_error("Maya did not confirm a verified newer release; Broker was not changed.");
+
+    Json statusRequest{{"operation", "status"}};
+    const auto brokerBefore = BrokerAction(root, profile, statusRequest, config);
+    const bool brokerReadyBefore = brokerBefore.value("state", std::string()) == "ready";
+    const bool mediaLeaseBefore = brokerBefore.value("media_lease", true);
+    if (!brokerReadyBefore)
+        throw std::runtime_error("Broker is not ready; Maya was not changed. Refresh Broker status and retry the update.");
+    if (mediaLeaseBefore)
+        throw std::runtime_error("A Broker media job still holds Maya's model lease; the update was not started.");
+    const auto activeProfile = brokerBefore.value("profile", std::string());
+    const bool profileMatches = !activeProfile.empty() &&
+        std::filesystem::path(activeProfile).filename().string() == profile.filename().string();
+    if (!profileMatches)
+        throw std::runtime_error("The selected Maya profile does not match the profile owned by Broker. Select the active profile before updating.");
+
+    const auto healthBefore = Health(config);
+    const bool modelStateKnown = healthBefore.contains("unloaded") && healthBefore["unloaded"].is_boolean();
+    const bool modelLoaded = modelStateKnown && !healthBefore["unloaded"].get<bool>();
+    if (!NativeBrokerUpdatePreflightAllows(brokerReadyBefore, mediaLeaseBefore, profileMatches,
+                                           modelStateKnown, modelLoaded) || !HealthModelReady(healthBefore))
+        throw std::runtime_error("Broker's model is not confirmed loaded. Load the selected model before updating; Broker was not changed.");
+    const auto modelBefore = healthBefore.value("model", std::string());
+    if (modelBefore.empty())
+        throw std::runtime_error("Maya did not report its active model; Broker was not changed.");
+
+    const auto managed = OfflineUpdate(root, config, profile, true);
+    const auto apiLatest = apiUpdate.value("latest", Json::object());
+    const auto managedLatest = managed.value("latest", Json::object());
+    if (apiLatest.value("tag", std::string()) != managedLatest.value("tag", std::string()))
+        throw std::runtime_error("Maya and GitHub reported different latest tags; Broker was not changed. Check again.");
+    if (!managed.value("can_update", false))
+        throw std::runtime_error(managed.value("blocker", std::string("Manager update preflight is blocked.")) +
+            (managed.value("dependency_report", std::string()).empty() ? std::string() :
+             "\n" + managed["dependency_report"].get<std::string>()));
+
+    WaitForMayaIdle(config);
+    statusRequest = Json{{"operation", "status"}};
+    const auto brokerRechecked = BrokerAction(root, profile, statusRequest, config);
+    if (brokerRechecked.value("state", std::string()) != "ready" || brokerRechecked.value("media_lease", true))
+        throw std::runtime_error("Broker changed state during update preflight; Maya was not changed. Refresh status and retry.");
+
+    const bool brokerSupportsMayaOnly = brokerRechecked.value("supports_live_maya_only_switch", false);
+    const bool mayaWasRunning = brokerRechecked.value("maya_was_running_before_broker", false);
+    const bool modelWasLoaded = brokerRechecked.value("maya_model_was_loaded_before_broker", false);
+    const char *releaseOperation = NativeBrokerUpdateReleaseOperation(
+        brokerSupportsMayaOnly, mayaWasRunning, modelWasLoaded);
+    if (!releaseOperation)
+        throw std::runtime_error("This Broker build cannot safely release Maya for an update and restore its model. Update Broker first; no runtime was changed.");
+
+    Json releaseRequest{{"operation", releaseOperation}};
+    const auto released = BrokerAction(root, profile, releaseRequest, config);
+    if (released.value("state", std::string()) != "disabled" ||
+        released.value("broker_enabled", true) || !released.value("maya_running", false))
+        throw std::runtime_error("Broker did not confirm a safe handoff to Maya-only mode. No source update was started: " +
+            released.value("status", std::string("Broker release state is unknown.")));
+    bool brokerReleased = true;
+    try
+    {
+        const ULONGLONG releaseDeadline = GetTickCount64() + 30000;
+        while (MayaBrokerProcessPresent() && GetTickCount64() < releaseDeadline) Sleep(250);
+        if (MayaBrokerProcessPresent())
+            throw std::runtime_error("Broker reported stopped but still owns its process lock; the source update was not started.");
+
+        bool normalMayaReady = false;
+        const auto normalDeadline = GetTickCount64() + 5ULL * 60 * 1000;
+        while (GetTickCount64() < normalDeadline)
+        {
+            const auto health = Health(config);
+            if (HealthModelReady(health) && health.value("model", std::string()) == modelBefore)
+            {
+                normalMayaReady = true;
+                break;
+            }
+            Sleep(1000);
+        }
+        if (!normalMayaReady)
+            throw std::runtime_error("Maya-only mode did not return with the same model loaded; no source update was started.");
+
+        auto completed = ManagedUpdate(root, config, profile, managed, true);
+        std::string recoveryNote;
+        const auto restoredBroker = StartBrokerAfterMayaUpdate(root, profile, config, recoveryNote);
+        brokerReleased = false;
+        const auto healthAfter = Health(config);
+        const bool restoredHealthKnown = healthAfter.contains("unloaded") && healthAfter["unloaded"].is_boolean();
+        const bool restoredModelLoaded = restoredHealthKnown && !healthAfter["unloaded"].get<bool>();
+        const bool restoredProfileMatches = restoredBroker.value("profile", std::string()) == activeProfile;
+        if (!NativeBrokerUpdateRestorationMatches(
+                MayaBrokerProcessPresent(), restoredBroker.value("state", std::string()) == "ready",
+                restoredProfileMatches, restoredHealthKnown, restoredModelLoaded,
+                modelBefore, healthAfter.value("model", std::string())))
+            throw std::runtime_error("Maya updated, but Broker readiness, profile, or model state did not match the pre-update state.");
+
+        completed["status"] = "Maya v" + completed.value("version", std::string()) +
+            " updated; Maya + Broker is ready again with the same profile and model.";
+        completed["runtime_before"] = "maya+broker";
+        completed["runtime_after"] = "maya+broker";
+        completed["profile_restored"] = activeProfile;
+        completed["model_restored"] = modelBefore;
+        completed["runtime_restored"] = true;
+        if (!recoveryNote.empty()) completed["broker_recovery_note"] = recoveryNote;
+        return completed;
+    }
+    catch (const std::exception &error)
+    {
+        std::string restoration;
+        if (brokerReleased)
+        {
+            try
+            {
+                std::string recoveryNote;
+                const auto restored = StartBrokerAfterMayaUpdate(root, profile, config, recoveryNote);
+                brokerReleased = false;
+                restoration = " Broker is back in ready state for profile " +
+                    restored.value("profile", activeProfile) + ".";
+                if (!recoveryNote.empty()) restoration += " " + recoveryNote;
+            }
+            catch (const std::exception &restoreError)
+            {
+                restoration = " Broker could not be restored: " + std::string(restoreError.what()) +
+                    ". Maya may remain in Maya-only mode; check the Broker page before retrying.";
+            }
+        }
+        throw std::runtime_error("Broker-aware Maya update did not finish cleanly: " + std::string(error.what()) + restoration);
+    }
+}
+
+Json StartBrokerAfterMayaUpdate(const std::filesystem::path &root,
+                                const std::filesystem::path &profile,
+                                const Configuration &config,
+                                std::string &recoveryNote)
+{
+    const auto managerRoot = root / L"WinManager";
+    const auto brokerPath = managerRoot / L"Broker" / L"build" / L"MayaBroker.exe";
+    Json enableRequest{{"operation", "enable"}};
+    try
+    {
+        const auto enabled = BrokerAction(root, profile, enableRequest, config);
+        const auto broker = enabled.value("broker", Json::object());
+        if (enabled.value("ok", false) && broker.value("state", std::string()) == "ready")
+            return broker;
+        recoveryNote = enabled.value("status", std::string("Broker enable did not return a ready state."));
+    }
+    catch (const std::exception &error)
+    {
+        recoveryNote = error.what();
+    }
+
+    const auto mayaText = Quote(root.wstring());
+    const auto profileText = Quote(profile.wstring());
+    const auto readStatus = [&]() {
+        return RunBrokerCommand(managerRoot, L"--broker-status " + mayaText + L" " + profileText, 10000);
+    };
+    if (MayaBrokerProcessPresent())
+    {
+        try
+        {
+            const auto status = readStatus();
+            if (status.value("state", std::string()) == "ready") return status;
+        }
+        catch (...) {}
+        throw std::runtime_error("Broker started during recovery but its ready state could not be verified.");
+    }
+    if (!std::filesystem::is_regular_file(brokerPath))
+        throw std::runtime_error("The Maya Broker executable is missing, so the prior Broker mode could not be restored.");
+
+    StartBrokerDetached(brokerPath, root, managerRoot, profile);
+    const ULONGLONG deadline = GetTickCount64() + 15ULL * 60 * 1000;
+    while (GetTickCount64() < deadline)
+    {
+        try
+        {
+            const auto status = readStatus();
+            if (status.value("state", std::string()) == "ready")
+            {
+                recoveryNote = "Broker was restored with the existing executable after its rebuild path failed: " + recoveryNote;
+                return status;
+            }
+            if (status.value("state", std::string()) == "failed")
+                throw std::runtime_error(status.value("status", std::string("Broker reported a failed state.")));
+        }
+        catch (const std::exception &error)
+        {
+            if (!MayaBrokerProcessPresent())
+                throw std::runtime_error("Broker recovery process exited before becoming ready: " + std::string(error.what()));
+        }
+        Sleep(1000);
+    }
+    throw std::runtime_error("Broker did not return to ready within 15 minutes.");
+}
+
 int wmain(int argc,wchar_t** argv) {
     Json result={{"status","Cannot check Maya"},{"online",false},{"address",""},{"model",""},{"detail",""}};
     try {
+        if(argc==3 && std::wstring(argv[1])==L"--provision-maya-root") {
+            const std::filesystem::path target=argv[2];
+            if(!MayaBootstrapPathUnderProgramFiles(target))
+                throw std::runtime_error("The elevated helper only accepts a Maya folder under Program Files.");
+            if(!MayaBootstrapProvisionRoot(target))
+                throw std::runtime_error("Windows could not grant this account write access to the selected Maya folder.");
+            return 0;
+        }
         if(argc!=4) throw std::runtime_error("Invalid controller request.");
         std::filesystem::path root=argv[2],profile=argv[3]; std::wstring action=argv[1],message;
+        result["operation"]=Utf8(action);
+        if(action==L"comfy-check") {
+            const auto preflight=NativeCheckComfyPackage();
+            result["ready"]=preflight.ready;
+            result["nvidia_detected"]=preflight.nvidiaDetected;
+            result["amd_detected"]=preflight.amdDetected;
+            result["available_bytes"]=preflight.availableBytes;
+            result["gpu_summary"]=Utf8(preflight.gpuSummary);
+            result["blocker"]=Utf8(preflight.blocker);
+            result["status"]=preflight.ready?"ComfyUI Desktop preflight passed.":Utf8(preflight.blocker);
+            std::cout<<result.dump(); return 0;
+        }
+        if(action==L"comfy-install") {
+            InitializeCOM();
+            NativeComfyPackageLaunch launched;
+            try { launched=NativeDownloadAndLaunchComfyDesktop(); }
+            catch(...) { CoUninitialize(); throw; }
+            CoUninitialize();
+            result["ready"]=true;
+            result["installer_path"]=Utf8(launched.installer.wstring());
+            result["publisher"]=Utf8(launched.publisher);
+            result["status"]="The verified official Comfy Desktop installer was opened. Finish its setup; its first launch provisions the GPU-ready environment and additional model data.";
+            std::cout<<result.dump(); return 0;
+        }
         bool installed=MayaHasInstalledModelConfig(root);
         if(!installed && (action==L"status" || action==L"update-check" || action==L"install-maya")) {
             result["installed"]=false; result["mode"]="fresh"; result["address"]="Not configured";
             result["model"]="Maya is not installed yet";
             if(action==L"status") { result["status"]="Maya is not installed yet"; result["detail"]="Open Settings → Maya updates to install."; }
             else {
-                if(!std::filesystem::exists(root/L"maya.py") || !std::filesystem::exists(root/L"START-MAYA.bat"))
-                    throw std::runtime_error("The Maya installer files are missing from this folder.");
-                auto check=FreshCheck(root); bool ready=check.find("Fresh-install prerequisites: PASS")!=std::string::npos;
+                const bool hasSource=std::filesystem::is_regular_file(root/L"maya.py") &&
+                    std::filesystem::is_regular_file(root/L"START-MAYA.bat");
+                MayaBootstrapRelease bootstrap;
+                std::string check;
+                if(hasSource) check=FreshCheck(root);
+                else {
+                    bootstrap=MayaBootstrapPrepare([](const std::filesystem::path& source){return FreshCheck(source);});
+                    check=bootstrap.report;
+                }
+                const bool ready=check.find("Fresh-install prerequisites: PASS")!=std::string::npos;
+                result["mode"]=hasSource?"fresh":"bootstrap";
                 result["dependency_ok"]=ready; result["dependency_report"]=check; result["ready"]=ready;
                 result["status"]=ready?"Fresh-install prerequisites passed.":"Fresh-install prerequisites need attention.";
+                if(!hasSource) {
+                    std::string version=bootstrap.tag;
+                    if(!version.empty() && version.front()=='v') version.erase(version.begin());
+                    result["latest"]={{"version",version},{"tag",bootstrap.tag},
+                        {"url","https://github.com/mw00/project-maya/releases/tag/"+bootstrap.tag}};
+                }
                 if(action==L"install-maya") {
                     if(!ready) throw std::runtime_error("Fresh-install preflight is blocked. Resolve the reported prerequisites first.");
-                    auto bat=(root/L"START-MAYA.bat").wstring();
-                    if(reinterpret_cast<INT_PTR>(MAYA_WORKER_INSTALL_SHELL_EXECUTE(nullptr,L"open",bat.c_str(),nullptr,root.c_str(),SW_SHOWNORMAL))<=32)
-                        throw std::runtime_error("Could not open START-MAYA.bat.");
-                    result["status"]="Maya setup opened. Finish the prompts in its window; this controller will recognize the installation after refresh.";
+                    if(hasSource) {
+                        auto bat=(root/L"START-MAYA.bat").wstring();
+                        if(reinterpret_cast<INT_PTR>(MAYA_WORKER_INSTALL_SHELL_EXECUTE(nullptr,L"open",bat.c_str(),nullptr,root.c_str(),SW_SHOWNORMAL))<=32)
+                            throw std::runtime_error("Could not open START-MAYA.bat.");
+                        result["status"]="Maya setup opened. Finish the prompts in its window; this controller will recognize the installation after refresh.";
+                    } else {
+                        std::array<wchar_t,32768> self{};
+                        const DWORD length=GetModuleFileNameW(nullptr,self.data(),static_cast<DWORD>(self.size()));
+                        if(!length || length>=self.size())
+                            throw std::runtime_error("Could not locate Maya Manager's Worker for installation.");
+                        InitializeCOM();
+                        MayaBootstrapInstallResult install;
+                        try {
+                            install=MayaBootstrapInstallAndStart(root,std::filesystem::path(self.data()).parent_path(),
+                                std::filesystem::path(self.data()),bootstrap,
+                                [](const std::filesystem::path& installedRoot){return FreshCheck(installedRoot);});
+                        } catch(...) { CoUninitialize(); throw; }
+                        CoUninitialize();
+                        const auto installedProfile=std::filesystem::path(MayaBootstrapWide(install.profile));
+                        Configuration installedConfig(root,installedProfile);
+                        result["installed"]=true; result["mode"]="bootstrap"; result["online"]=false;
+                        result["profile"]=install.profile; result["model"]="Configured: "+install.model;
+                        result["address"]=Utf8(installedConfig.Address()); result["status"]=install.status;
+                        result["bootstrap_install_completed"]=true;
+                    }
                 }
             }
             std::cout<<result.dump(); return 0;
@@ -953,9 +1288,10 @@ int wmain(int argc,wchar_t** argv) {
             std::cout<<broker.dump(); return 0;
         }
         if(action==L"update-check" || action==L"update-start") {
-            if(action==L"update-start" && MayaBrokerProcessPresent())
-                throw std::runtime_error("Maya Broker owns the engine. Disable Broker from its page before updating Maya.");
+            const bool brokerActiveAtUpdateStart = action==L"update-start" && MayaBrokerProcessPresent();
             auto health=Health(config);bool online=HealthHasModel(health);
+            if(brokerActiveAtUpdateStart && !online)
+                throw std::runtime_error("Broker owns Maya, but its health endpoint is unavailable. The update was not started; refresh Broker status and retry.");
             result["online"]=online;
             if(online) {
                 auto update=UpdateRequest(config,false,true);
@@ -965,13 +1301,16 @@ int wmain(int argc,wchar_t** argv) {
                     update["can_update"].get<bool>() && deps.first;
                 const auto apiBlocker=update.contains("blocker") && update["blocker"].is_string()
                     ? update["blocker"].get<std::string>() : std::string();
-                const bool localEditBlocker=apiBlocker.find("changed by hand")!=std::string::npos;
+                const bool managerFallbackBlocker=MayaUpdateManagerFallbackForBlocker(apiBlocker);
                 if(action==L"update-start") {
-                    if(apiReady) {
+                    if(brokerActiveAtUpdateStart) {
+                        auto completed=UpdateWithActiveBroker(root,config,profile,update);
+                        result.update(completed.begin(),completed.end());
+                    } else if(apiReady) {
                         auto started=UpdateRequest(config,true);
                         result["status"]="Update started. Maya will finish active requests, update its source, rebuild changed engine files and restart.";
                         result["update"]=started.value("update",Json::object());
-                    } else if(localEditBlocker && MayaUpdateCheckVerified(update) && update["newer"].get<bool>()) {
+                    } else if(managerFallbackBlocker && MayaUpdateCheckVerified(update) && update["newer"].get<bool>()) {
                         auto managed=OfflineUpdate(root,config,profile,true);
                         const auto apiLatest=update.value("latest",Json::object());
                         const auto managedLatest=managed.value("latest",Json::object());
@@ -989,7 +1328,7 @@ int wmain(int argc,wchar_t** argv) {
                     }
                 } else {
                     bool ready=apiReady, managedRestart=false;
-                    if(!apiReady && localEditBlocker && MayaUpdateCheckVerified(update) && update["newer"].get<bool>()) {
+                    if(!apiReady && managerFallbackBlocker && MayaUpdateCheckVerified(update) && update["newer"].get<bool>()) {
                         auto managed=OfflineUpdate(root,config,profile,true);
                         if(update.value("latest",Json::object()).value("tag",std::string())==
                            managed.value("latest",Json::object()).value("tag",std::string())) {
@@ -1011,6 +1350,8 @@ int wmain(int argc,wchar_t** argv) {
                     result["status"]=MayaUpdateStatusText(result);
                 }
             } else {
+                if(brokerActiveAtUpdateStart)
+                    throw std::runtime_error("Broker owns Maya, but Maya's model/runtime state could not be verified. No update was started.");
                 auto update=OfflineUpdate(root,config,profile);
                 bool ready=MayaUpdateCheckVerified(update) && update["newer"].get<bool>() &&
                     update.contains("can_update") && update["can_update"].is_boolean() && update["can_update"].get<bool>();

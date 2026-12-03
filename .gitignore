@@ -19,6 +19,7 @@
 # Local compiler scratch and diagnostics.
 .build-*/
 build-*/
+/.verify-ui-*/
 *.obj
 *.pdb
 *.ilk

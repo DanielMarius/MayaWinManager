@@ -2,6 +2,7 @@
 
 #include "../../src/config.h"
 #include "hf_accounts.h"
+#include "hf_integrity.h"
 #include <windows.h>
 #include <winhttp.h>
 #include <algorithm>
@@ -30,6 +31,7 @@ struct HubResponse {
     std::string body;
     std::wstring link;
     std::wstring repoCommit;
+    std::wstring redirect;
 };
 
 class HfCatalogClient {
@@ -39,17 +41,37 @@ public:
         ValidateRepository(repository);
         ValidateRevision(revision);
         auto token = HfAccountStore().Read(accountId);
+        std::string resolvedCommit;
+        std::string treeRevision = revision;
+        if (IsCommitId(revision)) {
+            resolvedCommit = revision;
+        } else if (revision == "main") {
+            const auto model = Get("/api/models/" + EncodeRepo(repository), token.Get());
+            if (model.status == 401 || model.status == 403)
+                throw std::runtime_error(token.Empty()
+                    ? "Hugging Face requires an account token for this private or gated repository."
+                    : "Hugging Face denied access. Check the selected account token and repository access.");
+            if (model.status != 200)
+                throw std::runtime_error("Hugging Face model metadata lookup failed (HTTP " + std::to_string(model.status) + ").");
+            const auto metadata = Json::parse(model.body, nullptr, false);
+            if (!metadata.is_object() || !metadata.contains("sha") || !metadata["sha"].is_string() ||
+                !IsCommitId(metadata["sha"].get<std::string>()))
+                throw std::runtime_error("Hugging Face model metadata returned no valid pinned commit ID.");
+            resolvedCommit = metadata["sha"].get<std::string>();
+            treeRevision = resolvedCommit;
+        }
         Json files = Json::array();
         std::set<std::wstring> visited;
-        std::string resolvedCommit;
-        std::string path = "/api/models/" + EncodeRepo(repository) + "/tree/" + EncodeSegment(revision) +
+        std::string path = "/api/models/" + EncodeRepo(repository) + "/tree/" + EncodeSegment(treeRevision) +
                            "?recursive=true&expand=true";
 
         for (size_t page = 0; page < 1024 && !path.empty(); ++page) {
             auto response = Get(path, token.Get());
             if (resolvedCommit.empty() && !response.repoCommit.empty()) resolvedCommit = Utf8(response.repoCommit);
             if (response.status == 401 || response.status == 403)
-                throw std::runtime_error("Hugging Face denied access. Check the selected account token and repository access.");
+                throw std::runtime_error(token.Empty()
+                    ? "Hugging Face requires an account token for this private or gated repository."
+                    : "Hugging Face denied access. Check the selected account token and repository access.");
             if (response.status != 200)
                 throw std::runtime_error("Hugging Face repository listing failed (HTTP " + std::to_string(response.status) + ").");
             if (!visited.insert(Wide(path)).second)
@@ -60,14 +82,20 @@ public:
             for (const auto& entry : entries) {
                 if (!entry.is_object() || entry.value("type", std::string()) != "file" ||
                     !entry.contains("path") || !entry["path"].is_string()) continue;
-                Json item{{"path", entry["path"]}, {"type", "file"}};
+                const bool isLfs = entry.contains("lfs") && entry["lfs"].is_object();
+                Json item{{"path", entry["path"]}, {"type", "file"}, {"is_lfs", isLfs}};
                 if (entry.contains("size") && entry["size"].is_number_unsigned()) item["size_bytes"] = entry["size"];
                 else if (entry.contains("size") && entry["size"].is_number_integer() && entry["size"].get<int64_t>() >= 0)
                     item["size_bytes"] = entry["size"];
                 if (entry.contains("oid") && entry["oid"].is_string()) item["oid"] = entry["oid"];
-                if (entry.contains("lfs") && entry["lfs"].is_object()) {
+                if (isLfs) {
                     const auto& lfs = entry["lfs"];
                     if (lfs.contains("sha256") && lfs["sha256"].is_string()) item["sha256"] = lfs["sha256"];
+                    else if (lfs.contains("oid") && lfs["oid"].is_string()) {
+                        const auto lfsOid = lfs["oid"].get<std::string>();
+                        if (IsHubLfsOidRedacted(lfsOid)) item["lfs_digest_redacted"] = true;
+                        else item["sha256"] = NormalizeHubLfsSha256Oid(lfsOid);
+                    }
                     if (lfs.contains("size") && lfs["size"].is_number()) item["lfs_size_bytes"] = lfs["size"];
                 }
                 files.push_back(std::move(item));
@@ -82,6 +110,12 @@ public:
     }
 
 private:
+    static bool IsCommitId(const std::string& value) noexcept {
+        return value.size() == 40 && std::all_of(value.begin(), value.end(), [](unsigned char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        });
+    }
+
     static void ValidateRepository(const std::string& repository) {
         const auto slash = repository.find('/');
         if (slash == std::string::npos || slash == 0 || slash == repository.size() - 1 ||
@@ -130,6 +164,49 @@ private:
     }
 
     static HubResponse Get(const std::string& path, const std::wstring& token) {
+        std::string nextPath = path;
+        for (size_t redirect = 0; redirect <= 4; ++redirect) {
+            auto response = GetOnce(nextPath, token);
+            const bool redirected = response.status == 301 || response.status == 302 || response.status == 303 ||
+                                    response.status == 307 || response.status == 308;
+            if (!redirected) return response;
+            if (!token.empty())
+                throw std::runtime_error("A Hugging Face API redirect was refused to keep the account token private.");
+            if (redirect == 4) throw std::runtime_error("Hugging Face public API redirects exceeded the Broker limit.");
+            nextPath = PublicRedirectPath(response.redirect);
+        }
+        throw std::runtime_error("Hugging Face public API redirect handling failed.");
+    }
+
+    static std::string PublicRedirectPath(const std::wstring& location) {
+        if (location.empty() || location.size() > 4096 ||
+            std::any_of(location.begin(), location.end(), [](wchar_t c) {
+                return c == L'\\' || c == L'\r' || c == L'\n' || c < 0x20;
+            }))
+            throw std::runtime_error("Hugging Face returned an invalid public redirect target.");
+        std::wstring path;
+        if (location.front() == L'/') {
+            if (location.size() < 2 || location[1] == L'/')
+                throw std::runtime_error("Hugging Face public redirect target is not a same-host path.");
+            path = location;
+        } else {
+            URL_COMPONENTS components{};
+            components.dwStructSize = sizeof(components);
+            components.dwSchemeLength = components.dwHostNameLength = -1;
+            components.dwUrlPathLength = components.dwExtraInfoLength = -1;
+            if (!WinHttpCrackUrl(location.c_str(), 0, 0, &components) || components.nScheme != INTERNET_SCHEME_HTTPS ||
+                components.nPort != INTERNET_DEFAULT_HTTPS_PORT ||
+                components.dwHostNameLength != 14 || _wcsnicmp(components.lpszHostName, L"huggingface.co", 14) != 0)
+                throw std::runtime_error("Hugging Face public redirect left its HTTPS API host.");
+            path.assign(components.lpszUrlPath, components.dwUrlPathLength);
+            if (components.dwExtraInfoLength) path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
+        }
+        if (path.rfind(L"/api/models/", 0) != 0 || path.find(L'#') != std::wstring::npos)
+            throw std::runtime_error("Hugging Face public redirect target is outside the model API.");
+        return Utf8(path);
+    }
+
+    static HubResponse GetOnce(const std::string& path, const std::wstring& token) {
         HubHandle session(WinHttpOpen(L"Maya Win-Manager Broker/0.0.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                       WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
         if (!session) throw std::runtime_error("Cannot open the Hugging Face HTTPS connection.");
@@ -142,11 +219,12 @@ private:
         if (!request) throw std::runtime_error("Cannot create the Hugging Face API request.");
         DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
         if (!WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy)))
-            throw std::runtime_error("Cannot disable redirects for the credential-bearing Hugging Face API request.");
-        if (token.empty() || std::any_of(token.begin(), token.end(), [](wchar_t c) { return c < 0x21 || c > 0x7e; }))
+            throw std::runtime_error("Cannot disable automatic redirects for the Hugging Face API request.");
+        if (!token.empty() && std::any_of(token.begin(), token.end(), [](wchar_t c) { return c < 0x21 || c > 0x7e; }))
             throw std::runtime_error("The selected Hugging Face token is invalid.");
-        SecretText headers(std::wstring(L"Accept: application/json\r\nAuthorization: Bearer ") + token +
-                           L"\r\nUser-Agent: Maya-Win-Manager-Broker/0.0.1\r\n");
+        std::wstring requestHeaders = L"Accept: application/json\r\nUser-Agent: Maya-Win-Manager-Broker/0.0.1\r\n";
+        if (!token.empty()) requestHeaders += L"Authorization: Bearer " + token + L"\r\n";
+        SecretText headers(std::move(requestHeaders));
         if (!WinHttpAddRequestHeaders(request, headers.Get().c_str(), static_cast<DWORD>(headers.Get().size()), WINHTTP_ADDREQ_FLAG_ADD) ||
             !WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
             !WinHttpReceiveResponse(request, nullptr))
@@ -159,6 +237,7 @@ private:
             throw std::runtime_error("Hugging Face returned no HTTP status.");
         response.link = QueryLink(request);
         response.repoCommit = QueryHeader(request, L"X-Repo-Commit");
+        response.redirect = QueryHeader(request, L"Location");
         char buffer[16384];
         DWORD count = 0;
         while (true) {

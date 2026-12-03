@@ -96,10 +96,10 @@ inline void SendMcpCancellation(unsigned short port, const std::wstring& key, co
     }
 }
 
-inline int RunMcpStdio(unsigned short port) {
-    if (!port) return 2;
+// The keyed entry lets protocol tests use a synthetic secret; production reads the key from Credential Manager.
+inline int RunMcpStdioWithKey(unsigned short port, const std::wstring& accessKey) {
+    if (!port || accessKey.empty()) return 2;
     try {
-        auto key = BrokerAccessKeyStore().Ensure();
         std::string line;
         constexpr size_t maximumRequest = 32 * 1024 * 1024;
         constexpr size_t maximumPendingRequests = 4;
@@ -116,7 +116,7 @@ inline int RunMcpStdio(unsigned short port) {
                 for (const auto& request : requests)
                     if (request->worker.joinable()) request->worker.join();
             }
-        } shutdown{port, key.Get(), pending};
+        } shutdown{port, accessKey, pending};
         const auto reapFinished = [&pending] {
             auto current = pending.begin();
             while (current != pending.end()) {
@@ -143,7 +143,7 @@ inline int RunMcpStdio(unsigned short port) {
                 // MCP cancellation notifications must reach the Broker while a
                 // tools/call HTTP request is still waiting in another thread.
                 try {
-                    const auto reply = PostMcpRequest(port, key.Get(), line);
+                    const auto reply = PostMcpRequest(port, accessKey, line);
                     if (reply.status < 200 || reply.status >= 300)
                         std::cerr << "Maya Broker rejected an MCP notification (HTTP " << reply.status << ").\n";
                 } catch (const std::exception& e) {
@@ -167,7 +167,7 @@ inline int RunMcpStdio(unsigned short port) {
                 continue;
             }
             try {
-                request->worker = std::thread([request, port, accessKey = key.Get(), parsed, requestLine] {
+                request->worker = std::thread([request, port, accessKey, parsed, requestLine] {
                     Json response;
                     try {
                         const auto reply = PostMcpRequest(port, accessKey, requestLine);
@@ -195,6 +195,17 @@ inline int RunMcpStdio(unsigned short port) {
             }
         }
         return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "Maya Broker MCP bridge error: " << e.what() << '\n';
+        return 2;
+    }
+}
+
+inline int RunMcpStdio(unsigned short port) {
+    if (!port) return 2;
+    try {
+        auto accessKey = BrokerAccessKeyStore().Ensure();
+        return RunMcpStdioWithKey(port, accessKey.Get());
     } catch (const std::exception& e) {
         std::cerr << "Maya Broker MCP bridge error: " << e.what() << '\n';
         return 2;

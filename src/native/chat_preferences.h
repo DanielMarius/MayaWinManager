@@ -25,9 +25,16 @@ inline int ChatProfileComboIndex(const std::wstring &profile)
 
 inline std::wstring ChatSavedProfile(const Json &prefs)
 {
-    return prefs.is_object() && prefs.contains("profile") && prefs["profile"].is_string() &&
-                   prefs["profile"].get<std::string>() == "maya-ds4.json"
-               ? L"maya-ds4.json" : L"maya-ds4-abliterated.json";
+    if (prefs.is_object() && prefs.contains("profile") && prefs["profile"].is_string())
+    {
+        const auto profile = prefs["profile"].get<std::string>();
+        if (profile.size() > 10 && profile.rfind("maya-", 0) == 0 &&
+            profile.substr(profile.size() - 5) == ".json" &&
+            profile.find_first_of("/\\") == std::string::npos &&
+            profile.find(".shared-settings.json") == std::string::npos)
+            return Wide(profile);
+    }
+    return L"maya-ds4-abliterated.json";
 }
 
 inline Json ChatPreferences(const std::string &system, bool showThinking = true, const Json &sampling = Json::object(),

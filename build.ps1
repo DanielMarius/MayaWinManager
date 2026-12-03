@@ -1,6 +1,8 @@
 param(
     [string]$VcVars64Path = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat',
-    [switch]$KeepBuildScratch
+    [switch]$KeepBuildScratch,
+    [switch]$CandidateOnly,
+    [switch]$AllowUnsigned
 )
 
 $ErrorActionPreference = 'Stop'
@@ -8,6 +10,16 @@ $root = $PSScriptRoot
 $mayaRoot = Split-Path -Parent $root
 $source = Join-Path $root 'src'
 $version = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw).Trim()
+
+function Get-Sha256Hex([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+        finally { $stream.Dispose() }
+    }
+    finally { $sha.Dispose() }
+}
 
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION value: $version" }
 if (!(Test-Path -LiteralPath (Join-Path $mayaRoot 'maya.py') -PathType Leaf)) {
@@ -18,6 +30,34 @@ if (!(Test-Path -LiteralPath $VcVars64Path -PathType Leaf)) { throw "Visual Stud
 $parts = $version.Split('.')
 $fileVersion = "$($parts[0]),$($parts[1]),$($parts[2]),0"
 $manifestVersion = "$($parts[0]).$($parts[1]).$($parts[2]).0"
+$localSigningSubject = 'CN=Maya Win-Manager Local Publisher'
+$signingEku = '1.3.6.1.5.5.7.3.3'
+$certificateStore = [Security.Cryptography.X509Certificates.X509Store]::new(
+    [Security.Cryptography.X509Certificates.StoreName]::My,
+    [Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
+)
+try {
+    $certificateStore.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+    $signingCertificate = $certificateStore.Certificates |
+        Where-Object {
+            $ekuExtension = $_.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | Select-Object -First 1
+            $hasSigningEku = if ($ekuExtension) {
+                @($ekuExtension.EnhancedKeyUsages | Where-Object { $_.Value -eq $signingEku }).Count -gt 0
+            } else { $false }
+            $_.Subject -eq $localSigningSubject -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) -and
+                $hasSigningEku
+        } |
+        Sort-Object NotAfter -Descending | Select-Object -First 1
+}
+finally { $certificateStore.Close() }
+$signTool = Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+if (!$signTool) {
+    $kitBin = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFilesX86)) 'Windows Kits\10\bin'
+    $signTool = Get-ChildItem -LiteralPath $kitBin -Filter signtool.exe -File -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { $_.DirectoryName -match '\\x64$' } |
+        Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName -First 1
+}
+if ($signingCertificate -and !$signTool) { throw 'A local signing certificate exists, but SignTool is unavailable.' }
 $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6)
 $build = Join-Path $root ('.build-' + $stamp)
 $release = $root
@@ -74,6 +114,7 @@ $nativeRc = @"
 $versionBlock
 "@
 $workerRc = @"
+1 24 "$($manifestPath.Replace('\','/'))"
 $versionBlock
 "@
 $nativeRcPath = Join-Path $build 'MayaNative.rc'
@@ -99,7 +140,7 @@ rc /nologo /fo "$build\MayaManagerWorker.res" "$workerRcPath"
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Fo"$build\obj-app\\" "$source\native\MayaNative.cpp" /Fe"$build\MayaNative.exe" /link "$build\MayaNative.res" /MANIFEST:NO /SUBSYSTEM:WINDOWS /DELAYLOAD:gdiplus.dll delayimp.lib user32.lib gdi32.lib gdiplus.lib comctl32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib winhttp.lib iphlpapi.lib wbemuuid.lib crypt32.lib comdlg32.lib dwmapi.lib urlmon.lib uxtheme.lib imm32.lib oleacc.lib mfplay.lib mfplat.lib mfuuid.lib
 if errorlevel 1 exit /b 1
-cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Fo"$build\obj-worker\\" "$source\worker.cpp" "$source\runtime.cpp" /Fe"$build\MayaManagerWorker.exe" /link "$build\MayaManagerWorker.res" user32.lib shell32.lib ole32.lib oleaut32.lib wbemuuid.lib iphlpapi.lib winhttp.lib advapi32.lib
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Fo"$build\obj-worker\\" "$source\worker.cpp" "$source\runtime.cpp" /Fe"$build\MayaManagerWorker.exe" /link "$build\MayaManagerWorker.res" user32.lib shell32.lib ole32.lib oleaut32.lib wbemuuid.lib iphlpapi.lib winhttp.lib advapi32.lib urlmon.lib crypt32.lib wintrust.lib
 if errorlevel 1 exit /b 1
 dumpbin /headers "$build\MayaNative.exe" | findstr /c:"8664 machine (x64)" >nul
 if errorlevel 1 (echo MayaNative.exe is not x64.& exit /b 1)
@@ -122,8 +163,33 @@ Get-Content -LiteralPath $stdout
 Get-Content -LiteralPath $stderr
 if ($process.ExitCode -ne 0) { throw "Native build failed. Scratch files retained at $build" }
 
-New-Item -ItemType Directory -Path $release -Force | Out-Null
+if ($CandidateOnly) {
+    Write-Output "Candidate build complete: Maya Win-Manager v$version (x64). Production files were not replaced or signed. Compiler scratch retained at $build"
+    return
+}
+
 $outputs = @('MayaNative.exe','MayaManagerWorker.exe')
+if ($AllowUnsigned) { $signingCertificate = $null }
+if (!$signingCertificate -and !$AllowUnsigned) {
+    throw 'A trusted Authenticode code-signing certificate is required for a production build. Use -AllowUnsigned only when you accept Windows security prompts.'
+}
+
+foreach ($name in $outputs) {
+    $candidate = Join-Path $build $name
+    if ($signingCertificate) {
+        & $signTool sign /fd SHA256 /sha1 $signingCertificate.Thumbprint $candidate | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed: $candidate" }
+        & $signTool verify /pa $candidate | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed before installation: $candidate" }
+        Write-Output "$name | signature verified before installation"
+    }
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate)
+    if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or $info.ProductName -ne 'Maya Win-Manager') {
+        throw "Version resource verification failed: $candidate"
+    }
+}
+
+New-Item -ItemType Directory -Path $release -Force | Out-Null
 $existing = @($outputs | ForEach-Object { Join-Path $release $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
 if ($existing.Count) {
     $backupRoot = Join-Path $mayaRoot '_codex-backups'
@@ -136,7 +202,7 @@ if ($existing.Count) {
     foreach ($path in $existing) {
         $dest = Join-Path $backup (Split-Path $path -Leaf)
         Copy-Item -LiteralPath $path -Destination $dest
-        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash) {
+        if ((Get-Sha256Hex $path) -ne (Get-Sha256Hex $dest)) {
             throw "Executable backup verification failed: $path"
         }
     }
@@ -147,8 +213,15 @@ foreach ($name in $outputs) {
     $candidate = Join-Path $build $name
     $target = Join-Path $release $name
     Copy-Item -LiteralPath $candidate -Destination $target -Force
-    if ((Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash) {
+    if ((Get-Sha256Hex $candidate) -ne (Get-Sha256Hex $target)) {
         throw "Output verification failed: $target"
+    }
+    if ($signingCertificate) {
+        & $signTool verify /pa $target | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed: $target" }
+        Write-Output "$name | signed by $localSigningSubject"
+    } else {
+        Write-Output "$name | unsigned by explicit -AllowUnsigned override"
     }
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($target)
     if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or $info.ProductName -ne 'Maya Win-Manager') {

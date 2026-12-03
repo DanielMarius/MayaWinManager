@@ -1,0 +1,49 @@
+#pragma once
+
+#include <algorithm>
+#include <iterator>
+
+struct NativeSidebarNavLayout
+{
+    int itemHeight{};
+    int itemStep{};
+    int modelCardTop{};
+    int itemCount{};
+};
+
+inline int NativeSidebarNavIndexAt(int visibleIndex, bool settingsExpanded) noexcept
+{
+    constexpr int expanded[] = {0, 1, 2, 3, 4, 5, 6, 8, 9, 7};
+    constexpr int collapsed[] = {0, 1, 2, 3, 9, 7};
+    if (settingsExpanded)
+        return visibleIndex >= 0 && visibleIndex < (int)std::size(expanded) ? expanded[visibleIndex] : -1;
+    return visibleIndex >= 0 && visibleIndex < (int)std::size(collapsed) ? collapsed[visibleIndex] : -1;
+}
+
+inline bool NativeSidebarNavIndexIsSettingsChild(int navIndex) noexcept
+{
+    return navIndex == 4 || navIndex == 5 || navIndex == 6 || navIndex == 8;
+}
+
+inline bool NativeSettingsMenuExpandedAfterClick(bool currentPageIsSettings,
+                                                 bool currentlyExpanded) noexcept
+{
+    return currentPageIsSettings ? !currentlyExpanded : true;
+}
+
+inline bool NativeSettingsMenuClickNavigatesHome(bool currentPageIsSettingsHome) noexcept
+{
+    return !currentPageIsSettingsHome;
+}
+
+inline NativeSidebarNavLayout NativeSidebarNavLayoutFor(int clientHeight, bool sidebarOpen,
+                                                         bool settingsExpanded = true) noexcept
+{
+    constexpr int top = 132, gap = 2;
+    const int count = settingsExpanded ? 10 : 6;
+    const int cardTop = std::max(116, clientHeight - (sidebarOpen ? 124 : 128));
+    const int available = std::max(0, cardTop - 8 - top);
+    const int baseHeight = sidebarOpen ? 40 : 42;
+    const int itemHeight = std::clamp((available - (count - 1) * gap) / count, 14, baseHeight);
+    return {itemHeight, itemHeight + gap, cardTop, count};
+}

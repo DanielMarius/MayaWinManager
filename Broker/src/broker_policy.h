@@ -4,6 +4,10 @@
 
 namespace maya_broker {
 
+constexpr bool DeepSeekSlotRetentionEnabled(std::string_view value) noexcept {
+    return value == "1";
+}
+
 // States are deliberately explicit: a Broker must never start a media runtime
 // before Maya has confirmed its model is unloaded.
 enum class State {
@@ -51,14 +55,25 @@ constexpr bool CanTransition(State from, State to) noexcept {
     return false;
 }
 
-// While a media process owns the GPU, permit only read-only Maya status paths.
-// Requests not on this allow-list must wait at the Broker gateway, including
-// model load/unload calls, so clients cannot make Maya reload behind the lease.
+// While a media process owns the GPU, permit read-only status/stream paths and
+// Maya's exact cancel endpoint so an in-flight resumable chat can stop its MCP
+// tool call. All other writes remain gated, including model load/unload calls.
 constexpr bool SafeDuringMediaLease(std::wstring_view method, std::wstring_view path) noexcept {
+    if (method == L"POST" && path == L"/v1/strata/cancel") return true;
     if (method != L"GET") return false;
     return path == L"/health" || path == L"/metrics" || path == L"/status" ||
            path == L"/api/ps" || path == L"/api/tags" || path == L"/models/sse" ||
-           path == L"/v1/models";
+           path == L"/v1/models" || path == L"/v1/strata/stream";
+}
+
+constexpr bool BrokerAllowsRequest(State state, bool mediaLease, std::wstring_view method,
+                                   std::wstring_view path) noexcept {
+    if (mediaLease && !SafeDuringMediaLease(method, path)) return false;
+    if (state != State::ready &&
+        !(method == L"GET" && SafeDuringMediaLease(L"GET", path)) &&
+        !(mediaLease && method == L"POST" && path == L"/v1/strata/cancel"))
+        return false;
+    return true;
 }
 
 constexpr bool IsBrokerMcpPath(std::wstring_view path) noexcept {
