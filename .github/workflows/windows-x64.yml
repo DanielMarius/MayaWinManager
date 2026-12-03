@@ -48,6 +48,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           & .\Broker\tests\run-offline-smokes.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}'
 
+      - name: Run Win-Manager native regression fixtures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\src\native\run-regression-tests.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -BuildRoot 'builds\ci\manager-regressions'
+
       - name: Package portable ZIP and installer
         shell: pwsh
         run: |
