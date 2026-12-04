@@ -1380,7 +1380,7 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Verified the existing signed fix `d9b5a9c` removed those post-script checks while preserving terminating errors from the build scripts. GitHub runs 3–16 passed after the repair; no additional workflow source change is justified by the evidence so far.
 - [x] At the latest check, run 17 (`47355881695`, commit `c0fc176`) had passed Manager/Worker and Broker builds and was running offline smokes. Run 18 (`47360358661`, commit `8944b23`) was still compiling Manager/Worker. Both were in progress, not failed.
 - [x] Run 18 finished successfully with the full package uploaded; no Windows workflow source change was needed because the stale-exit-code fix is already in place.
-- [ ] Run 17 (`47355881695`, older commit `c0fc176`) remains in progress at the latest check: app and Broker builds passed, offline smokes are still running. Leave it untouched and record its final result when it completes.
+- [x] Run 17 (`47355881695`, commit `c0fc176`) later completed successfully, including Broker smokes, Manager regressions, packaging, and artifact upload.
 - [x] No Maya, Broker, model, media, or user-facing process was stopped or restarted for this Actions investigation.
 
 ## Manager chat cancellation and Windows Actions recheck — 2026-12-04
@@ -1394,15 +1394,15 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] The offline native regression fixtures passed (settings flow, chat stream, monitor geometry). A non-production x64 Manager candidate compiled and passed PE checks; production files and the Maya runtime were not touched.
 - [x] GitHub Actions run 20 (`47374054898`, commit `195cdc3`) completed successfully on hosted Windows: Manager/Worker and Broker builds, all 11 offline Broker smokes, all three native regression fixtures, ZIP/installer packaging, and artifact upload passed. Artifact `15869195721` is 8,844,475 bytes, SHA-256 `0b02fbb838730b8cf71995f82234c8dd289d1b658d30ff6710b36a48c632d584`, and expires 2027-01-03.
 - [x] Corrected the release workflow gap: `main` had no Windows workflow. The unified workflow now builds the v0.0.3 release layout using a sparse upstream Maya checkout, keeps main build outputs in runner temp/ignored scratch, and keeps dev candidates under `builds/ci`. Inno Setup source lists include changelog/requirements only when present.
-- [ ] Run the updated workflow on `dev`, then backport the same workflow to `main` and verify the v0.0.3 release build and installer there. No build output is to be committed to `main`.
+- [x] Dev run 23 passed the unified workflow. The Windows workflow and installer source were added to `main` in signed commit `ea5f33f`; the v0.0.3 main build and installer were verified by run 24. No generated build output was committed to `main`.
 - [ ] Manager Chat Escape still needs live UI acceptance after Daniel confirms Drakula's Malkah API task is finished; do not run a live Maya/model/media test before that confirmation.
 
 ## Windows regression output path fix — 2026-12-04
 
 - [x] Run 21 (`47388367934`, commit `f1b7a21`) passed Manager/Worker and Broker builds plus all 11 offline Broker smoke targets; the native regression step failed before compilation because its relative output path resolved under the Actions workspace root instead of the Win-Manager repository. Packaging and artifact upload were skipped.
 - [x] Fixed `src/native/run-regression-tests.ps1` to resolve relative output paths from its repository root while preserving support for absolute paths and the existing `builds/` containment guard.
-- [ ] Push the signed fix to `dev` and verify the full Windows workflow, including all three native regression fixtures, packaging, and artifact upload.
-- [ ] After dev succeeds, publish only the Windows workflow and installer source onto `main`, keeping generated `builds/` output out of `main`, then verify the v0.0.3 release build and package there.
+- [x] Signed commit `8bee21b` pushed the regression output-path fix to `dev` on GitHub and Gitea. Run 23 passed all three native regression fixtures, packaging, and artifact upload.
+- [x] After dev passed, only the Windows workflow and installer source were published to `main`; run 24 verified the v0.0.3 release build and installer. Generated `builds/` output was not committed to `main`.
 - [x] Maya, Broker, model/API service, and user-facing app processes were not changed during this CI investigation.
 - [ ] Live Maya/Broker, model, media, and Manager UI acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished.
 
@@ -1411,6 +1411,15 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Run 22 (`47397634014`, commit `8bee21b`) passed Manager/Worker and Broker builds, all 11 offline Broker smokes, and all three native regression fixtures. The regression output path fix passed its containment check and completed successfully.
 - [x] Packaging then failed because `build.ps1 -BuildRoot builds\ci\manager` resolved the relative path from the Actions workspace instead of the repository. The candidate was written under the workspace root, while the packager correctly searched within the repository's `builds/ci/manager`.
 - [x] Fixed `build.ps1` to resolve relative build roots from its own repository root, while preserving absolute-path handling.
-- [ ] Commit and push this fix to `dev`, then verify the hosted package and artifact upload. After `dev` succeeds, publish only the workflow and installer source to `main` and verify the v0.0.3 release build; keep generated build outputs out of `main`.
+- [x] Signed commit `3faa96b` pushed the relative build-root fix to `dev` on GitHub and Gitea. Dev run 23 passed the hosted package and artifact upload. Signed commit `ea5f33f` then added the workflow and installer to `main` on both remotes without committing generated build output.
 - [x] Maya, Broker, model/API service, and user-facing app processes were not changed during the CI investigation.
 - [ ] Live Maya/Broker, model, media, and Manager UI acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## Main-branch Windows Actions verification - 2026-12-04
+
+- [x] GitHub and Gitea `main` both point to signed commit `ea5f33f57c5034f8ba45390a6b3ec4497ac46de8`; GitHub reports the signature valid.
+- [x] Run 24 (`47421386071`) first ended as cancelled during Broker compilation. The log had no compiler diagnostic and recorded only `The operation was canceled`; this session did not issue a cancellation.
+- [x] Reran that cancelled job once. The retry completed successfully: Manager/Worker build, Broker build, portable ZIP and installer packaging, and artifact upload all passed.
+- [x] Main-branch smoke and regression steps were skipped because the legacy v0.0.3 `main` tree does not contain those test scripts. Dev run 23 exercised all 11 Broker offline smokes and all 3 native regression fixtures successfully.
+- [x] Run 24 artifact `15893053139` (`MayaWinManager-windows-x64-ea5f33f57c5034f8ba45390a6b3ec4497ac46de8`) is 8,269,831 bytes, SHA-256 `6f947a7d365c9d7a1118e39633c6f17e8491bfaf40464bc68fc5626bc72bd1eb`, and expires 2027-01-03.
+- [x] The main commit contains no `builds/` output. Maya and the active API workload were left untouched; live Maya/Broker/model/media/UI acceptance remains gated until Daniel confirms Drakula's Malkah task is finished.
