@@ -1310,3 +1310,20 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] GitHub artifact `15825966621` (`MayaWinManager-windows-x64-b2f546d383a3e01e8ddc169b84a4ea2c88b92f32`) is 8,829,508 bytes and expires 2027-01-03. GitHub reports the commit signature as verified and valid.
 - [x] The Actions failure investigation is closed: earlier failures were the stale `$LASTEXITCODE` check after `build.ps1`; removing that check fixed the workflow. The 90-minute timeout also accommodates the roughly 63-minute full run.
 - [ ] This does not validate the Hugging Face account flow against a private or gated repository, nor download a model/media asset. No Maya lifecycle or media runtime test was run; those remain gated until Daniel confirms the active Malkah API task is finished.
+## Windows Actions recheck requested — 2026-12-04
+
+- [x] Added Daniel's renewed Windows x64 Actions investigation to the active Broker goal. Read-only GitHub logs confirm runs 1 (`47183301243`) and 2 (`47187284184`) failed after successful Manager/Worker compilation because an obsolete wrapper checked stale `$LASTEXITCODE` after `build.ps1`.
+- [x] The existing signed `dev` fix (`d9b5a9c`) removes that stale check and keeps PowerShell terminating errors as failures. Later Windows run 12 (`47295503857`) passed the full build, offline smokes, native regressions, packaging, and upload; no additional workflow source change is justified by those historical failures.
+- [x] Run 13 (`47305377775`, docs-only commit `10b2cf7`) completed successfully: Manager/Worker and Broker builds, the hosted nine-target offline suite, native regression fixtures, packaging, and artifact upload all passed. Artifact `15830391804` is 8,829,308 bytes, SHA-256 `0551d148d69872bcde3eb33065932d3b7e0ac59c7ccd55b36db1049b4568da73`, and expires 2027-01-03.
+- [x] Added a synthetic gallery artifact smoke covering image/video metadata, SHA-256, byte preservation, and gallery listing. The local offline runner now passes all 10 targets; its only media fixtures are synthetic and it does not call Maya or a media backend.
+- [ ] Run 13 predates the new gallery smoke, Maya restoration guard, and fail-closed media-lease recovery changes, so it does not validate the current local Broker changes. Include them in the next Windows Actions run before release.
+- [x] Fixed a media lifecycle restoration bug: cancellation before Maya unload no longer triggers a model load. After an unload attempt and media-server shutdown, Broker checks `/health` and reloads only when Maya confirms it is unloaded; unknown state fails closed.
+- [x] Re-ran all 10 offline Broker smokes and built an isolated native x64 candidate after the restoration guard change. No Maya lifecycle, model, HF download, or media-backend test was run.
+- [ ] Live unload/restore and artifact generation acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## Media lease recovery failure gate - 2026-12-04
+
+- [x] A media-server stop failure or unverified Maya restoration now raises a dedicated recovery error. Broker marks itself `failed` and retains the media lease so API writes remain gated even when Maya was already unloaded before the media request.
+- [x] Offline policy checks verify a failed Broker rejects chat API writes with either lease flag state. All 10 Broker smoke targets passed under `builds/Broker/tests/offline-smokes-20261204-103154-179-cf295b`.
+- [x] An isolated native x64 Broker candidate passed PE and browser-runtime checks: `builds/Broker/candidate-20261204-103225-420-a7b220/MayaBroker.exe`, SHA-256 `86984BE227C7210ED9D5AA79B09C7AC5DFF67932BAB942580E982B7CE8B852DB`. Production Broker was not replaced.
+- [ ] No media-stop failure was injected into a live service, and no Maya/media runtime test was run. Live recovery acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished.

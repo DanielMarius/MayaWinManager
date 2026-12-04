@@ -33,6 +33,7 @@ $tests = @(
     'hf_lfs_oid_smoke',
     'http_server_smoke',
     'mcp_stdio_cancel_smoke',
+    'media_artifact_smoke',
     'policy_smoke',
     'proxy_smoke',
     'ui_midcheck_smoke'

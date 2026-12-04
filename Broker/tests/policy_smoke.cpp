@@ -13,6 +13,7 @@ void Require(bool condition, const char* message) {
 
 int main() {
     using maya_broker::CanTransition;
+    using maya_broker::BrokerShouldRestoreLoadedMaya;
     using maya_broker::BrokerAllowsRequest;
     using maya_broker::IsBrokerMcpPath;
     using maya_broker::SafeDuringMediaLease;
@@ -50,11 +51,47 @@ int main() {
     Require(!MediaShouldOffloadWeightsToCpu(imageRequest), "Image media unexpectedly enabled CPU offload.");
     Require(MediaShouldOffloadWeightsToCpu(videoRequest), "Video media did not enable CPU offload.");
 
+    const Json mediaModel{{"recipe", "test-recipe"}, {"models", {{"checkpoint", "test-file"}}}};
+    const auto mediaArgs = [&mediaModel](const std::string& image) {
+        return Json{{"prompt", "test"}, {"model", mediaModel}, {"init_image_data_url", image}};
+    };
+    const auto paddedImage = maya_broker::ParseMediaRequest(mediaArgs("data:image/png;base64,YQ=="));
+    Require(paddedImage.payload["init_image"] == "data:image/png;base64,YQ==",
+            "A correctly padded image data URL changed during validation.");
+    const auto unpaddedImage = maya_broker::ParseMediaRequest(mediaArgs("data:image/png;base64,YQ"));
+    Require(unpaddedImage.payload["init_image"] == "data:image/png;base64,YQ==",
+            "An unpadded valid image data URL was not normalized for the media backend.");
+    const auto threeCharacterImage = maya_broker::ParseMediaRequest(mediaArgs("data:image/png;base64,YWE"));
+    Require(threeCharacterImage.payload["init_image"] == "data:image/png;base64,YWE=",
+            "An unpadded three-character Base64 group was not normalized.");
+    const auto invalidMediaImage = [&mediaArgs](const std::string& image) {
+        try { (void)maya_broker::ParseMediaRequest(mediaArgs(image)); }
+        catch (const std::runtime_error&) { return true; }
+        return false;
+    };
+    Require(invalidMediaImage("data:image/png;base64,Y=Q="), "Internal Base64 padding was accepted.");
+    Require(invalidMediaImage("data:image/png;base64,YQ==="), "Excess Base64 padding was accepted.");
+    Require(invalidMediaImage("data:image/png;base64,YQ="), "Misplaced Base64 padding was accepted.");
+    Require(invalidMediaImage("data:image/png;base64,Y"), "An impossible Base64 group length was accepted.");
+    Require(invalidMediaImage("data:image/png;base64,@@=="), "Non-Base64 image payload characters were accepted.");
+
     Require(CanTransition(State::disabled, State::preflight), "Disabled Broker cannot enter preflight.");
     Require(!CanTransition(State::disabled, State::media_running), "Broker skipped preflight and Maya unload.");
+    Require(!BrokerShouldRestoreLoadedMaya(true, false, true),
+            "Broker tried to reload Maya when cancellation happened before unload.");
+    Require(!BrokerShouldRestoreLoadedMaya(true, true, false),
+            "Broker tried to reload Maya while the media server was still running.");
+    Require(!BrokerShouldRestoreLoadedMaya(false, true, true),
+            "Broker loaded Maya even though it was originally unloaded.");
+    Require(BrokerShouldRestoreLoadedMaya(true, true, true),
+            "Broker failed to restore Maya after a completed unload and media stop.");
     Require(CanTransition(State::ready, State::draining_requests), "Ready Broker cannot drain for a media lease.");
     Require(!CanTransition(State::ready, State::starting_media), "Broker can start media without draining and unloading Maya.");
     Require(CanTransition(State::draining_requests, State::unloading_maya), "Broker cannot unload Maya after draining.");
+    Require(!maya_broker::BrokerAllowsRequest(State::failed, false, L"POST", L"/v1/chat/completions"),
+            "A failed Broker forwarded API traffic after a media recovery failure.");
+    Require(!maya_broker::BrokerAllowsRequest(State::failed, true, L"POST", L"/v1/chat/completions"),
+            "A failed Broker forwarded API traffic while retaining a media lease.");
     Require(CanTransition(State::unloading_maya, State::starting_media), "Broker cannot start media after Maya unload.");
     Require(CanTransition(State::media_running, State::stopping_media), "Running media cannot enter shutdown.");
     Require(CanTransition(State::stopping_media, State::restoring_maya), "Broker cannot restore Maya after media shutdown.");
@@ -96,6 +133,6 @@ int main() {
     Require(IsBrokerMcpPath(L"/broker/mcp"), "Broker MCP path was not recognized.");
     Require(!IsBrokerMcpPath(L"/broker/mcp/other"), "A non-MCP path was recognized as Broker MCP.");
 
-    std::cout << "Broker policy smoke passed: lifecycle ordering, media-lease read allowlist, and MCP path match.\n";
+    std::cout << "Broker policy smoke passed: lifecycle ordering, media input validation, media-lease read allowlist, and MCP path match.\n";
     return 0;
 }

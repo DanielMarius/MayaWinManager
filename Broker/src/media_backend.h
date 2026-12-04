@@ -18,6 +18,11 @@ public:
     McpRequestCancelled() : std::runtime_error("The MCP media request was cancelled.") {}
 };
 
+class MediaRecoveryError : public std::runtime_error {
+public:
+    explicit MediaRecoveryError(const char* message) : std::runtime_error(message) {}
+};
+
 inline bool McpCancelled(const std::function<bool()>& isCancelled) noexcept {
     try { return isCancelled && isCancelled(); }
     catch (...) { return true; }
@@ -351,10 +356,16 @@ inline MediaRunResult RunMediaGeneration(const fs::path& managerRoot,
     const bool mayaWasLoaded = !health["unloaded"].get<bool>();
     OwnedMediaServer media;
     bool mediaStopped = true;
+    bool mayaUnloadAttempted = false;
+    bool mayaUnloadPhaseEntered = false;
     try {
         ThrowIfMcpCancelled(isCancelled);
+        mayaUnloadPhaseEntered = true;
         if (reportState) reportState(State::unloading_maya);
-        if (mayaWasLoaded) maya.Unload();
+        if (mayaWasLoaded) {
+            mayaUnloadAttempted = true;
+            maya.Unload();
+        }
         ThrowIfMcpCancelled(isCancelled);
         std::error_code galleryError;
         fs::create_directories(brokerRoot / L"gallery", galleryError);
@@ -379,12 +390,21 @@ inline MediaRunResult RunMediaGeneration(const fs::path& managerRoot,
             if (reportState) reportState(State::stopping_media);
             mediaStopped = media.Stop();
         }
-        if (mediaStopped && mayaWasLoaded) {
+        if (!mediaStopped)
+            throw MediaRecoveryError("The media server did not stop; Broker has kept the API gated because Maya's previous model state cannot be safely restored.");
+        if (mediaStopped && mayaUnloadPhaseEntered) {
             if (reportState) reportState(State::restoring_maya);
-            try { maya.Load(); }
-            catch (...) { throw std::runtime_error("Media generation failed and Maya could not be reloaded; Broker has kept the API gated."); }
+            if (BrokerShouldRestoreLoadedMaya(mayaWasLoaded, mayaUnloadAttempted, mediaStopped)) {
+                try {
+                    const auto restoreHealth = maya.Health();
+                    if (!restoreHealth.contains("unloaded") || !restoreHealth["unloaded"].is_boolean())
+                        throw std::runtime_error("Maya did not confirm its model state during restoration.");
+                    if (restoreHealth["unloaded"].get<bool>()) maya.Load();
+                } catch (...) {
+                    throw MediaRecoveryError("Media generation failed and Maya's model state could not be verified or restored; Broker has kept the API gated.");
+                }
+            }
         }
-        else if (mediaStopped && reportState) reportState(State::restoring_maya);
         throw;
     }
 }
@@ -415,10 +435,16 @@ inline Json RunMediaCatalog(const fs::path& managerRoot,
 
     OwnedMediaServer media;
     bool mediaStopped = true;
+    bool mayaUnloadAttempted = false;
+    bool mayaUnloadPhaseEntered = false;
     try {
         ThrowIfMcpCancelled(isCancelled);
+        mayaUnloadPhaseEntered = true;
         if (reportState) reportState(State::unloading_maya);
-        if (mayaWasLoaded) maya.Unload();
+        if (mayaWasLoaded) {
+            mayaUnloadAttempted = true;
+            maya.Unload();
+        }
         ThrowIfMcpCancelled(isCancelled);
         if (reportState) reportState(State::starting_media);
         media.Start(serverExecutable, brokerRoot, brokerRoot / L"gallery", modelRoots, isCancelled);
@@ -438,12 +464,21 @@ inline Json RunMediaCatalog(const fs::path& managerRoot,
             if (reportState) reportState(State::stopping_media);
             mediaStopped = media.Stop();
         }
-        if (mediaStopped && mayaWasLoaded) {
+        if (!mediaStopped)
+            throw MediaRecoveryError("The media server did not stop; Broker has kept the API gated because Maya's previous model state cannot be safely restored.");
+        if (mediaStopped && mayaUnloadPhaseEntered) {
             if (reportState) reportState(State::restoring_maya);
-            try { maya.Load(); }
-            catch (...) { throw std::runtime_error("The media catalog failed and Maya could not be reloaded; Broker has kept the API gated."); }
+            if (BrokerShouldRestoreLoadedMaya(mayaWasLoaded, mayaUnloadAttempted, mediaStopped)) {
+                try {
+                    const auto restoreHealth = maya.Health();
+                    if (!restoreHealth.contains("unloaded") || !restoreHealth["unloaded"].is_boolean())
+                        throw std::runtime_error("Maya did not confirm its model state during restoration.");
+                    if (restoreHealth["unloaded"].get<bool>()) maya.Load();
+                } catch (...) {
+                    throw MediaRecoveryError("The media catalog failed and Maya's model state could not be verified or restored; Broker has kept the API gated.");
+                }
+            }
         }
-        else if (mediaStopped && reportState) reportState(State::restoring_maya);
         throw;
     }
 }

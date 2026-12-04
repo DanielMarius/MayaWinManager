@@ -9,6 +9,11 @@ constexpr bool DeepSeekSlotRetentionEnabled(std::string_view value) noexcept {
     return value == "1";
 }
 
+constexpr bool BrokerShouldRestoreLoadedMaya(bool mayaWasLoaded, bool unloadAttempted,
+                                             bool mediaStopped) noexcept {
+    return mayaWasLoaded && unloadAttempted && mediaStopped;
+}
+
 template <typename Profile>
 Profile BrokerProfileWithSlotRetention(Profile profile) {
     if (!profile.is_object())

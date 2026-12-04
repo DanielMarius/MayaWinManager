@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace maya_broker {
 
@@ -22,6 +24,22 @@ inline bool MediaTextSafe(const std::string& value, size_t maximum, bool allowLi
         std::none_of(value.begin(), value.end(), [allowLineBreaks](unsigned char c) {
             return c == 0 || (!allowLineBreaks && (c == '\r' || c == '\n'));
         });
+}
+
+inline bool MediaBase64PayloadValid(std::string_view value) noexcept {
+    if (value.empty()) return false;
+    size_t padding = 0;
+    while (padding < value.size() && value[value.size() - padding - 1] == '=') ++padding;
+    if (padding > 2) return false;
+    const auto dataBytes = value.size() - padding;
+    const auto remainder = dataBytes % 4;
+    if (remainder == 1) return false;
+    if (padding && (value.size() % 4 != 0 ||
+        (padding == 1 && remainder != 3) || (padding == 2 && remainder != 2))) return false;
+    return std::all_of(value.begin(), value.begin() + static_cast<std::ptrdiff_t>(dataBytes), [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '+' || c == '/';
+    });
 }
 
 inline std::string MediaString(const Json& object, const char* key, size_t maximum,
@@ -126,20 +144,20 @@ inline MediaRequest ParseMediaRequest(const Json& args) {
         result.payload["fps"] = MediaInteger(args, "fps", 16, 1, 60);
     }
 
-    const char* imageField = result.mode == "image" ? "init_image_data_url" : "init_image_data_url";
+    constexpr char imageField[] = "init_image_data_url";
     if (args.contains(imageField)) {
-        const auto image = MediaString(args, imageField, 24 * 1024 * 1024, true);
+        auto image = MediaString(args, imageField, 24 * 1024 * 1024, true);
         const auto comma = image.find(",");
         const auto allowedMime = image.rfind("data:image/png;base64,", 0) == 0 ||
                                  image.rfind("data:image/jpeg;base64,", 0) == 0 ||
                                  image.rfind("data:image/webp;base64,", 0) == 0;
-        if (!allowedMime || comma == std::string::npos || comma + 1 == image.size() ||
-            !std::all_of(image.begin() + static_cast<std::ptrdiff_t>(comma + 1), image.end(), [](unsigned char c) {
-                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                       (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=';
-            }))
+        if (!allowedMime || comma == std::string::npos ||
+            !MediaBase64PayloadValid(std::string_view(image).substr(comma + 1)))
             throw std::runtime_error("Input images must be base64 image data URLs; local paths and remote URLs are not accepted.");
-        result.payload["init_image"] = image;
+        const auto remainder = (image.size() - comma - 1) % 4;
+        if (remainder == 2) image += "==";
+        else if (remainder == 3) image += '=';
+        result.payload["init_image"] = std::move(image);
     }
     return result;
 }

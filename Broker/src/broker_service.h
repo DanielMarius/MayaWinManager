@@ -636,6 +636,12 @@ private:
             SetState(State::ready);
             mediaLease_.store(false);
             return MediaToolResult(id, result.artifact, hostHeader);
+        } catch (const MediaRecoveryError& e) {
+            state_.store(State::failed);
+            mediaLease_.store(true);
+            return JsonResponse(200, Json{{"jsonrpc", "2.0"}, {"id", id},
+                {"result", Json{{"isError", true}, {"content", Json::array({Json{{"type", "text"},
+                    {"text", e.what()}}})}}}});
         } catch (const McpRequestCancelled&) {
             const bool restored = mayaStateKnown ? MayaMatchesLoadedState(mayaWasLoaded) : MayaLoaded();
             state_.store(restored ? State::ready : State::failed);
@@ -746,6 +752,12 @@ private:
                 {"result", Json{{"content", Json::array({Json{{"type", "text"},
                     {"text", std::move(catalogText)}}})},
                     {"structuredContent", std::move(catalog)}}}});
+        } catch (const MediaRecoveryError& e) {
+            state_.store(State::failed);
+            mediaLease_.store(true);
+            return JsonResponse(200, Json{{"jsonrpc", "2.0"}, {"id", id},
+                {"result", Json{{"isError", true}, {"content", Json::array({Json{{"type", "text"},
+                    {"text", e.what()}}})}}}});
         } catch (const McpRequestCancelled&) {
             const bool restored = mayaStateKnown ? MayaMatchesLoadedState(mayaWasLoaded) : MayaLoaded();
             state_.store(restored ? State::ready : State::failed);
