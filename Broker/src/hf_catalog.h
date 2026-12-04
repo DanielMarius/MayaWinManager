@@ -141,7 +141,7 @@ public:
                         if (IsHubLfsOidRedacted(lfsOid)) item["lfs_digest_redacted"] = true;
                         else item["sha256"] = NormalizeHubLfsSha256Oid(lfsOid);
                     }
-                    if (lfs.contains("size") && lfs["size"].is_number()) item["lfs_size_bytes"] = lfs["size"];
+                    if (lfs.contains("size")) item["lfs_size_bytes"] = HubMetadataFileSize(lfs["size"]);
                 }
                 files.push_back(std::move(item));
                 if (files.size() > 200000) throw std::runtime_error("Hugging Face listing exceeds the Broker safety limit.");

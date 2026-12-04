@@ -60,8 +60,7 @@ public:
             throw std::runtime_error("Hugging Face returned malformed Git object metadata.");
         const auto integrity = SelectHubFileIntegrity(isLfs, selected->contains("sha256"),
             selected->value("sha256", std::string()), selected->value("oid", std::string()));
-        if (selected->contains("lfs_size_bytes") && (*selected)["lfs_size_bytes"].is_number() &&
-            (*selected)["lfs_size_bytes"].get<uint64_t>() != size)
+        if (selected->contains("lfs_size_bytes") && HubMetadataFileSize((*selected)["lfs_size_bytes"]) != size)
             throw std::runtime_error("Hugging Face returned conflicting file and LFS sizes.");
         ValidateFileSelection(repository, commit, repositoryPath, size);
 

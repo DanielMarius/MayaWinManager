@@ -60,6 +60,16 @@ inline HubFileIntegrity SelectHubFileIntegrity(bool isLfs, bool hasSha256,
     return {gitObjectId.size() == 40 ? "git-sha1" : "git-sha256", LowerHubHex(gitObjectId)};
 }
 
+template <typename JsonValue>
+inline uint64_t HubMetadataFileSize(const JsonValue& value) {
+    if (value.is_number_unsigned()) return value.template get<uint64_t>();
+    if (value.is_number_integer()) {
+        const auto signedSize = value.template get<int64_t>();
+        if (signedSize >= 0) return static_cast<uint64_t>(signedSize);
+    }
+    throw std::runtime_error("Hugging Face returned malformed LFS file size metadata.");
+}
+
 class HubCryptoHash {
 public:
     explicit HubCryptoHash(ALG_ID algorithm) {

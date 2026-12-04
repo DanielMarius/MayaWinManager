@@ -1,4 +1,5 @@
 #include "../src/hf_integrity.h"
+#include "third_party/nlohmann/json.hpp"
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -46,6 +47,15 @@ int main() {
         Require(lfsWithoutHash.algorithm == "size-only" && lfsWithoutHash.expected.empty(),
                 "The LFS pointer ID was incorrectly treated as the downloaded asset digest.");
 
+        using TestJson = nlohmann::ordered_json;
+        Require(maya_broker::HubMetadataFileSize(TestJson(3)) == 3, "A signed LFS size was not accepted.");
+        Require(maya_broker::HubMetadataFileSize(TestJson(3u)) == 3, "An unsigned LFS size was not accepted.");
+        for (const auto& malformed : {TestJson(-1), TestJson(3.5), TestJson("3")}) {
+            bool rejectedMalformedSize = false;
+            try { (void)maya_broker::HubMetadataFileSize(malformed); }
+            catch (const std::runtime_error&) { rejectedMalformedSize = true; }
+            Require(rejectedMalformedSize, "Malformed LFS size metadata was accepted.");
+        }
         const auto sourcePath = std::filesystem::absolute(std::filesystem::path(__FILE__));
         std::ifstream sourceFile(sourcePath, std::ios::binary);
         Require(static_cast<bool>(sourceFile), "The test source file could not be opened for file-hash verification.");

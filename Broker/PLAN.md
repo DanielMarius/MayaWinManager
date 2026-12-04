@@ -1316,7 +1316,7 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] The existing signed `dev` fix (`d9b5a9c`) removes that stale check and keeps PowerShell terminating errors as failures. Later Windows run 12 (`47295503857`) passed the full build, offline smokes, native regressions, packaging, and upload; no additional workflow source change is justified by those historical failures.
 - [x] Run 13 (`47305377775`, docs-only commit `10b2cf7`) completed successfully: Manager/Worker and Broker builds, the hosted nine-target offline suite, native regression fixtures, packaging, and artifact upload all passed. Artifact `15830391804` is 8,829,308 bytes, SHA-256 `0551d148d69872bcde3eb33065932d3b7e0ac59c7ccd55b36db1049b4568da73`, and expires 2027-01-03.
 - [x] Added a synthetic gallery artifact smoke covering image/video metadata, SHA-256, byte preservation, and gallery listing. The local offline runner now passes all 10 targets; its only media fixtures are synthetic and it does not call Maya or a media backend.
-- [ ] Run 13 predates the new gallery smoke, Maya restoration guard, and fail-closed media-lease recovery changes, so it does not validate the current local Broker changes. Include them in the next Windows Actions run before release.
+- [x] Run 14 validates the gallery smoke, Maya restoration guard, and fail-closed media-lease recovery changes on Windows; all 10 offline Broker smoke targets passed before release acceptance.
 - [x] Fixed a media lifecycle restoration bug: cancellation before Maya unload no longer triggers a model load. After an unload attempt and media-server shutdown, Broker checks `/health` and reloads only when Maya confirms it is unloaded; unknown state fails closed.
 - [x] Re-ran all 10 offline Broker smokes and built an isolated native x64 candidate after the restoration guard change. No Maya lifecycle, model, HF download, or media-backend test was run.
 - [ ] Live unload/restore and artifact generation acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished.
@@ -1327,3 +1327,18 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Offline policy checks verify a failed Broker rejects chat API writes with either lease flag state. All 10 Broker smoke targets passed under `builds/Broker/tests/offline-smokes-20261204-103154-179-cf295b`.
 - [x] An isolated native x64 Broker candidate passed PE and browser-runtime checks: `builds/Broker/candidate-20261204-103225-420-a7b220/MayaBroker.exe`, SHA-256 `86984BE227C7210ED9D5AA79B09C7AC5DFF67932BAB942580E982B7CE8B852DB`. Production Broker was not replaced.
 - [ ] No media-stop failure was injected into a live service, and no Maya/media runtime test was run. Live recovery acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## Windows GitHub Actions failure follow-up - 2026-12-04
+
+- [x] Added Daniel's Windows Actions investigation and repair request to the active Broker goal. The latest red runs are historical: runs 1 and 2 failed after `build.ps1` completed successfully because the workflow checked stale `$LASTEXITCODE`; signed commit `d9b5a9c` removed that false failure and run 3 passed. Runs 5 through 13 also passed; run 4 was canceled at 45 minutes and the workflow timeout was raised to 90 minutes.
+- [x] Re-read run 2 logs: the Manager/Worker candidate build and x64/no-browser-runtime checks passed; only the wrapper's stale exit-code check threw `The Manager/Worker build failed.` No new workflow-source defect was found, so no workflow code change was warranted.
+- [x] Run 14 (`47318315734`, job `144990970197`, commit `151a4cd1f1439eefaaae198548c6ac277e66acf6`) completed successfully. Artifact `15836839845` (`MayaWinManager-windows-x64-151a4cd1f1439eefaaae198548c6ac277e66acf6`) is 8,835,605 bytes, SHA-256 `b6470077c03c64160ff3eb6f097b9eec23bcaca7502b1deadb4fad22a193da36`, and expires 2027-01-03.
+- [x] The hosted run compiled Manager/Worker and Broker, passed all 10 offline Broker smoke targets and all three native regression fixtures, packaged the unsigned ZIP and installer, and uploaded the artifact. The test image/model fixtures were synthetic; this was not live Maya or media acceptance.
+- [x] No Maya/Broker process, engine, API, model, or media runtime was changed for this investigation.
+
+## Hugging Face LFS size metadata hardening - 2026-12-04
+
+- [x] Hugging Face catalog normalization now rejects malformed LFS `size` metadata instead of silently omitting it. Download preflight accepts only nonnegative integer values and compares LFS size with the file size.
+- [x] Extended the existing HF integrity smoke for signed and unsigned sizes plus rejection of negative, fractional, and text values. The targeted offline smoke passed.
+- [x] Built an isolated native x64 Broker candidate at `builds/validation/hf-lfs-size-metadata-20261204T1204Z/candidate-20261204-120404-534-c69613/MayaBroker.exe`; PE checks passed with no browser-runtime imports. SHA-256: `F109E5445D74E0D2826DF1DC9CD8B2C8A18F6BF204F66F7F535B100E98268CE0`.
+- [ ] The code change has not yet run in hosted GitHub Actions. No Hugging Face token was read, no file was downloaded, and no Maya/model/media runtime was changed. Authenticated HF and live acceptance remain gated until Daniel confirms the active Malkah API task is finished.
