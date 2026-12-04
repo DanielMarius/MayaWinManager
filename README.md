@@ -73,12 +73,12 @@ Maya's own web app and its engine implementation remain in the Project Maya repo
 
 ## Development branches
 
-Work on dev. Generated build output is kept under the local, ignored `builds/` directory and is never committed to `main`. The production main branch contains only release source and supporting files at the repository root. Signed release tags and downloadable archives point to the current release.
+Work on dev. Generated build output is kept under the local, ignored `builds/` directory and is never committed to `main`. The production main branch contains only release source and supporting files at the repository root. GPG-signed release tags and downloadable packages point to the current release.
 
 ## Code signing policy
 
-The v0.0.4 release executables are Authenticode-signed with the local self-signed certificate “Maya Win-Manager Local Publisher.” That verifies the file against the installed local certificate, but it does not establish a publicly trusted publisher on another PC and may still trigger SmartScreen or an unknown-publisher prompt. Git commits and tags are separately signed with DanielMarius's GPG key. No signing private key or certificate is stored in this repository.
+The v0.0.4 distribution ZIP and installer produced by GitHub Actions are unsigned for Authenticode. A local development build may be signed with the self-signed certificate “Maya Win-Manager Local Publisher”; that signature is trusted only on machines where the certificate has been explicitly installed and may still trigger SmartScreen or an unknown-publisher prompt elsewhere. Git commits and tags are separately signed with DanielMarius's GPG key. No signing private key or certificate is stored in this repository.
 
-The repository does not claim that SignPath Foundation signed this release. If a trusted public signing service becomes available, the release signing and publisher wording will be updated before claiming that trust.
+The project has not been accepted by SignPath Foundation and does not claim Foundation signing. If a trusted public signing service becomes available, release signing and publisher wording will be updated before claiming that trust.
 
 References: [SignPath Foundation conditions](https://signpath.org/terms), [SignPath GitHub trusted-build documentation](https://docs.signpath.io/trusted-build-systems/github), and [SignPath signing workflow](https://docs.signpath.io/signing-code).
