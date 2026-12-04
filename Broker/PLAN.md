@@ -1303,3 +1303,10 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Built an isolated native x64 Broker candidate under `builds/validation/hf-token-host-policy-20261204T080617558Z-cf2b497d/`; it passed the no-browser-runtime PE check. All nine offline Broker smoke targets passed under `builds/validation/hf-token-host-policy-smokes-20261204T080652257Z-e634dfa6/`.
 - [ ] This policy change has not been tested against a private/gated repository or an actual download. No HF token was read or sent in this checkpoint; private access and download acceptance remain open.
 - [ ] No Maya lifecycle or model/media test was run. Maya remained listening on `0.0.0.0:8082` (PID 151484); Broker deployment and live acceptance remain gated until Daniel confirms Drakula's active Malkah API task is finished.
+## GitHub Actions run 12 verification - 2026-12-04
+
+- [x] Signed `dev` commit `b2f546d383a3e01e8ddc169b84a4ea2c88b92f32` completed GitHub Actions run 12 (`47295503857`) successfully on Windows x64.
+- [x] Manager/Worker and Broker compilation, all nine offline Broker smoke checks, all three Win-Manager native regression fixtures, portable ZIP and installer packaging, and artifact upload all passed.
+- [x] GitHub artifact `15825966621` (`MayaWinManager-windows-x64-b2f546d383a3e01e8ddc169b84a4ea2c88b92f32`) is 8,829,508 bytes and expires 2027-01-03. GitHub reports the commit signature as verified and valid.
+- [x] The Actions failure investigation is closed: earlier failures were the stale `$LASTEXITCODE` check after `build.ps1`; removing that check fixed the workflow. The 90-minute timeout also accommodates the roughly 63-minute full run.
+- [ ] This does not validate the Hugging Face account flow against a private or gated repository, nor download a model/media asset. No Maya lifecycle or media runtime test was run; those remain gated until Daniel confirms the active Malkah API task is finished.
