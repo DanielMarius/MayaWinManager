@@ -1405,3 +1405,12 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [ ] After dev succeeds, publish only the Windows workflow and installer source onto `main`, keeping generated `builds/` output out of `main`, then verify the v0.0.3 release build and package there.
 - [x] Maya, Broker, model/API service, and user-facing app processes were not changed during this CI investigation.
 - [ ] Live Maya/Broker, model, media, and Manager UI acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## Windows release packaging path fix — 2026-12-04
+
+- [x] Run 22 (`47397634014`, commit `8bee21b`) passed Manager/Worker and Broker builds, all 11 offline Broker smokes, and all three native regression fixtures. The regression output path fix passed its containment check and completed successfully.
+- [x] Packaging then failed because `build.ps1 -BuildRoot builds\ci\manager` resolved the relative path from the Actions workspace instead of the repository. The candidate was written under the workspace root, while the packager correctly searched within the repository's `builds/ci/manager`.
+- [x] Fixed `build.ps1` to resolve relative build roots from its own repository root, while preserving absolute-path handling.
+- [ ] Commit and push this fix to `dev`, then verify the hosted package and artifact upload. After `dev` succeeds, publish only the workflow and installer source to `main` and verify the v0.0.3 release build; keep generated build outputs out of `main`.
+- [x] Maya, Broker, model/API service, and user-facing app processes were not changed during the CI investigation.
+- [ ] Live Maya/Broker, model, media, and Manager UI acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished.

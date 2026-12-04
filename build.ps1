@@ -10,7 +10,13 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $mayaRoot = Split-Path -Parent $root
 $source = Join-Path $root 'src'
-$BuildRoot = if ([string]::IsNullOrWhiteSpace($BuildRoot)) { Join-Path $root 'builds\WinManager' } else { [IO.Path]::GetFullPath($BuildRoot) }
+$BuildRoot = if ([string]::IsNullOrWhiteSpace($BuildRoot)) {
+    Join-Path $root 'builds\WinManager'
+} elseif ([IO.Path]::IsPathRooted($BuildRoot)) {
+    [IO.Path]::GetFullPath($BuildRoot)
+} else {
+    [IO.Path]::GetFullPath((Join-Path $root $BuildRoot))
+}
 $version = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw).Trim()
 
 function Get-Sha256Hex([string]$Path) {
