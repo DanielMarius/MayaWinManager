@@ -6077,8 +6077,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                 requestChat.system = std::move(system);
                 // shortcut: saved server-extracted files are re-read per request; cache only if this proves slow.
                 body["messages"] = BuildChatMessages(requestChat, history, false, health, &a);
-                if (g_cancelled.load()) throw std::runtime_error("Attachment processing was cancelled.");
             }
+            if (g_cancelled.load()) throw std::runtime_error("Chat request was cancelled before the stream began.");
             bool announced = !resumeJob.empty();
             g_streamAwaitingJobId = true;
             a.Stream(body, g_streamHandle, [&announced, profile, &a](const Json &j) {
@@ -6281,7 +6281,7 @@ void StopChat()
         SetText(g_status, L"Stop requested; waiting for Maya's stream ID before closing it…");
         return;
     }
-    if (!g_cancelSent.exchange(true))
+    if (NativeChatCancelReady(true, g_cancelSent.load(), !id.empty()) && !g_cancelSent.exchange(true))
         RequestChatCancellation(id, g_profile);
     Api().Cancel(g_streamHandle);
 }

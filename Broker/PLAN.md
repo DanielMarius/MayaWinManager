@@ -1232,7 +1232,7 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Wired the native regression runner into `.github/workflows/windows-x64.yml` after the Broker offline smoke step.
 - [x] The Chat fixture opts out of reading the Windows Credential Manager override; production configuration keeps that read enabled by default. This prevents CI tests from touching a developer's saved API key.
 - [x] Ran all three native regression fixtures successfully and rebuilt the Manager/Worker x64 candidate with no embedded browser runtime. Outputs are isolated under `builds/validation/manager-regressions-ci-test/` and `builds/validation/manager-regressions-current-build/`.
-- [ ] GitHub Actions execution of this added step is pending; it has not been pushed to `dev`. The existing successful run 3 verifies the earlier stale-`$LASTEXITCODE` workflow fix, not this new regression step.
+- [x] GitHub Actions run 5 (`47217989379`, job `144652460751`) exercised this regression step; all three native fixtures passed on the Windows x64 runner.
 - [x] Maya and the active Maya/Broker lifecycle were left untouched; no model/media runtime test was run.
 
 ## Windows Actions timeout follow-up — 2026-12-04
@@ -1243,5 +1243,18 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Signed commit `9a2ce3549eda298b079e9f0676346eda59b1344d` raised the job limit to 90 minutes and was pushed to GitHub and Gitea `dev`.
 - [x] GitHub Actions run 5 (`47217989379`, job `144652460751`) completed successfully on that commit. Manager/Worker and Broker builds passed, all nine Broker offline smokes passed, all three Win-Manager native regression fixtures passed, and the portable ZIP plus installer packaged and uploaded.
 - [x] Uploaded artifact `15785460994` (`MayaWinManager-windows-x64-9a2ce3549eda298b079e9f0676346eda59b1344d`) is 8,805,216 bytes with SHA-256 `a23220c1d945a31cc4a5666d7a55efa3d5fa0b905f2f43ba14882be28042775b`; it expires 2027-01-02.
-- [ ] The working tree has additional Broker/UI and release-documentation changes after this CI commit. They still need review, a signed `dev` commit, and their own Windows Actions run before v0.0.4 promotion.
+- [x] The Broker/UI and release-documentation changes were reviewed in signed commit `947949ae6f099a91fb8faa34b63b223ae56a2963`, pushed to GitHub and Gitea `dev`, and verified on both remotes.
+- [x] GitHub Actions run 6 (`47229700746`, job `144693219016`) completed successfully on that commit. Manager/Worker and Broker builds passed, all nine offline Broker smokes passed, all three Win-Manager native regression fixtures passed, and the portable ZIP plus installer packaged and uploaded.
+- [x] Run 6 artifact `15789693665` (`MayaWinManager-windows-x64-947949ae6f099a91fb8faa34b63b223ae56a2963`) is 8,825,204 bytes with SHA-256 `594d1cb0b03326a4112ad6ac3252c5e7c026da45d006ab8f2781385cc5484bf2`; it expires 2027-01-03.
+- [ ] v0.0.4 promotion to `main` and release publication remain gated on the remaining live and user acceptance; keep `main` at its last accepted release until then.
+- [ ] Include `.github/workflows/windows-x64.yml` in `main` during v0.0.4 promotion; current `origin/main` does not contain the workflow, so release pushes there would otherwise skip Windows Actions.
 - [x] Maya and Broker were not touched. No model or media runtime test was run.
+
+## Native Chat early-stop follow-up — 2026-12-04
+
+- [x] Traced the Escape/Stop path and found that stopping before Maya sent a resumable job ID marked cancellation as already sent, preventing the stream callback from cancelling the job once its ID arrived.
+- [x] The Stop path now leaves cancellation unsent until a real job ID exists, and the request worker exits before opening a stream if Stop arrived during local preparation.
+- [x] Rebuilt the patched Manager/Worker as a non-production x64 candidate under `builds/validation/chat-stop-fix-20261204T0115Z/`; compilation and PE architecture/browser-runtime checks passed. Production files were not replaced.
+- [x] Rebuilt and ran all three native regression fixtures against the current source under `builds/validation/chat-stop-regressions-20261204T0322Z/`; the `NativeChatCancelReady` assertions and Chat HTTP fixtures passed. The fixture used its own ephemeral loopback port and disabled Credential Manager reads.
+- [ ] Current-source Windows Actions remains pending for this change.
+- [ ] Live Maya API/media cancellation acceptance remains gated until Daniel confirms Drakula's active Malkah task is finished.
