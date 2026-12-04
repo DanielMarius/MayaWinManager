@@ -46,7 +46,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & .\Broker\tests\run-offline-smokes.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}'
+          & .\Broker\tests\run-offline-smokes.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -CredentialStoreSmoke
 
       - name: Run Win-Manager native regression fixtures
         shell: pwsh

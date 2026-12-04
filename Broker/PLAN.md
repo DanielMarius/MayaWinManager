@@ -1341,4 +1341,13 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Hugging Face catalog normalization now rejects malformed LFS `size` metadata instead of silently omitting it. Download preflight accepts only nonnegative integer values and compares LFS size with the file size.
 - [x] Extended the existing HF integrity smoke for signed and unsigned sizes plus rejection of negative, fractional, and text values. The targeted offline smoke passed.
 - [x] Built an isolated native x64 Broker candidate at `builds/validation/hf-lfs-size-metadata-20261204T1204Z/candidate-20261204-120404-534-c69613/MayaBroker.exe`; PE checks passed with no browser-runtime imports. SHA-256: `F109E5445D74E0D2826DF1DC9CD8B2C8A18F6BF204F66F7F535B100E98268CE0`.
-- [ ] The code change has not yet run in hosted GitHub Actions. No Hugging Face token was read, no file was downloaded, and no Maya/model/media runtime was changed. Authenticated HF and live acceptance remain gated until Daniel confirms the active Malkah API task is finished.
+- [x] GitHub Actions run 15 (`47331388846`) passed on commit `9f6015dbd8ae8fa8748a7d4edbb7aa3ef6f87890`. The LFS-size integrity smoke rejected malformed metadata; all 10 offline Broker smokes, three native regressions, x64 builds, packaging, and artifact upload passed.
+- [x] Artifact `15842833811` is 8,836,194 bytes with SHA-256 `68f98a3efebc0c4141b0cea70b614d29e3551ebcb97c195664999528c60ed5f1`; it expires 2027-01-03.
+- [ ] This does not verify authenticated private/gated repository access or any Maya/model/media runtime. No HF token was read and no file was downloaded in this verification. Those acceptance checks remain gated until Daniel confirms the active Malkah API task is finished.
+
+## Hugging Face Credential Manager round-trip smoke - 2026-12-04
+
+- [x] Added an opt-in Windows-native smoke for the real `HfAccountStore` save/list/read/delete path, using only a synthetic non-token string and a unique CI alias. Cleanup is scoped to the credential created by this smoke.
+- [x] The hosted Windows workflow opts into this smoke. The normal local offline runner does not touch Daniel's Credential Manager unless explicitly passed `-CredentialStoreSmoke`.
+- [x] The smoke compiles locally as x64. Its executable was not run on Daniel's Windows profile.
+- [ ] GitHub Actions verification is pending. No real HF token was read, no model file was downloaded, and no Maya/Broker runtime was changed. Private/gated repository and live download acceptance remain open.
