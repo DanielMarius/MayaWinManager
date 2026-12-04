@@ -1263,6 +1263,10 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 
 - [x] Disable Rich Edit redraw before selecting the thought section for replacement, so its automatic caret scroll cannot visibly move the transcript before the saved scroll position is restored.
 - [x] GitHub Actions run 9 (`47260603056`) built this source revision and passed all three native regression fixtures. Visual confirmation remains pending; the Manager was not restarted, and Maya stayed running to protect the active Malkah workload.
+- [x] Fixed live thought-collapse range drift: streamed reasoning now advances both the Hide thoughts link and its enclosing section range, so collapsing replaces the complete current section.
+- [x] The existing UI regression fixture asserts that streaming text shifts the section end and Hide thoughts link together. All nine offline Broker smoke targets passed after the change.
+- [x] An isolated v0.0.4 Manager candidate compiled as x64 and passed the no-browser-runtime PE check. Production files were not replaced.
+- [ ] Visual confirmation of Hide thoughts remains pending because the desktop snapshot is black; no Manager UI or Maya lifecycle action was performed.
 
 ## Windows Actions build investigation — 2026-12-04
 
@@ -1274,6 +1278,7 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Run 4 was canceled at the earlier timeout ceiling. Signed commit `9a2ce35` raised the job limit from 45 to 90 minutes; run 7 completed the full native, Broker, regression, packaging, and upload workflow in about 63 minutes.
 - [x] Run 8 (`47252294565`, commit `1722552`) completed successfully on 2026-12-04: Manager/Worker build, Broker build, all nine offline Broker smokes, all three native regression fixtures, packaging, and artifact upload passed. Artifact `15805054817` is 8,823,613 bytes.
 - [x] Run 9 (`47260603056`) completed successfully for signed commit `b8d367692e121e57f44be97d27c233fccdf17562`: Manager/Worker and Broker builds, all nine offline Broker smokes, all three native regression fixtures, packaging, and artifact upload passed. Artifact `15809839297` (`MayaWinManager-windows-x64-b8d367692e121e57f44be97d27c233fccdf17562`) is 8,824,025 bytes. This also validates the thought-disclosure scroll fix on the hosted Windows x64 runner.
+- [x] GitHub Actions run 10 (`47273151725`) completed successfully for current `dev` commit `acbcf855096abaef1c0782416aad45d3e0e0fc03`: Manager/Worker, Broker, all nine offline Broker smokes, all three native regression fixtures, portable ZIP/installer packaging, and artifact upload all passed. The Windows build failure is resolved on the active development branch.
 - [x] The existing build scripts buffer command output until each native build/test process exits, which explains the quiet gaps in Actions logs. The run did make progress and ended successfully, so no extra heartbeat code was added.
 - [x] Daniel's Windows Actions investigation request is addressed. Keep the original Broker goal active for its remaining UI, authenticated-download, live acceptance, and release gates.
 

@@ -3370,6 +3370,7 @@ void AppendLiveThoughtText(const std::wstring &text)
         std::max(insertedSelection.cpMin, insertedSelection.cpMax));
     g_liveThought.bodyEnd += added;
     ShiftThoughtRangeAfterInsert(link.range.cpMin, link.range.cpMax, position, added);
+    ShiftThoughtRangeAfterInsert(link.section.cpMin, link.section.cpMax, position, added);
     if (follow)
     {
         SendMessageW(g_transcript, EM_SETSEL, -1, -1);

@@ -195,6 +195,13 @@ int main()
     assert(!ThoughtLinkEventIsDuplicate(true, 42, "chat:0", 43, "chat:0"));
     assert(!ThoughtLinkEventIsDuplicate(true, 42, "chat:0", 42, "chat:1"));
 
+    long thoughtSectionStart = 2, thoughtSectionEnd = 34;
+    long hideLinkStart = 25, hideLinkEnd = 39;
+    ShiftThoughtRangeAfterInsert(thoughtSectionStart, thoughtSectionEnd, 16, 8);
+    ShiftThoughtRangeAfterInsert(hideLinkStart, hideLinkEnd, 16, 8);
+    assert(thoughtSectionStart == 2 && thoughtSectionEnd == 42);
+    assert(hideLinkStart == 33 && hideLinkEnd == 47);
+
     std::set<std::string> expandedThoughts, collapsedThoughts;
     const std::string thoughtKey = "chat:0";
     SetThoughtExpansion(expandedThoughts, collapsedThoughts, thoughtKey, true);
