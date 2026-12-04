@@ -1367,5 +1367,18 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Create and verify timestamped backups of the build script, changelog, and plan before editing.
 - [x] A focused smoke confirmed relative output resolves under `WinManager/builds/` even when launched from another working directory, and an absolute outside path is refused before creating any folder.
 - [x] The local default offline Broker suite passed all 10 targets using synthetic fixtures. The optional Credential Manager target was skipped locally; its synthetic round-trip remains covered by hosted CI.
-- [ ] Verify GitHub Actions run 17 for the current Broker source after the Windows runner finishes.
+- [x] Built an isolated x64 Broker candidate from an external working directory; it landed under `WinManager/builds/validation/`, passed the no-browser-runtime PE check, and did not replace production.
+- [x] Signed commit `8944b23b821649e5446eefc7d3d540f947da2b3e` was verified with DanielMarius's GPG key and pushed to `dev` on GitHub and Gitea. `main` was not changed.
+- [x] GitHub Actions run 17 (`47355881695`) compiled Manager/Worker and is still building the Broker from its prior commit (`c0fc176`); its remaining checks are pending.
+- [x] GitHub Actions run 18 (`47360358661`, commit `8944b23`) completed successfully on Windows x64: Manager/Worker and Broker builds, all 11 offline Broker smokes, all 3 native regressions, packaging, and artifact upload passed. Artifact `15853869359` is 8,838,744 bytes, SHA-256 `43e550a04c54b1657aee8b9c8ceabb66d61ac6e645f7ff221c685cfb5e641a51`, and expires 2027-01-03.
 - [x] A candidate executable from an earlier relative-path invocation remains outside the Maya repo. It was invoked only with `--version` and left untouched under the no-delete rule.
+
+## Windows Actions recheck added to the active Broker goal — 2026-12-04
+
+- [x] Added Daniel's renewed instruction to investigate and fix failed Windows GitHub Actions runs to the active goal. Daniel authorized use of the already-configured local GPG signing wrapper and passphrase handling; no signing secret is to enter repository files or logs.
+- [x] Re-read failed runs 1 (`47183301243`) and 2 (`47187284184`): the Manager/Worker compilation and PE checks completed successfully, then an obsolete workflow wrapper treated a null `$LASTEXITCODE` as failure after `build.ps1` returned. A PowerShell reproduction confirms the old comparison evaluates as failure when that variable is null.
+- [x] Verified the existing signed fix `d9b5a9c` removed those post-script checks while preserving terminating errors from the build scripts. GitHub runs 3–16 passed after the repair; no additional workflow source change is justified by the evidence so far.
+- [x] At the latest check, run 17 (`47355881695`, commit `c0fc176`) had passed Manager/Worker and Broker builds and was running offline smokes. Run 18 (`47360358661`, commit `8944b23`) was still compiling Manager/Worker. Both were in progress, not failed.
+- [x] Run 18 finished successfully with the full package uploaded; no Windows workflow source change was needed because the stale-exit-code fix is already in place.
+- [ ] Run 17 (`47355881695`, older commit `c0fc176`) remains in progress at the latest check: app and Broker builds passed, offline smokes are still running. Leave it untouched and record its final result when it completes.
+- [x] No Maya, Broker, model, media, or user-facing process was stopped or restarted for this Actions investigation.
