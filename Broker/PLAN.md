@@ -1396,3 +1396,12 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Corrected the release workflow gap: `main` had no Windows workflow. The unified workflow now builds the v0.0.3 release layout using a sparse upstream Maya checkout, keeps main build outputs in runner temp/ignored scratch, and keeps dev candidates under `builds/ci`. Inno Setup source lists include changelog/requirements only when present.
 - [ ] Run the updated workflow on `dev`, then backport the same workflow to `main` and verify the v0.0.3 release build and installer there. No build output is to be committed to `main`.
 - [ ] Manager Chat Escape still needs live UI acceptance after Daniel confirms Drakula's Malkah API task is finished; do not run a live Maya/model/media test before that confirmation.
+
+## Windows regression output path fix — 2026-12-04
+
+- [x] Run 21 (`47388367934`, commit `f1b7a21`) passed Manager/Worker and Broker builds plus all 11 offline Broker smoke targets; the native regression step failed before compilation because its relative output path resolved under the Actions workspace root instead of the Win-Manager repository. Packaging and artifact upload were skipped.
+- [x] Fixed `src/native/run-regression-tests.ps1` to resolve relative output paths from its repository root while preserving support for absolute paths and the existing `builds/` containment guard.
+- [ ] Push the signed fix to `dev` and verify the full Windows workflow, including all three native regression fixtures, packaging, and artifact upload.
+- [ ] After dev succeeds, publish only the Windows workflow and installer source onto `main`, keeping generated `builds/` output out of `main`, then verify the v0.0.3 release build and package there.
+- [x] Maya, Broker, model/API service, and user-facing app processes were not changed during this CI investigation.
+- [ ] Live Maya/Broker, model, media, and Manager UI acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished.

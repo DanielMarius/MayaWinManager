@@ -10,7 +10,11 @@ $buildsRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot 'builds'))
 $buildRoot = if ([string]::IsNullOrWhiteSpace($BuildRoot)) {
     Join-Path $buildsRoot 'native-regressions'
 } else {
-    [IO.Path]::GetFullPath($BuildRoot)
+    if ([IO.Path]::IsPathRooted($BuildRoot)) {
+        [IO.Path]::GetFullPath($BuildRoot)
+    } else {
+        [IO.Path]::GetFullPath((Join-Path $repoRoot $BuildRoot))
+    }
 }
 $buildsPrefix = $buildsRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
 if (-not $buildRoot.StartsWith($buildsPrefix, [StringComparison]::OrdinalIgnoreCase)) {
