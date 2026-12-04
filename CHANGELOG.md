@@ -9,7 +9,7 @@ Each section describes the user-facing changes in a tagged release and how to us
 - GitHub Actions Windows x64 build for the Manager, Worker, and Broker, with unsigned portable ZIP and installer artifacts for later trusted signing.
 - The build pipeline runs on pushes to `dev` and `main`; generated CI builds remain workflow artifacts and are not committed to either source branch.
 - Added three native Manager regression fixtures to GitHub Actions for settings flow, Chat streaming/model catalog behavior, and monitor geometry.
-- Added a reusable offline Broker smoke runner. Nine non-mutating native smoke targets run in CI and keep compiler output under the ignored `builds/Broker/tests/` directory.
+- Added a reusable offline Broker smoke runner. Ten offline Broker targets run in CI; the hosted Windows run also tests a synthetic Credential Manager save/list/read/delete round-trip. Compiler output stays under ignored `builds/Broker/tests/`.
 - A single ignored `builds/` root for generated Manager, Broker, media-build cache, and verification outputs; Broker startup and test paths now use `builds/Broker/MayaBroker.exe`.
 
 - Added a runtime selector for Maya-only or Maya + Broker operation, with guarded state checks and a visible transition state.
@@ -25,6 +25,7 @@ Each section describes the user-facing changes in a tagged release and how to us
 
 - Kept the generated native media server and its manifest under the ignored `builds/Broker/bin/` directory, alongside the other build outputs.
 - Hardened transient Hugging Face, Broker, and Maya control authorization headers: build them in wipe-on-destruction buffers, avoid token-bearing concatenation temporaries, and clear the buffers after the request is sent.
+- Hardened resumable Hugging Face downloads by validating the complete `Content-Range` start, end, and total against the selected file before accepting resumed bytes.
 - Updated Chat thought toggles to replace the affected disclosure range in place while preserving the transcript viewport, selection, and other message links.
 - Kept the header visible while page content and the Settings submenu scroll beneath it; reduced full-page redraws during navigation and live monitor refresh.
 - Reworked the Monitor cards and legends for throughput, context, expert placement, GPU and VRAM use, and recent requests.

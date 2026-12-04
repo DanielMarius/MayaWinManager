@@ -172,7 +172,7 @@ public:
         if (offset > 0 && response->status != 206)
             throw std::runtime_error("The Hub server did not honor the byte-range resume; the partial file was preserved.");
         const auto contentRange = QueryHeader(response->request, L"Content-Range");
-        if (response->status == 206 && !ContentRangeStartsAt(contentRange, offset))
+        if (response->status == 206 && !HubContentRangeMatches(contentRange, offset, size))
             throw std::runtime_error("The Hub server returned a mismatched byte range; the partial file was preserved.");
 
         // The redirected storage request no longer needs the source token while its body streams.
@@ -358,11 +358,6 @@ private:
         if (path.empty() || path.front() != L'/' || path.find(L'#') != std::wstring::npos)
             throw std::runtime_error("Hugging Face returned an invalid download URL.");
         return {host, path};
-    }
-
-    static bool ContentRangeStartsAt(const std::wstring& value, uint64_t offset) {
-        const auto expected = L"bytes " + std::to_wstring(offset) + L"-";
-        return value.rfind(expected, 0) == 0;
     }
 
     static void AppendResponse(HINTERNET request, const std::filesystem::path& path,

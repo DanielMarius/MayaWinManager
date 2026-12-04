@@ -56,6 +56,21 @@ int main() {
             catch (const std::runtime_error&) { rejectedMalformedSize = true; }
             Require(rejectedMalformedSize, "Malformed LFS size metadata was accepted.");
         }
+        Require(maya_broker::HubContentRangeMatches(L"bytes 0-2/3", 0, 3),
+                "A matching initial Hub byte range was rejected.");
+        Require(maya_broker::HubContentRangeMatches(L"bytes 1024-2047/8192", 1024, 8192),
+                "A matching resumed Hub byte range was rejected.");
+        for (const auto& malformedRange : {
+                 std::wstring_view(L"bytes 1025-2047/8192"),
+                 std::wstring_view(L"bytes 1024-8192/8192"),
+                 std::wstring_view(L"bytes 1024-2047/8193"),
+                 std::wstring_view(L"bytes 1024-*/8192"),
+                 std::wstring_view(L"bytes 18446744073709551616-18446744073709551616/8192")}) {
+            Require(!maya_broker::HubContentRangeMatches(malformedRange, 1024, 8192),
+                    "A mismatched or malformed Hub byte range was accepted.");
+        }
+        Require(!maya_broker::HubContentRangeMatches(L"bytes 3-3/3", 3, 3),
+                "A resumed Hub byte range at end-of-file was accepted.");
         const auto sourcePath = std::filesystem::absolute(std::filesystem::path(__FILE__));
         std::ifstream sourceFile(sourcePath, std::ios::binary);
         Require(static_cast<bool>(sourceFile), "The test source file could not be opened for file-hash verification.");

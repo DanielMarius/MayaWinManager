@@ -1350,4 +1350,12 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Added an opt-in Windows-native smoke for the real `HfAccountStore` save/list/read/delete path, using only a synthetic non-token string and a unique CI alias. Cleanup is scoped to the credential created by this smoke.
 - [x] The hosted Windows workflow opts into this smoke. The normal local offline runner does not touch Daniel's Credential Manager unless explicitly passed `-CredentialStoreSmoke`.
 - [x] The smoke compiles locally as x64. Its executable was not run on Daniel's Windows profile.
-- [ ] GitHub Actions verification is pending. No real HF token was read, no model file was downloaded, and no Maya/Broker runtime was changed. Private/gated repository and live download acceptance remain open.
+- [x] GitHub Actions run 16 (`47344497022`, commit `d7f642ccdd432cf1a073e5d1fd145dcf240a5d78`) passed on the hosted Windows runner, including the synthetic Credential Manager save/list/read/delete round-trip. All 11 Broker offline smoke targets, three Manager regression fixtures, native builds, packaging, and artifact upload passed. Artifact `15851841722` is 8,835,783 bytes, SHA-256 `e99bfc1a5c1e96c8ca96c745373d505fa7e60bc57659ea76959505ab31447f06`, and expires 2027-01-03.
+- [ ] This does not verify private/gated repository access or download a model file. No real HF token was read and no Maya/Broker runtime was changed. Live download acceptance remains open.
+
+## Hugging Face resumed byte-range validation - 2026-12-04
+
+- [x] Replaced the prefix-only `Content-Range` check with strict parsing of byte start/end/total, rejecting overflow, wrong offsets, invalid ends, and mismatched file totals.
+- [x] Added synthetic initial/resume coverage for valid and malformed ranges, including wildcard totals, end-of-file offsets, and decimal overflow.
+- [x] The targeted `hf_integrity_smoke` compiled and passed. An isolated native x64 Broker candidate also passed PE/no-browser-runtime checks at `builds/validation/hf-content-range-broker-20261204T134808109Z-c432f6/candidate-20261204-134808-142-c89f3a/MayaBroker.exe` (SHA-256 `D217DAB66CC69844524BB13DA4C16176D7765D3253D8B8EFB9567C01C5324010`).
+- [ ] No live Hugging Face download, Maya lifecycle, model, or media test was run; those acceptance checks remain gated until Daniel confirms Drakula's active Malkah API task is finished.

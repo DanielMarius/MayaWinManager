@@ -70,6 +70,33 @@ inline uint64_t HubMetadataFileSize(const JsonValue& value) {
     throw std::runtime_error("Hugging Face returned malformed LFS file size metadata.");
 }
 
+inline bool HubContentRangeMatches(std::wstring_view value, uint64_t expectedStart,
+                                   uint64_t expectedSize) noexcept {
+    constexpr std::wstring_view prefix = L"bytes ";
+    if (expectedSize == 0 || expectedStart >= expectedSize ||
+        value.size() <= prefix.size() || value.substr(0, prefix.size()) != prefix) return false;
+    const auto dash = value.find(L'-', prefix.size());
+    const auto slash = dash == std::wstring_view::npos ? std::wstring_view::npos : value.find(L'/', dash + 1);
+    if (dash == std::wstring_view::npos || slash == std::wstring_view::npos ||
+        dash == prefix.size() || slash <= dash + 1 || slash + 1 >= value.size()) return false;
+    const auto parseNumber = [](std::wstring_view text, uint64_t& number) noexcept {
+        if (text.empty()) return false;
+        number = 0;
+        for (const wchar_t c : text) {
+            if (c < L'0' || c > L'9') return false;
+            const auto digit = static_cast<uint64_t>(c - L'0');
+            if (number > ((std::numeric_limits<uint64_t>::max)() - digit) / 10) return false;
+            number = number * 10 + digit;
+        }
+        return true;
+    };
+    uint64_t start = 0, end = 0, total = 0;
+    if (!parseNumber(value.substr(prefix.size(), dash - prefix.size()), start) ||
+        !parseNumber(value.substr(dash + 1, slash - dash - 1), end) ||
+        !parseNumber(value.substr(slash + 1), total)) return false;
+    return start == expectedStart && end >= start && end < total && total == expectedSize;
+}
+
 class HubCryptoHash {
 public:
     explicit HubCryptoHash(ALG_ID algorithm) {
