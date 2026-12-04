@@ -1423,3 +1423,12 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Main-branch smoke and regression steps were skipped because the legacy v0.0.3 `main` tree does not contain those test scripts. Dev run 23 exercised all 11 Broker offline smokes and all 3 native regression fixtures successfully.
 - [x] Run 24 artifact `15893053139` (`MayaWinManager-windows-x64-ea5f33f57c5034f8ba45390a6b3ec4497ac46de8`) is 8,269,831 bytes, SHA-256 `6f947a7d365c9d7a1118e39633c6f17e8491bfaf40464bc68fc5626bc72bd1eb`, and expires 2027-01-03.
 - [x] The main commit contains no `builds/` output. Maya and the active API workload were left untouched; live Maya/Broker/model/media/UI acceptance remains gated until Daniel confirms Drakula's Malkah task is finished.
+
+## Windows Actions recheck and explicit video encoder configuration — 2026-12-05
+
+- [x] Added the renewed Windows Actions investigation to the active Broker goal. The historical failures are already fixed: stale `$LASTEXITCODE` checks after PowerShell build scripts were removed, and relative native-test/package output paths now resolve from the repository root.
+- [x] Verified GitHub run 23 (`47409344378`) passed all dev build, Broker smoke, Manager regression, packaging, and artifact steps. Main run 24 (`47421386071`) also passed its release build, packaging, and artifact upload on retry; its Broker smoke and regression steps are absent from legacy `main` and were covered by dev run 23.
+- [x] No new Windows workflow failure is present on the current `dev` checkout; the current documentation-only tip skips Actions. No further Windows workflow edit was needed.
+- [x] Checked the pinned stable-diffusion.cpp API contract: this Broker requests `output_format=webm`; upstream requires WebM encoder support and returns HTTP 400 without it. The media build already initializes upstream submodules, but had relied on their CMake defaults.
+- [x] Made `SD_WEBP=ON` and `SD_WEBM=ON` explicit in the native media build configuration, so CMake fails clearly if the encoder submodules are unavailable rather than silently building a server that cannot serve the Broker's requested video format.
+- [ ] Did not run the heavy CUDA media build or any model/media generation test. Live Maya/Broker and UI acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished.

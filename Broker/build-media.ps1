@@ -130,6 +130,7 @@ if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'The pinned media source checkout is
 $cmakeArgs = @(
     '-S', $sourceRoot, '-B', $buildRoot, '-G', 'Visual Studio 17 2022', '-A', 'x64', '-T', 'host=x64',
     '-DSD_BUILD_EXAMPLES=ON', '-DSD_CUDA=ON', '-DSD_SERVER_BUILD_FRONTEND=OFF',
+    '-DSD_WEBP=ON', '-DSD_WEBM=ON',
     '-DCMAKE_CUDA_ARCHITECTURES=89', "-DCMAKE_CUDA_COMPILER=$($nvcc.Source)", "-DCUDAToolkit_ROOT=$cudaRoot",
     "-DSD_MSVC_MP_COUNT=$ParallelBuilds", '-DCMAKE_BUILD_TYPE=Release'
 )
