@@ -1262,7 +1262,7 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 ## Thought disclosure scroll-jump follow-up — 2026-12-04
 
 - [x] Disable Rich Edit redraw before selecting the thought section for replacement, so its automatic caret scroll cannot visibly move the transcript before the saved scroll position is restored.
-- [ ] Rebuild and run native regression checks. Visual confirmation remains pending; do not restart Maya or the Manager while the active Malkah workload is not released.
+- [x] GitHub Actions run 9 (`47260603056`) built this source revision and passed all three native regression fixtures. Visual confirmation remains pending; the Manager was not restarted, and Maya stayed running to protect the active Malkah workload.
 
 ## Windows Actions build investigation — 2026-12-04
 
@@ -1272,6 +1272,13 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Runs 1 (`47183301243`) and 2 (`47187284184`) both compiled Manager/Worker and passed the PE checks, then failed because the workflow tested `$LASTEXITCODE` after invoking `build.ps1`. That variable was stale because the PowerShell build script had already handled its native child-process exit code and returned successfully.
 - [x] Signed commit `d9b5a9c` fixed the false failure by removing those stale `$LASTEXITCODE` checks and setting `$ErrorActionPreference = 'Stop'` in the PowerShell build steps. Run 3 (`47188186392`) then passed; expanded runs 5, 6, and 7 also passed.
 - [x] Run 4 was canceled at the earlier timeout ceiling. Signed commit `9a2ce35` raised the job limit from 45 to 90 minutes; run 7 completed the full native, Broker, regression, packaging, and upload workflow in about 63 minutes.
-- [x] Run 8 (`47252294565`, commit `1722552`) completed successfully on 2026-12-04: Manager/Worker build, Broker build, all nine offline Broker smokes, all three native regression fixtures, packaging, and artifact upload passed. Artifact `15805054817` is 8,823,613 bytes. This run validates the committed tree; the local thought-scroll change below still needs its own hosted build.
+- [x] Run 8 (`47252294565`, commit `1722552`) completed successfully on 2026-12-04: Manager/Worker build, Broker build, all nine offline Broker smokes, all three native regression fixtures, packaging, and artifact upload passed. Artifact `15805054817` is 8,823,613 bytes.
+- [x] Run 9 (`47260603056`) completed successfully for signed commit `b8d367692e121e57f44be97d27c233fccdf17562`: Manager/Worker and Broker builds, all nine offline Broker smokes, all three native regression fixtures, packaging, and artifact upload passed. Artifact `15809839297` (`MayaWinManager-windows-x64-b8d367692e121e57f44be97d27c233fccdf17562`) is 8,824,025 bytes. This also validates the thought-disclosure scroll fix on the hosted Windows x64 runner.
 - [x] The existing build scripts buffer command output until each native build/test process exits, which explains the quiet gaps in Actions logs. The run did make progress and ended successfully, so no extra heartbeat code was added.
 - [x] Daniel's Windows Actions investigation request is addressed. Keep the original Broker goal active for its remaining UI, authenticated-download, live acceptance, and release gates.
+
+## Authorized Hugging Face credential probe — 2026-12-04
+
+- [x] Read the user-authorized token from `C:\Users\Daniel\Documents\HF.txt` inside a hidden PowerShell job and call the Hugging Face identity endpoint. The token was not printed, copied to Credential Manager, or added to source.
+- [x] Hugging Face accepted the token. The authenticated owner catalog returned 275 entries, including 19 with safetensors metadata; the owner query returned no private or gated repositories.
+- [ ] This does not verify Win-Manager's Credential Manager account flow or access to third-party private/gated repositories. No model files were transferred, and model/media testing remains gated until Daniel confirms the active Malkah API task is finished.
