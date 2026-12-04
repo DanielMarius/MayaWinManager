@@ -17,4 +17,15 @@ inline bool IsValidHfAccountAlias(std::wstring_view id) noexcept
         });
 }
 
+inline bool IsHfTokenOriginHost(std::wstring_view host) noexcept
+{
+    constexpr std::wstring_view allowed = L"huggingface.co";
+    if (host.size() != allowed.size()) return false;
+    return std::equal(host.begin(), host.end(), allowed.begin(), [](wchar_t left, wchar_t right) {
+        if (left >= L'A' && left <= L'Z') left = static_cast<wchar_t>(left - L'A' + L'a');
+        if (right >= L'A' && right <= L'Z') right = static_cast<wchar_t>(right - L'A' + L'a');
+        return left == right;
+    });
+}
+
 } // namespace maya_broker

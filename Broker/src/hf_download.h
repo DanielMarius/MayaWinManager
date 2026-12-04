@@ -140,7 +140,7 @@ public:
             redirect.Clear();
             // Drop the authenticated redirect response before a large storage transfer.
             hubResponse.reset();
-            bool sendToken = !secret.Empty() && _wcsicmp(url.host.c_str(), L"huggingface.co") == 0;
+            bool sendToken = !secret.Empty() && IsHfTokenOriginHost(url.host);
             const std::wstring noToken;
             SecretText urlPath(std::move(url.path));
             for (int redirects = 0; redirects < 5; ++redirects) {
@@ -151,8 +151,8 @@ public:
                     if (location.Empty()) throw std::runtime_error("Hugging Face storage returned an invalid redirect.");
                     auto nextUrl = ParseTrustedRedirect(location.Get(), url.host);
                     location.Clear();
-                    sendToken = sendToken && _wcsicmp(url.host.c_str(), L"huggingface.co") == 0 &&
-                        _wcsicmp(nextUrl.host.c_str(), L"huggingface.co") == 0;
+                    sendToken = sendToken && IsHfTokenOriginHost(url.host) &&
+                                IsHfTokenOriginHost(nextUrl.host);
                     url.host = std::move(nextUrl.host);
                     urlPath = SecretText(std::move(nextUrl.path));
                     continue;

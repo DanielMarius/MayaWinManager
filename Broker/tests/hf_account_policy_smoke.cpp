@@ -7,6 +7,7 @@ int main()
 {
     using maya_broker::HfPublicAccountId;
     using maya_broker::HfPublicAccountLabel;
+    using maya_broker::IsHfTokenOriginHost;
     using maya_broker::IsValidHfAccountAlias;
 
     assert(std::wstring_view(HfPublicAccountId) == L"@public");
@@ -19,6 +20,15 @@ int main()
     assert(IsValidHfAccountAlias(L"daniel-hf"));
     assert(IsValidHfAccountAlias(L"HF_2"));
 
-    std::cout << "HF account policy smoke passed: public alias is tokenless and reserved; valid aliases stay constrained.\n";
+    assert(IsHfTokenOriginHost(L"huggingface.co"));
+    assert(IsHfTokenOriginHost(L"HUGGINGFACE.CO"));
+    assert(IsHfTokenOriginHost(L"HuggingFace.Co"));
+    assert(!IsHfTokenOriginHost(L"cdn-lfs.huggingface.co"));
+    assert(!IsHfTokenOriginHost(L"huggingface.co.attacker.example"));
+    assert(!IsHfTokenOriginHost(L"huggingface.com"));
+    assert(!IsHfTokenOriginHost(L"huggingface.co."));
+    assert(!IsHfTokenOriginHost(L""));
+
+    std::cout << "HF account policy smoke passed: public alias is tokenless, aliases are constrained, and the token audience is exactly huggingface.co.\n";
     return 0;
 }
