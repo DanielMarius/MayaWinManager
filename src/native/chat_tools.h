@@ -2,6 +2,7 @@
 #include "http.h"
 #include "chat_metadata.h"
 #include <algorithm>
+#include <atomic>
 #include <cwctype>
 #include <sstream>
 #include <string>
@@ -45,6 +46,34 @@ inline size_t ChatUtf8PrefixCodeUnits(const std::string &text, size_t byteOffset
 inline bool NativeChatCancelReady(bool requested, bool sent, bool hasJobId) noexcept
 {
     return requested && !sent && hasJobId;
+}
+
+inline bool NativeChatArmStream(std::atomic_bool &cancelled, std::atomic_bool &awaitingJobId) noexcept
+{
+    if (cancelled.load())
+    {
+        awaitingJobId.store(false);
+        return false;
+    }
+    awaitingJobId.store(true);
+    if (cancelled.load())
+    {
+        awaitingJobId.store(false);
+        return false;
+    }
+    return true;
+}
+
+inline std::wstring NativeChatCancellationProfile(bool captured, const std::wstring &requestProfile,
+                                                   const std::wstring &currentProfile)
+{
+    return captured ? requestProfile : currentProfile;
+}
+
+inline bool NativeChatCancelConfirmed(const Json &response) noexcept
+{
+    return response.is_object() && response.contains("cancelled") && response["cancelled"].is_boolean() &&
+           response["cancelled"].get<bool>();
 }
 
 inline bool NativeChatStopCanCloseStream(bool hasJobId, bool awaitingJobId) noexcept

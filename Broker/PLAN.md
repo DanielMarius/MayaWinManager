@@ -1382,3 +1382,14 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Run 18 finished successfully with the full package uploaded; no Windows workflow source change was needed because the stale-exit-code fix is already in place.
 - [ ] Run 17 (`47355881695`, older commit `c0fc176`) remains in progress at the latest check: app and Broker builds passed, offline smokes are still running. Leave it untouched and record its final result when it completes.
 - [x] No Maya, Broker, model, media, or user-facing process was stopped or restarted for this Actions investigation.
+
+## Manager chat cancellation and Windows Actions recheck — 2026-12-04
+
+- [x] Added Daniel's renewed Windows Actions investigation/fix request to this active goal. The historical Windows failure is confirmed as the stale `$LASTEXITCODE` check after `build.ps1`; that workflow fix is already on `dev`, and no new failure has been found on the current commit.
+- [x] Run 17 (`47355881695`, commit `c0fc176`) has now completed successfully, including native builds, all 11 offline Broker smokes, Manager regressions, packaging, and artifact upload.
+- [x] Rechecked run 19 (`47364629969`, commit `405233f`): Manager/Worker build, Broker build, and all 11 Broker offline smokes passed; native regression fixtures were still running at this check. This run predates the Manager chat-cancellation changes below.
+- [x] Found a Manager cancellation routing bug: profile selection remains enabled while a chat is active, but Escape used the newly selected `g_profile` rather than the profile captured by the active stream.
+- [x] Found a cancellation failure mode: the Manager discarded the cancellation response and disconnected its resumable stream immediately. If Maya did not confirm the cancel, the server could keep running the request after the UI had closed its stream.
+- [x] Updated only Win-Manager: preserve the active request's profile, arm stream-ID waiting with a cancellation recheck, close the stream only after Maya returns `cancelled: true`, and keep the response visible with a retry message when cancellation is rejected or fails.
+- [x] The offline native regression fixtures passed (settings flow, chat stream, monitor geometry). A non-production x64 Manager candidate compiled and passed PE checks; production files and the Maya runtime were not touched.
+- [ ] Re-run Windows Actions on the changed commit and record its final result. Manager Chat Escape still needs live UI acceptance after Daniel confirms Drakula's Malkah API task is finished; do not run a live Maya/model/media test before that confirmation.

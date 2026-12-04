@@ -185,7 +185,8 @@ constexpr DWORD NativeThemedDropdownStyle = CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXE
 static_assert(752 + 120 + 28 == NativeCompactClientWidth);
 static_assert(ATTACHMENT_OPEN_BASE + 30000 <= ATTACHMENT_REMOVE_BASE &&
               ATTACHMENT_REMOVE_BASE + 30000 == ATTACHMENT_REMOVE_ALL);
-constexpr UINT WM_DONE = WM_APP + 10, WM_STREAM = WM_APP + 11, WM_LIVE_METRICS = WM_APP + 12;
+constexpr UINT WM_DONE = WM_APP + 10, WM_STREAM = WM_APP + 11, WM_LIVE_METRICS = WM_APP + 12,
+               WM_CHAT_CANCEL_FAILED = WM_APP + 13;
 enum Page
 {
     CHAT,
@@ -785,7 +786,9 @@ std::atomic_uint64_t g_contextSeq{0};
 std::atomic_bool g_metricsInFlight{false};
 uint64_t g_contextTokens = 0;
 bool g_contextTokensKnown = false, g_contextTokensApproximate = false;
-std::string g_jobId;
+std::string g_jobId, g_chatCancelFailureId;
+std::wstring g_jobProfile;
+bool g_jobProfileCaptured = false;
 std::string g_deleteFile;
 std::string g_deleteThen;
 bool g_deleteFiles = false;
@@ -5071,12 +5074,35 @@ void PostDone(Job job, Json val = {}, std::string error = {}, bool backgroundPol
 void RequestChatCancellation(std::string id, std::wstring profile)
 {
     std::thread([id = std::move(id), profile = std::move(profile)] {
+        auto reportFailure = [&] {
+            bool notify = false;
+            {
+                std::lock_guard<std::mutex> lock(g_jobIdMutex);
+                if (g_jobId == id)
+                {
+                    g_cancelled = false;
+                    g_cancelSent = false;
+                    g_chatCancelFailureId = id;
+                    notify = true;
+                }
+            }
+            if (notify && g_hwnd)
+                PostMessageW(g_hwnd, WM_CHAT_CANCEL_FAILED, 0, 0);
+        };
         try
         {
             MayaHttp a(Configuration(g_root, profile));
-            a.Post(L"/v1/strata/cancel", {{"id", id}});
+            const auto response = a.Post(L"/v1/strata/cancel", {{"id", id}});
+            if (!NativeChatCancelConfirmed(response))
+            {
+                reportFailure();
+                return;
+            }
+            std::lock_guard<std::mutex> lock(g_jobIdMutex);
+            if (g_jobId == id)
+                a.Cancel(g_streamHandle);
         }
-        catch (...) {}
+        catch (...) { reportFailure(); }
     }).detach();
 }
 
@@ -6032,9 +6058,13 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
     EnableBusy(true);
     ++g_contextSeq;
     KillTimer(g_hwnd, 5);
+    auto profile = g_profile;
     {
         std::lock_guard<std::mutex> lock(g_jobIdMutex);
         g_jobId = resumeJob;
+        g_jobProfile = profile;
+        g_jobProfileCaptured = true;
+        g_chatCancelFailureId.clear();
     }
     g_cancelled = false;
     g_cancelSent = false;
@@ -6057,7 +6087,6 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
         AddNativeChatDefaultThinkBudget(body, g_health, g_samplingPrefs, activeModel,
                                         U(ChatThinking(chat)), chat.thinkingPicked, chat.thinkingFor);
     }
-    auto profile = g_profile;
     std::vector<Message> serverHistory;
     std::string serverSystem;
     Json serverHealth;
@@ -6080,10 +6109,10 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                 // shortcut: saved server-extracted files are re-read per request; cache only if this proves slow.
                 body["messages"] = BuildChatMessages(requestChat, history, false, health, &a);
             }
-            if (g_cancelled.load()) throw std::runtime_error("Chat request was cancelled before the stream began.");
+            if (!NativeChatArmStream(g_cancelled, g_streamAwaitingJobId))
+                throw std::runtime_error("Chat request was cancelled before the stream began.");
             bool announced = !resumeJob.empty();
-            g_streamAwaitingJobId = true;
-            a.Stream(body, g_streamHandle, [&announced, profile, &a](const Json &j) {
+            a.Stream(body, g_streamHandle, [&announced, profile](const Json &j) {
                 std::wstring r, t;
                 Json stats = Json::object();
                 if (j.contains("usage"))
@@ -6103,10 +6132,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                             cancelId = g_jobId;
                     }
                     if (!cancelId.empty())
-                    {
                         RequestChatCancellation(cancelId, profile);
-                        a.Cancel(g_streamHandle);
-                    }
                     if (!announced)
                     {
                         announced = true;
@@ -6271,10 +6297,15 @@ void StopChat()
 {
     g_cancelled = true;
     std::string id;
+    std::wstring requestProfile;
+    bool requestProfileCaptured = false;
     {
         std::lock_guard<std::mutex> lock(g_jobIdMutex);
         id = g_jobId;
+        requestProfile = g_jobProfile;
+        requestProfileCaptured = g_jobProfileCaptured;
     }
+    const auto cancelProfile = NativeChatCancellationProfile(requestProfileCaptured, requestProfile, g_profile);
     if (!NativeChatStopCanCloseStream(!id.empty(), g_streamAwaitingJobId.load()))
     {
         // A strata_resume stream keeps running if its reader disconnects. Maya assigns and
@@ -6284,8 +6315,10 @@ void StopChat()
         return;
     }
     if (NativeChatCancelReady(true, g_cancelSent.load(), !id.empty()) && !g_cancelSent.exchange(true))
-        RequestChatCancellation(id, g_profile);
-    Api().Cancel(g_streamHandle);
+    {
+        SetText(g_status, L"Stopping chat…");
+        RequestChatCancellation(id, cancelProfile);
+    }
 }
 
 void LoadStatusData()
@@ -14244,6 +14277,20 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             ResumePendingChat();
             return 0;
         }
+    }
+    if (m == WM_CHAT_CANCEL_FAILED)
+    {
+        std::string failedId;
+        {
+            std::lock_guard<std::mutex> lock(g_jobIdMutex);
+            failedId = std::move(g_chatCancelFailureId);
+            g_chatCancelFailureId.clear();
+            if (failedId.empty() || g_jobId != failedId)
+                return 0;
+        }
+        if (g_busy == J_CHAT)
+            SetText(g_status, L"Maya did not confirm stop; the response is still running. Press Escape to retry.");
+        return 0;
     }
     if (m == WM_DONE)
     {

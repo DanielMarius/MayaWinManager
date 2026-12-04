@@ -632,6 +632,16 @@ int main()
     assert(!NativeChatCancelReady(true, false, false));
     assert(!NativeChatCancelReady(true, true, true));
     assert(NativeChatCancelReady(true, false, true));
+    std::atomic_bool cancelRequested{true}, awaitingJobId{false};
+    assert(!NativeChatArmStream(cancelRequested, awaitingJobId) && !awaitingJobId.load());
+    cancelRequested = false;
+    assert(NativeChatArmStream(cancelRequested, awaitingJobId) && awaitingJobId.load());
+    awaitingJobId = false;
+    assert(NativeChatCancellationProfile(true, L"request.json", L"selected.json") == L"request.json");
+    assert(NativeChatCancellationProfile(false, L"", L"selected.json") == L"selected.json");
+    assert(NativeChatCancelConfirmed(Json{{"cancelled", true}}));
+    assert(!NativeChatCancelConfirmed(Json{{"cancelled", false}}));
+    assert(!NativeChatCancelConfirmed(Json::object()));
     assert(!NativeChatStopCanCloseStream(false, true));
     assert(NativeChatStopCanCloseStream(false, false));
     assert(NativeChatStopCanCloseStream(true, true));
