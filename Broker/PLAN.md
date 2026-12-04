@@ -1359,3 +1359,13 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Added synthetic initial/resume coverage for valid and malformed ranges, including wildcard totals, end-of-file offsets, and decimal overflow.
 - [x] The targeted `hf_integrity_smoke` compiled and passed. An isolated native x64 Broker candidate also passed PE/no-browser-runtime checks at `builds/validation/hf-content-range-broker-20261204T134808109Z-c432f6/candidate-20261204-134808-142-c89f3a/MayaBroker.exe` (SHA-256 `D217DAB66CC69844524BB13DA4C16176D7765D3253D8B8EFB9567C01C5324010`).
 - [ ] No live Hugging Face download, Maya lifecycle, model, or media test was run; those acceptance checks remain gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## Broker build output containment — 2026-12-04
+
+- [x] Anchor relative `Broker/build.ps1 -OutputRoot` values to the Win-Manager repository instead of the caller's current directory.
+- [x] Reject output paths outside `WinManager/builds/` before creating output folders, preventing accidental candidate builds elsewhere on disk.
+- [x] Create and verify timestamped backups of the build script, changelog, and plan before editing.
+- [x] A focused smoke confirmed relative output resolves under `WinManager/builds/` even when launched from another working directory, and an absolute outside path is refused before creating any folder.
+- [x] The local default offline Broker suite passed all 10 targets using synthetic fixtures. The optional Credential Manager target was skipped locally; its synthetic round-trip remains covered by hosted CI.
+- [ ] Verify GitHub Actions run 17 for the current Broker source after the Windows runner finishes.
+- [x] A candidate executable from an earlier relative-path invocation remains outside the Maya repo. It was invoked only with `--version` and left untouched under the no-delete rule.

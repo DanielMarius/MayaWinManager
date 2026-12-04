@@ -18,7 +18,19 @@ function Get-Sha256Hex([string]$Path) {
 
 $brokerRoot = $PSScriptRoot
 $managerRoot = Split-Path -Parent $brokerRoot
-$buildRoot = if ([string]::IsNullOrWhiteSpace($OutputRoot)) { Join-Path $managerRoot 'builds\Broker' } else { [IO.Path]::GetFullPath($OutputRoot) }
+$buildsRoot = [IO.Path]::GetFullPath((Join-Path $managerRoot 'builds')).TrimEnd([IO.Path]::DirectorySeparatorChar)
+$buildRoot = if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
+    Join-Path $buildsRoot 'Broker'
+} else {
+    $requestedRoot = if ([IO.Path]::IsPathRooted($OutputRoot)) { $OutputRoot } else { Join-Path $managerRoot $OutputRoot }
+    [IO.Path]::GetFullPath($requestedRoot)
+}
+$buildRoot = [IO.Path]::GetFullPath($buildRoot)
+$buildsPrefix = $buildsRoot + [IO.Path]::DirectorySeparatorChar
+if (-not ($buildRoot.Equals($buildsRoot, [StringComparison]::OrdinalIgnoreCase) -or
+          $buildRoot.StartsWith($buildsPrefix, [StringComparison]::OrdinalIgnoreCase))) {
+    throw "Broker build output must stay under Win-Manager builds/: $buildRoot"
+}
 $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6)
 $outputRoot = if ($CandidateOnly) { Join-Path $buildRoot ('candidate-' + $stamp) } else { $buildRoot }
 $objectRoot = Join-Path $outputRoot 'obj'

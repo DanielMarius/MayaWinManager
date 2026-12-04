@@ -26,6 +26,7 @@ Each section describes the user-facing changes in a tagged release and how to us
 - Kept the generated native media server and its manifest under the ignored `builds/Broker/bin/` directory, alongside the other build outputs.
 - Hardened transient Hugging Face, Broker, and Maya control authorization headers: build them in wipe-on-destruction buffers, avoid token-bearing concatenation temporaries, and clear the buffers after the request is sent.
 - Hardened resumable Hugging Face downloads by validating the complete `Content-Range` start, end, and total against the selected file before accepting resumed bytes.
+- Anchored relative Broker build paths to the Win-Manager repository and reject output paths outside its `builds/` directory.
 - Updated Chat thought toggles to replace the affected disclosure range in place while preserving the transcript viewport, selection, and other message links.
 - Kept the header visible while page content and the Settings submenu scroll beneath it; reduced full-page redraws during navigation and live monitor refresh.
 - Reworked the Monitor cards and legends for throughput, context, expert placement, GPU and VRAM use, and recent requests.
