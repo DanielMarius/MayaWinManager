@@ -1062,8 +1062,8 @@ Correction to the previous status note: the current live UI inventory does not s
 
 - [ ] User reports Thought toggles roll the transcript, runtime switching repaints the whole app, and Settings scrolling repaints the menu; visually verify and fix each from the live Manager.
 - [ ] Inspect and remove unnecessary nav hide/show and whole-page layout from scroll and switch completion paths while keeping control geometry correct.
-- [ ] The Worker currently refuses `update-start` whenever Broker owns Maya. Implement a guarded stop/update/restore workflow that records the prior profile/runtime/model state and fails with a clear recovery result.
-- [ ] Build and run offline UI/update policy smokes after code changes. Do not exercise engine handoff or an update against the live Maya/Broker service until the active-work gate is released.
+- [x] `src/worker.cpp` now routes `update-start` through `UpdateWithActiveBroker` when Broker owns Maya. It checks readiness, media lease, profile and loaded model; waits for idle; hands off to Maya-only; verifies the same model before updating; then restores and verifies Broker. Recovery errors report when restoration is incomplete.
+- [x] The current-source native regression fixtures passed on 2026-12-04, including the Broker-aware update policy assertions in `src/native/settings_flow_tests.cpp`. Live engine handoff and update acceptance remain gated below.
 ## Daniel's Settings menu, Chat redraw, runtime update, and v0.0.4 release requirements - 2026-12-02
 
 ### Acceptance added to the active goal
@@ -1077,15 +1077,15 @@ Correction to the previous status note: the current live UI inventory does not s
 - [ ] Allow Maya source upgrades from Maya-only or Broker-active mode. Record the prior profile, runtime mode, and model-loaded state; perform guarded preflight and update; restore and verify the same mode and profile, with a specific recovery message if any stage fails.
 - [ ] Add a release CHANGELOG.md and maintain it for every release. For v0.0.4, document all prior released changes using repository/project memory and verifiable Git history.
 - [ ] Package v0.0.4 with source and required runtime assets, publish the verified release to GitHub and Gitea, update dev and main branches and release links, and create matching tags/packages only after acceptance checks pass.
-- [ ] Add a one-click Maya installer in Win-Manager: let the user choose a location, default to Program Files, run dependency/preflight checks, and report any required elevation before installation.
-- [ ] Offer ComfyUI as an optional Broker-managed external package with GPU/dependency preflight and a hardware-appropriate install path. Keep the Manager and Broker executables native C/C++; ComfyUI remains its own managed runtime and must not be silently bundled or started with Maya.
+- [x] Added the one-click Maya bootstrap flow with a location chooser defaulting to `C:\Program Files\Maya-XS`, dependency preflight, and a short-lived elevated helper that grants the current user access to the chosen Program Files folder. First-install runtime acceptance remains pending.
+- [x] Added optional Comfy Desktop under Broker packages. The native Manager checks Windows/x64 and staging space, reports detected display adapters, verifies the official installer's Windows signature and publisher, then opens the vendor installer; Comfy Desktop chooses and provisions its GPU-ready environment. It is not bundled or started with Maya. Live install acceptance remains pending.
 
 ### Implementation and evidence gates
 
 - [ ] The Settings submenu exists in source, but Daniel reports scroll redraw and overlap; verify/fix behavior from the actual Manager after a candidate can be inspected.
 - [ ] Fix direct redraw causes in Chat disclosure toggles, sidebar visibility/layout, and lifecycle header refresh. Add offline regression checks for local-range updates, scroll stability, and transition animation state.
-- [ ] Implement Broker-aware update orchestration and failure recovery without bypassing Maya's idle/media-lease checks. Validate with offline policy tests before any live upgrade.
-- [ ] Research current official ComfyUI installation and licensing guidance; use it to choose a separate, optional package integration rather than assuming it can be embedded.
+- [x] Broker-aware update orchestration and failure recovery are implemented and covered by offline policy assertions; live update remains gated by the active-work rule.
+- [x] Rechecked official ComfyUI guidance on 2026-12-04: Comfy Desktop is recommended for regular Windows installs, and the desktop project is licensed AGPL-3.0-or-later or commercially. Win-Manager launches the official installer instead of redistributing the desktop app. [ComfyUI installation guidance](https://github.com/Comfy-Org/ComfyUI) · [Comfy Desktop license](https://github.com/Comfy-Org/Comfy-Desktop)
 - [ ] Keep live switches, Maya updates/restarts, media tests, Broker deployment, and model downloads gated until Daniel confirms Drakula's active Malkah API task is finished.
 
 ## Daniel's Maya installer, changelog, and optional ComfyUI package follow-up - 2026-12-02
@@ -1123,7 +1123,7 @@ Correction to the previous status note: the current live UI inventory does not s
 - [x] Built an isolated Win-Manager v0.0.19 x64 candidate; PE checks passed. Candidate hashes: MayaNative.exe `0587E4D08E9CF40C09A8B25059D6366782422950D7813944FD9EDD34CC226BC2`, MayaManagerWorker.exe `393B8582C1D0A761FF3292341B5774E9EB2FF6E8ADF48C3795BD9AEC971A1762`.
 - [x] `Broker/tests/ui_midcheck_smoke.cpp` compiled and ran with the normal `/DNOMINMAX` build flag; result `ui-midcheck-smokes=passed`.
 - [ ] Hide thoughts and scroll behavior still need live visual verification. MayaNative PID 178520, Maya PID 45568, and Broker PID 176168 were present and unchanged; do not restart the Manager, Maya, or Broker while the active Malkah workload remains gated.
-- [ ] Complete the standalone Maya bootstrap, install-folder chooser, Program Files write policy, and optional ComfyUI package decision before v0.0.4 release.
+- [x] Maya bootstrap, install-folder chooser, Program Files write policy, and optional Comfy Desktop package decision are implemented in source. First-install and Comfy installation remain live acceptance items, gated below.
 
 ## Broker-aware update implementation and offline verification - 2026-12-03
 
@@ -1258,3 +1258,12 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Rebuilt and ran all three native regression fixtures against the current source under `builds/validation/chat-stop-regressions-20261204T0322Z/`; the `NativeChatCancelReady` assertions and Chat HTTP fixtures passed. The fixture used its own ephemeral loopback port and disabled Credential Manager reads.
 - [ ] Current-source Windows Actions remains pending for this change.
 - [ ] Live Maya API/media cancellation acceptance remains gated until Daniel confirms Drakula's active Malkah task is finished.
+
+## Windows Actions build investigation — 2026-12-04
+
+- [x] Added Daniel's request to the active goal: investigate and fix the Windows x64 GitHub Actions build, then verify the hosted result.
+- [x] GitHub Actions run 7 (`47243232075`, commit `b39b504`) completed successfully in about 63 minutes. Manager/Worker and Broker both built as x64 without browser-runtime imports; all nine offline Broker smokes and all three Win-Manager native regression fixtures passed; the unsigned portable ZIP and installer were packaged and uploaded.
+- [x] Artifact `15801646291` (`MayaWinManager-windows-x64-b39b504cd413f29a99c70e0586893faa3c529fe3`) is 8,823,813 bytes with SHA-256 `134155bec45402cd5f03a50c979e187de41915eaff01f79b858cb93faef5298d`.
+- [x] The current Windows build did not fail. The earlier 45-minute workflow timeout had already been raised to 90 minutes in signed commit `9a2ce35`; run 7 completed inside the new limit. No additional compiler or source fix was needed.
+- [x] The existing build scripts buffer command output until each native build/test process exits, which explains the quiet gaps in Actions logs. The run did make progress and ended successfully, so no extra heartbeat code was added.
+- [x] Daniel's Windows Actions investigation request is addressed. Keep the original Broker goal active for its remaining UI, authenticated-download, live acceptance, and release gates.
