@@ -1432,3 +1432,56 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Checked the pinned stable-diffusion.cpp API contract: this Broker requests `output_format=webm`; upstream requires WebM encoder support and returns HTTP 400 without it. The media build already initializes upstream submodules, but had relied on their CMake defaults.
 - [x] Made `SD_WEBP=ON` and `SD_WEBM=ON` explicit in the native media build configuration, so CMake fails clearly if the encoder submodules are unavailable rather than silently building a server that cannot serve the Broker's requested video format.
 - [ ] Did not run the heavy CUDA media build or any model/media generation test. Live Maya/Broker and UI acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## v0.0.5 Windows install and host-readiness scope — 2026-12-05
+
+### Release sequence
+
+- [ ] Finish the current v0.0.4 Windows Actions run on `dev`; promote the verified v0.0.4 source to `main` only after it succeeds, then update both GitHub and Gitea `dev`/`main` refs. Keep every `builds/` path on `dev` only; `main` must not contain a `builds/` directory at all.
+- [ ] Keep all v0.0.5 implementation on `dev`; do not change the Maya engine/runtime during this work.
+
+### Install layout and Maya selection
+
+- [ ] Replace the checkout-specific default with a user-selectable Maya root. Default the Windows installer to `C:\Program Files\Maya` and place the Manager at `<MayaRoot>\MayaWinManager`; preserve an explicitly chosen install directory.
+- [ ] Let Win-Manager install Project Maya from its official repository into the chosen root and present the upstream-supported Maya distribution/model choices available at install time (for example Maya-S, Maya-S24, Maya-L only when the current upstream catalog actually provides them).
+- [ ] Keep Manager UI non-elevated. Design installation writes for protected roots explicitly: provision only necessary writable runtime/data subdirectories, explain privilege boundaries, and do not silently grant broad write access to the whole Program Files tree.
+- [ ] Keep Maya source, private Python environment, models, build scratch, Broker/media runtimes, caches, downloaded installers, and generated artifacts under the selected Maya root where supported. Identify OS-wide prerequisites that vendor installers require outside that root rather than pretending they can be relocated safely.
+
+### Hardware and dependency readiness
+
+- [ ] Add read-only host inventory and an advisory compatibility report covering Windows architecture/version, CPU, physical RAM, GPU(s), VRAM, driver, CUDA toolkit/compiler availability, free disk space, and selected Maya/model/quant requirements.
+- [ ] Reuse Project Maya's own `START-MAYA.bat --check` and release/model metadata where possible; distinguish engine distribution from model and quant selection, and label recommendations as estimates rather than guarantees.
+- [ ] Before installation, show the selected target, download/build footprint, available disk, external prerequisites, and required user actions. Fail before writes when hardware, space, network, or toolchain checks fail.
+- [ ] Provide guided install/check flows for Python and Maya's private `.venv`, compatible CUDA/toolchain, and optional Broker/media dependencies. Keep Python environments and media/model packages under the chosen root where supported. Treat NVIDIA drivers, Visual Studio Build Tools, and other system components as OS-level prerequisites with vendor-managed paths and a separate explicit confirmation step.
+- [ ] Keep ComfyUI/Comfy Desktop and other media packages optional. The current Broker backend uses native stable-diffusion.cpp; do not make an unrelated media UI a mandatory Maya dependency.
+
+### Upstream compatibility and signing
+
+- [ ] Keep the Manager's Maya-specific integration behind a small upstream adapter and derive supported releases/catalog entries from current upstream metadata; document any compatibility mapping and avoid hard-coding stale model names.
+- [ ] Before each upstream update, compare installer/check/catalog contracts and run offline compatibility checks; keep changes isolated from upstream Maya source.
+- [ ] SignPath Foundation assessment: this repository is MIT-licensed and public, satisfying the license gate. Before applying, verify the remaining published-project, active-maintenance, privacy/code-signing-policy, role separation/MFA, reproducible-build, and manual-approval requirements. Do not claim SignPath acceptance or signing until approved and working; do not submit an application in this task.
+
+### Acceptance for v0.0.5
+
+- [ ] Clean x64 installer defaults to `C:\Program Files\Maya`, allows a custom destination, and lays out Manager at `MayaWinManager` beneath that root.
+- [ ] Installer/setup preflight is read-only until the user confirms; reports exact blockers and estimated disk needs; supports install/update while Maya is either running or stopped without losing the prior run state.
+- [ ] Maya release/distribution selection and model/quant recommendation come from current upstream metadata plus measured host inventory; unsupported choices are clearly disabled with a reason.
+- [ ] Python/CUDA/compiler/media dependency actions are scoped, resumable, integrity-checked, and keep app-owned payloads inside the selected Maya root; system-wide changes are explicit and use vendor installers.
+- [ ] Offline tests cover path selection, path spaces, permissions, low-disk and missing-toolchain preflight, catalog refresh/failure, and install rollback. Hosted Windows x64 CI builds the installer and artifacts.
+- [ ] SignPath readiness checklist is complete before any public signing claim or application.
+
+### Known constraints to resolve during implementation
+
+- Program Files is protected. A non-elevated Manager cannot freely create/update its own engine files there; the installer must provision narrowly scoped write permissions or route only install/update operations through a verified elevated helper while keeping the Manager UI non-elevated.
+- NVIDIA driver and some compiler/toolkit installations are machine-wide/vendor-managed. Payload/cache placement can stay under Maya root, but a universal promise that every dependency's actual installation stays there is not technically reliable.
+- Maya upstream release names, model catalog and supported quant metadata must be rechecked when implementing; examples in the request are not assumed to be current offerings.
+
+### SignPath free OSS readiness findings — research only
+
+- [x] The repository uses MIT (OSI-approved), is public, documents its functionality, and already has a v0.0.3 release. Those project-level gates are met; v0.0.4 still needs its own release publication after Windows CI passes.
+- [x] Current release artifacts are our Manager, Worker, Broker, installer, documentation, and source. Maya is built locally from upstream source; Comfy Desktop is offered as a separately downloaded vendor installer, not bundled. The packaged source lists nlohmann/json under MIT and uses Windows system libraries.
+- [ ] The existing README `Code signing policy` describes the local self-signed certificate, not a SignPath Foundation policy. After acceptance, add SignPath's required wording, named team roles, and a privacy policy/statement to the project home and release pages; do not claim the Foundation certificate before approval.
+- [ ] Confirm MFA for GitHub and SignPath, define author/reviewer/approver responsibilities (including who manually approves each release), and confirm whether a one-maintainer project satisfies SignPath's role-separation expectations.
+- [ ] Tighten GitHub Actions for source-to-binary origin verification: pin third-party Actions by immutable commit, pin installer/toolchain inputs where possible, avoid unverified caches, and keep every build/release script reviewable in GitHub. Hosted GitHub runners and artifact upload are already in use.
+- [ ] Confirm how SignPath treats the statically linked MSVC runtime and document the prior Defender ML false positive before applying. Signing may improve publisher identity but cannot be promised to silence SmartScreen or Defender.
+- [x] No SignPath application or signing request has been submitted. Acceptance remains SignPath Foundation's decision; the Foundation certificate would name SignPath Foundation as publisher, not DanielMarius.

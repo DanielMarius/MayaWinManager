@@ -2,7 +2,7 @@
 
 Each section describes the user-facing changes in a tagged release and how to use them. The v0.0.1–v0.0.3 notes are reconstructed from signed tags and repository history.
 
-## [0.0.4] - Unreleased
+## [0.0.4] - 2026-12-05
 
 ### Added
 
