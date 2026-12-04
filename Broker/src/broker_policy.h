@@ -1,11 +1,22 @@
 #pragma once
 
+#include <stdexcept>
 #include <string_view>
 
 namespace maya_broker {
 
 constexpr bool DeepSeekSlotRetentionEnabled(std::string_view value) noexcept {
     return value == "1";
+}
+
+template <typename Profile>
+Profile BrokerProfileWithSlotRetention(Profile profile) {
+    if (!profile.is_object())
+        throw std::runtime_error("The selected Maya profile must be an object for Broker mode.");
+    if (profile.contains("env") && !profile["env"].is_object())
+        throw std::runtime_error("The selected Maya profile env must be an object for Broker mode.");
+    profile["env"]["MAYA_DS4_SLOT_KEEP"] = "1";
+    return profile;
 }
 
 // States are deliberately explicit: a Broker must never start a media runtime

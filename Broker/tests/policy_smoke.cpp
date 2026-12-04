@@ -20,11 +20,28 @@ int main() {
     using maya_broker::MediaRequest;
     using maya_broker::MediaShouldOffloadWeightsToCpu;
     using maya_broker::DeepSeekSlotRetentionEnabled;
+    using maya_broker::BrokerProfileWithSlotRetention;
 
     Require(DeepSeekSlotRetentionEnabled("1"), "DeepSeek disk-slot retention was not recognized as enabled.");
     Require(!DeepSeekSlotRetentionEnabled("0"), "A disabled DeepSeek disk-slot setting was treated as enabled.");
     Require(!DeepSeekSlotRetentionEnabled("true"), "A non-canonical DeepSeek disk-slot value was treated as enabled.");
     Require(!DeepSeekSlotRetentionEnabled(""), "An unset DeepSeek disk-slot value was treated as enabled.");
+
+    Json selectedProfile{{"name", "selected"}, {"env", {{"MAYA_DS4_SLOT_KEEP", "0"}, {"OTHER_SETTING", "preserve"}}}};
+    const Json brokerProfile = BrokerProfileWithSlotRetention(selectedProfile);
+    Require(selectedProfile["env"]["MAYA_DS4_SLOT_KEEP"] == "0",
+            "Preparing the Broker profile modified the selected Maya profile.");
+    Require(brokerProfile["env"]["MAYA_DS4_SLOT_KEEP"] == "1",
+            "The Broker profile did not enable DeepSeek disk-slot retention.");
+    Require(brokerProfile["env"]["OTHER_SETTING"] == "preserve",
+            "Preparing the Broker profile discarded an unrelated environment setting.");
+    const Json profileWithoutEnvironment = BrokerProfileWithSlotRetention(Json{{"name", "selected"}});
+    Require(profileWithoutEnvironment["env"]["MAYA_DS4_SLOT_KEEP"] == "1",
+            "The Broker profile did not create its own env section when absent.");
+    bool malformedEnvironmentRejected = false;
+    try { (void)BrokerProfileWithSlotRetention(Json{{"env", "invalid"}}); }
+    catch (const std::runtime_error&) { malformedEnvironmentRejected = true; }
+    Require(malformedEnvironmentRejected, "A malformed Maya profile env section was accepted.");
 
     MediaRequest imageRequest;
     imageRequest.mode = "image";

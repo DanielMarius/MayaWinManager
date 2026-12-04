@@ -1282,3 +1282,10 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Read the user-authorized token from `C:\Users\Daniel\Documents\HF.txt` inside a hidden PowerShell job and call the Hugging Face identity endpoint. The token was not printed, copied to Credential Manager, or added to source.
 - [x] Hugging Face accepted the token. The authenticated owner catalog returned 275 entries, including 19 with safetensors metadata; the owner query returned no private or gated repositories.
 - [ ] This does not verify Win-Manager's Credential Manager account flow or access to third-party private/gated repositories. No model files were transferred, and model/media testing remains gated until Daniel confirms the active Malkah API task is finished.
+
+## Broker-only DeepSeek slot retention — 2026-12-04
+
+- [x] Broker now adds `MAYA_DS4_SLOT_KEEP=1` to its generated private Maya profile, leaving the selected on-disk Maya profile unchanged. Broker mode reports that disk-slot retention is not an in-memory KV snapshot; direct API clients still own replay of their request history.
+- [x] Added offline assertions that Broker profile preparation preserves the source and unrelated environment values, creates a private `env` object when absent, and rejects malformed `env` data.
+- [x] Built an isolated native x64 Broker candidate and passed the PE architecture/browser-runtime checks. All nine existing offline Broker smoke targets passed under `builds/validation/slot-retention-smokes-20261204T051657Z/`.
+- [ ] Maya was not restarted and no model/media request was run. End-to-end continuation through the active Malkah API workflow remains gated until Daniel confirms that work is finished.

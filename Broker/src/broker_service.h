@@ -203,7 +203,7 @@ private:
         throw std::runtime_error("No unused path was available for Maya's Broker MCP config.");
     }
 
-    fs::path EnsureBrokerProfile() const {
+    fs::path EnsureBrokerProfile() {
         std::ifstream source(profile_, std::ios::binary);
         if (!source) throw std::runtime_error("The selected Maya profile could not be copied for Broker mode.");
         std::string original((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
@@ -212,6 +212,9 @@ private:
         auto profileData = Json::parse(original, nullptr, false);
         if (!profileData.is_object())
             throw std::runtime_error("The selected Maya profile is not a valid JSON object.");
+        profileData = BrokerProfileWithSlotRetention(std::move(profileData));
+        slotRetentionEnabled_ = DeepSeekSlotRetentionEnabled(
+            profileData["env"]["MAYA_DS4_SLOT_KEEP"].get<std::string>());
         Json mcp = profileData.value("mcp", Json::object());
         if (!mcp.is_object()) throw std::runtime_error("The selected profile's MCP settings must be a JSON object.");
         double timeoutSeconds = BrokerMcpTimeoutSeconds;
@@ -367,13 +370,13 @@ private:
             }
 
             SetState(State::starting_maya);
+            const auto mcpConfig = EnsureMcpConfig();
+            const auto brokerProfile = EnsureBrokerProfile();
             // Maya initializes its MCP child during startup. Bind the public
             // endpoint first so the stdio bridge can answer tools/list while
             // Maya loads its private engine and model.
             server_.Start(config_.host, config_.port, [this](HttpRequest&& r) { return Handle(std::move(r)); }, 4);
             privatePort_ = ChoosePrivatePort();
-            const auto mcpConfig = EnsureMcpConfig();
-            const auto brokerProfile = EnsureBrokerProfile();
             privateRuntime_ = std::make_unique<MayaRuntime>(mayaRoot_, privatePort_, brokerProfile, L"127.0.0.1", mcpConfig);
             privateRuntime_->Start();
             const ULONGLONG deadline = GetTickCount64() + 15 * 60 * 1000;
@@ -486,7 +489,7 @@ private:
     HttpResponse StatusResponse() const {
         const auto current = state_.load();
         const std::string sessionContinuity = slotRetentionEnabled_
-            ? "MAYA_DS4_SLOT_KEEP=1 is enabled for this profile. DeepSeek may restore matching conversation slots from disk after a Maya reload; this is not a snapshot of the active in-memory KV. External API clients must still retain and replay the same prompt and tool history."
+            ? "MAYA_DS4_SLOT_KEEP=1 is enabled in the Broker-only profile. DeepSeek may restore matching conversation slots from disk after a Maya reload; this is not a snapshot of the active in-memory KV. Maya's MCP loop keeps the current tool request history; external API clients must retain and replay their own history."
             : "MAYA_DS4_SLOT_KEEP=1 is not enabled for this profile. Maya rebuilds conversation state from replayed prompts after a reload. External API clients must retain and replay their own history.";
         return JsonResponse(200, Json{{"service", "Maya Win-Manager Broker"}, {"state", StateName(current)},
             {"version", "0.0.1"}, {"model", Utf8(config_.model)}, {"profile", Utf8(profile_.filename().wstring())},
