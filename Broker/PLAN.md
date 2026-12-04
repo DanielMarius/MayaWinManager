@@ -1256,14 +1256,22 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] The Stop path now leaves cancellation unsent until a real job ID exists, and the request worker exits before opening a stream if Stop arrived during local preparation.
 - [x] Rebuilt the patched Manager/Worker as a non-production x64 candidate under `builds/validation/chat-stop-fix-20261204T0115Z/`; compilation and PE architecture/browser-runtime checks passed. Production files were not replaced.
 - [x] Rebuilt and ran all three native regression fixtures against the current source under `builds/validation/chat-stop-regressions-20261204T0322Z/`; the `NativeChatCancelReady` assertions and Chat HTTP fixtures passed. The fixture used its own ephemeral loopback port and disabled Credential Manager reads.
-- [ ] Current-source Windows Actions remains pending for this change.
+- [x] GitHub Actions run 7 (`47243232075`, commit `b39b504`) passed the current-source Windows build, offline Broker smokes, native regression fixtures, and packaging.
 - [ ] Live Maya API/media cancellation acceptance remains gated until Daniel confirms Drakula's active Malkah task is finished.
+
+## Thought disclosure scroll-jump follow-up — 2026-12-04
+
+- [x] Disable Rich Edit redraw before selecting the thought section for replacement, so its automatic caret scroll cannot visibly move the transcript before the saved scroll position is restored.
+- [ ] Rebuild and run native regression checks. Visual confirmation remains pending; do not restart Maya or the Manager while the active Malkah workload is not released.
 
 ## Windows Actions build investigation — 2026-12-04
 
 - [x] Added Daniel's request to the active goal: investigate and fix the Windows x64 GitHub Actions build, then verify the hosted result.
 - [x] GitHub Actions run 7 (`47243232075`, commit `b39b504`) completed successfully in about 63 minutes. Manager/Worker and Broker both built as x64 without browser-runtime imports; all nine offline Broker smokes and all three Win-Manager native regression fixtures passed; the unsigned portable ZIP and installer were packaged and uploaded.
 - [x] Artifact `15801646291` (`MayaWinManager-windows-x64-b39b504cd413f29a99c70e0586893faa3c529fe3`) is 8,823,813 bytes with SHA-256 `134155bec45402cd5f03a50c979e187de41915eaff01f79b858cb93faef5298d`.
-- [x] The current Windows build did not fail. The earlier 45-minute workflow timeout had already been raised to 90 minutes in signed commit `9a2ce35`; run 7 completed inside the new limit. No additional compiler or source fix was needed.
+- [x] Runs 1 (`47183301243`) and 2 (`47187284184`) both compiled Manager/Worker and passed the PE checks, then failed because the workflow tested `$LASTEXITCODE` after invoking `build.ps1`. That variable was stale because the PowerShell build script had already handled its native child-process exit code and returned successfully.
+- [x] Signed commit `d9b5a9c` fixed the false failure by removing those stale `$LASTEXITCODE` checks and setting `$ErrorActionPreference = 'Stop'` in the PowerShell build steps. Run 3 (`47188186392`) then passed; expanded runs 5, 6, and 7 also passed.
+- [x] Run 4 was canceled at the earlier timeout ceiling. Signed commit `9a2ce35` raised the job limit from 45 to 90 minutes; run 7 completed the full native, Broker, regression, packaging, and upload workflow in about 63 minutes.
+- [x] Run 8 (`47252294565`, commit `1722552`) completed successfully on 2026-12-04: Manager/Worker build, Broker build, all nine offline Broker smokes, all three native regression fixtures, packaging, and artifact upload passed. Artifact `15805054817` is 8,823,613 bytes. This run validates the committed tree; the local thought-scroll change below still needs its own hosted build.
 - [x] The existing build scripts buffer command output until each native build/test process exits, which explains the quiet gaps in Actions logs. The run did make progress and ended successfully, so no extra heartbeat code was added.
 - [x] Daniel's Windows Actions investigation request is addressed. Keep the original Broker goal active for its remaining UI, authenticated-download, live acceptance, and release gates.

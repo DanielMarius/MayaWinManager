@@ -3248,8 +3248,9 @@ bool UpdateThoughtSectionInPlace(const NativeThoughtLink &link, bool expand)
     CHARRANGE selection{};
     SendMessageW(g_transcript, EM_EXGETSEL, 0, (LPARAM)&selection);
     CHARRANGE replaced{oldStart, oldEnd};
-    SendMessageW(g_transcript, EM_EXSETSEL, 0, (LPARAM)&replaced);
+    // Hide Rich Edit's automatic caret scroll while selecting a distant thought section.
     SendMessageW(g_transcript, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(g_transcript, EM_EXSETSEL, 0, (LPARAM)&replaced);
 
     const auto replaceTextAndGetEnd = [](const wchar_t *text) {
         SendMessageW(g_transcript, EM_REPLACESEL, FALSE, (LPARAM)text);
