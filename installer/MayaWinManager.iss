@@ -47,8 +47,12 @@ Source: "{#BrokerBuildDir}\MayaBroker.exe"; DestDir: "{app}\builds\Broker"; Flag
 Source: "{#RepoRoot}\VERSION"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoRoot}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+#if FileExists(RepoRoot + "\CHANGELOG.md")
 Source: "{#RepoRoot}\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
+#endif
+#if FileExists(RepoRoot + "\REQUIREMENTS.md")
 Source: "{#RepoRoot}\REQUIREMENTS.md"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 Source: "{#RepoRoot}\build.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoRoot}\src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#RepoRoot}\Broker\build.ps1"; DestDir: "{app}\Broker"; Flags: ignoreversion

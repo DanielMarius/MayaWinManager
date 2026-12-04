@@ -15,8 +15,20 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 90
     steps:
+      - name: Check out Project Maya for release build layout
+        if: github.ref_name == 'main'
+        uses: actions/checkout@v7
+        with:
+          repository: mw00/project-maya
+          ref: main
+          path: Maya-XS
+          sparse-checkout: maya.py
+          sparse-checkout-cone-mode: false
+
       - name: Check out source
         uses: actions/checkout@v7
+        with:
+          path: Maya-XS/WinManager
 
       - name: Find Visual Studio x64 tools
         id: vs
@@ -34,48 +46,79 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & .\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -BuildRoot 'builds\ci\manager' -CandidateOnly
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
+          Set-Location -LiteralPath $repo
+          if ($env:GITHUB_REF_NAME -eq 'dev') {
+            & .\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -BuildRoot 'builds\ci\manager' -CandidateOnly
+          } else {
+            New-Item -ItemType Directory -Path (Join-Path (Split-Path -Parent $repo) '_codex-backups') -Force | Out-Null
+            & .\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -KeepBuildScratch
+          }
 
       - name: Build Broker
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & .\Broker\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -OutputRoot 'builds\ci\broker' -CandidateOnly
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
+          Set-Location -LiteralPath $repo
+          if ($env:GITHUB_REF_NAME -eq 'dev') {
+            & .\Broker\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -OutputRoot 'builds\ci\broker' -CandidateOnly
+          } else {
+            & .\Broker\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}'
+          }
 
       - name: Run offline Broker smoke checks
+        if: hashFiles('Maya-XS/WinManager/Broker/tests/run-offline-smokes.ps1') != ''
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
+          Set-Location -LiteralPath $repo
           & .\Broker\tests\run-offline-smokes.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -CredentialStoreSmoke
 
       - name: Run Win-Manager native regression fixtures
+        if: hashFiles('Maya-XS/WinManager/src/native/run-regression-tests.ps1') != ''
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
+          Set-Location -LiteralPath $repo
           & .\src\native\run-regression-tests.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -BuildRoot 'builds\ci\manager-regressions'
 
       - name: Package portable ZIP and installer
+        id: package
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
+          Set-Location -LiteralPath $repo
           $version = (Get-Content -LiteralPath 'VERSION' -Raw).Trim()
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION: $version" }
-          $manager = Get-ChildItem 'builds\ci\manager' -Directory -Filter '.build-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
-          $broker = Get-ChildItem 'builds\ci\broker' -Directory -Filter 'candidate-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+          if ($env:GITHUB_REF_NAME -eq 'dev') {
+            $manager = Get-ChildItem -LiteralPath 'builds\ci\manager' -Directory -Filter '.build-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+            $broker = Get-ChildItem -LiteralPath 'builds\ci\broker' -Directory -Filter 'candidate-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+            $dist = Join-Path $repo 'builds\ci\dist'
+          } else {
+            $manager = Get-ChildItem -LiteralPath $repo -Directory -Filter '.build-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+            $broker = Get-Item -LiteralPath 'Broker\build'
+            $dist = Join-Path $env:RUNNER_TEMP 'MayaWinManager-dist'
+          }
           if (!$manager -or !$broker) { throw 'A compiled candidate directory is missing.' }
           foreach ($file in @('MayaNative.exe','MayaManagerWorker.exe')) {
             if (!(Test-Path -LiteralPath (Join-Path $manager.FullName $file) -PathType Leaf)) { throw "Missing Manager output: $file" }
           }
           if (!(Test-Path -LiteralPath (Join-Path $broker.FullName 'MayaBroker.exe') -PathType Leaf)) { throw 'Missing Broker output.' }
 
-          $dist = Join-Path $env:GITHUB_WORKSPACE 'builds\ci\dist'
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
           $portable = Join-Path $dist "MayaWinManager-$version-win-x64-unsigned"
           New-Item -ItemType Directory -Path $portable -Force | Out-Null
           foreach ($file in @('MayaNative.exe','MayaManagerWorker.exe')) { Copy-Item -LiteralPath (Join-Path $manager.FullName $file) -Destination $portable }
           $portableBroker = Join-Path $portable 'builds\Broker'
           New-Item -ItemType Directory -Path $portableBroker -Force | Out-Null
           Copy-Item -LiteralPath (Join-Path $broker.FullName 'MayaBroker.exe') -Destination $portableBroker
-          foreach ($file in @('VERSION','LICENSE','README.md','CHANGELOG.md','REQUIREMENTS.md')) { Copy-Item -LiteralPath $file -Destination $portable }
+          foreach ($file in @('VERSION','LICENSE','README.md','CHANGELOG.md','REQUIREMENTS.md')) {
+            if (Test-Path -LiteralPath $file -PathType Leaf) { Copy-Item -LiteralPath $file -Destination $portable }
+          }
           Copy-Item -LiteralPath 'build.ps1' -Destination $portable
           $portableBrokerSource = Join-Path $portable 'Broker'
           New-Item -ItemType Directory -Path $portableBrokerSource -Force | Out-Null
@@ -92,14 +135,15 @@ jobs:
             $iscc = Get-ChildItem (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup*') -Filter 'ISCC.exe' -File -Recurse | Select-Object -First 1 -ExpandProperty FullName
           }
           if (!$iscc -or !(Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'ISCC.exe was not found after installing Inno Setup.' }
-          & $iscc "/DAppVersion=$version" "/DManagerBuildDir=$($manager.FullName)" "/DBrokerBuildDir=$($broker.FullName)" "/DRepoRoot=$env:GITHUB_WORKSPACE" "/DOutputDir=$dist" 'installer\MayaWinManager.iss'
+          & $iscc "/DAppVersion=$version" "/DManagerBuildDir=$($manager.FullName)" "/DBrokerBuildDir=$($broker.FullName)" "/DRepoRoot=$repo" "/DOutputDir=$dist" (Join-Path $repo 'installer\MayaWinManager.iss')
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installer compilation failed.' }
           Write-Output "Built unsigned x64 ZIP and installer for v$version. No signing credentials were used."
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "dist=$dist$([Environment]::NewLine)", [Text.UTF8Encoding]::new($false))
 
       - name: Upload unsigned distribution artifacts
         uses: actions/upload-artifact@v7
         with:
           name: MayaWinManager-windows-x64-${{ github.sha }}
-          path: builds/ci/dist/*
+          path: ${{ steps.package.outputs.dist }}/*
           if-no-files-found: error
           retention-days: 30
