@@ -307,6 +307,13 @@ try {
         throw "Fresh-install preflight did not report ready without launching setup: $($freshReady.Stdout) $($freshReady.Stderr)"
     }
     Write-Output 'PASS Worker fresh-install check: ready preflight does not launch START-MAYA.bat.'
+    $hardwareReport = [string]$freshReady.Result.dependency_report
+    if ($hardwareReport -notmatch 'GPU inventory \(DXGI\):' -or
+        $hardwareReport -notmatch 'dedicated VRAM capacity' -or
+        $hardwareReport -notmatch 'total capacity, not currently free VRAM') {
+        throw "Fresh-install preflight omitted bounded DXGI GPU capacity details: $hardwareReport"
+    }
+    Write-Output 'PASS Worker fresh-install hardware report: DXGI reports dedicated/shared capacity without claiming free VRAM or CUDA capability.'
 
     if ($InstallWorkerPath) {
         $previousPath = $env:PATH

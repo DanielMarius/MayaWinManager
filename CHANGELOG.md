@@ -2,6 +2,12 @@
 
 Each section describes the user-facing changes in a tagged release and how to use them. The v0.0.1–v0.0.3 notes are reconstructed from signed tags and repository history.
 
+## [0.0.5] - In development
+
+### Added
+
+- Fresh-install hardware preflight now reports DXGI-enumerated hardware GPU adapters with dedicated VRAM and shared-memory capacity. It clearly distinguishes capacity from free VRAM and leaves CUDA compatibility to Maya's dependency check.
+
 ## [0.0.4] - 2026-12-05
 
 ### Added

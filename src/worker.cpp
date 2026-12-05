@@ -7,7 +7,9 @@
 #include "native/broker_update_policy.h"
 #include "comfy_package.h"
 #include "maya_bootstrap.h"
+#include <dxgi.h>
 #include <winhttp.h>
+#include <wrl/client.h>
 #include <iostream>
 #include <thread>
 #include <chrono>
@@ -17,6 +19,7 @@
 #include <fstream>
 #include <iterator>
 #include <cctype>
+#pragma comment(lib, "dxgi.lib")
 #ifdef MAYA_WORKER_INSTALL_LAUNCH_TEST
 extern "C" HINSTANCE WINAPI MayaWorkerInstallLaunchTestShellExecute(HWND, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, INT);
 #define MAYA_WORKER_INSTALL_SHELL_EXECUTE MayaWorkerInstallLaunchTestShellExecute
@@ -214,6 +217,29 @@ bool RunCheck(const std::filesystem::path& root,const std::filesystem::path& pyt
     if(timeout) output="Dependency check timed out after 2 minutes.\n"+output;
     return !timeout && exitCode==0 && output.find("This PC can run Maya.")!=std::string::npos;
 }
+struct MayaHostGpuAdapter {
+    std::string name;
+    ULONGLONG dedicatedMemory;
+    ULONGLONG sharedMemory;
+};
+std::vector<MayaHostGpuAdapter> MayaHostGpuAdapters() {
+    std::vector<MayaHostGpuAdapter> adapters;
+    Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return adapters;
+    for (UINT index=0; index<32; ++index) {
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+        const HRESULT enumerated=factory->EnumAdapters1(index,&adapter);
+        if (enumerated==DXGI_ERROR_NOT_FOUND) break;
+        if (FAILED(enumerated) || !adapter) continue;
+        DXGI_ADAPTER_DESC1 description{};
+        if (FAILED(adapter->GetDesc1(&description)) || (description.Flags&DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
+        auto name=Utf8(description.Description);
+        if (!name.empty()) adapters.push_back({std::move(name),
+            static_cast<ULONGLONG>(description.DedicatedVideoMemory),
+            static_cast<ULONGLONG>(description.SharedSystemMemory)});
+    }
+    return adapters;
+}
 std::string MayaHostHardwareReport(const std::filesystem::path& root) {
     constexpr ULONGLONG gib=1024ULL*1024ULL*1024ULL;
     auto formatGiB=[=](ULONGLONG bytes) {
@@ -241,6 +267,20 @@ std::string MayaHostHardwareReport(const std::filesystem::path& root) {
         report+="Install volume: "+formatGiB(available.QuadPart)+" available\r\n";
     else report+="Install volume: free space could not be read\r\n";
 
+    report+="GPU inventory (DXGI):\r\n";
+    const auto gpuAdapters=MayaHostGpuAdapters();
+    if(gpuAdapters.empty()) {
+        report+="  Dedicated VRAM capacity unavailable (DXGI could not enumerate a hardware adapter).\r\n";
+    } else {
+        const auto shown=std::min<size_t>(gpuAdapters.size(),6);
+        for(size_t i=0;i<shown;++i) {
+            const auto& gpu=gpuAdapters[i];
+            report+="  "+gpu.name+": "+formatGiB(gpu.dedicatedMemory)+" dedicated VRAM capacity, "+
+                formatGiB(gpu.sharedMemory)+" shared system memory capacity\r\n";
+        }
+        if(gpuAdapters.size()>shown) report+="  and "+std::to_string(gpuAdapters.size()-shown)+" more GPU adapters\r\n";
+    }
+
     std::vector<std::string> adapters;
     for(DWORD index=0;index<16;++index) {
         DISPLAY_DEVICEW device{}; device.cb=sizeof(device);
@@ -260,7 +300,7 @@ std::string MayaHostHardwareReport(const std::filesystem::path& root) {
         if(adapters.size()>shown) report+="; and "+std::to_string(adapters.size()-shown)+" more";
         report+="\r\n";
     }
-    report+="Adapter names do not report GPU compute capability or VRAM; Maya's own dependency check remains the install gate.\r\n";
+    report+="DXGI memory values are total capacity, not currently free VRAM; compute capability and CUDA/compiler compatibility are not inferred. Maya's own dependency check remains the install gate.\r\n";
     return report;
 }
 std::string FreshCheck(const std::filesystem::path& root) {

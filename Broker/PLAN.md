@@ -1446,8 +1446,14 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 
 ### Release sequence
 
-- [ ] Finish the current v0.0.4 Windows Actions run on `dev`; promote the verified v0.0.4 source to `main` only after it succeeds, then update both GitHub and Gitea `dev`/`main` refs. Keep every `builds/` path on `dev` only; `main` must not contain a `builds/` directory at all.
+- [x] v0.0.4 source promotion is complete: signed `dev` commit `0df9d9e` and signed `main` merge `a295eda` are on GitHub and Gitea; Windows Actions runs 31 and 32 passed; `main` has no tracked `builds/` directory.
+- [ ] Publish the v0.0.4 GitHub release page and assets. The previous release-write attempt was automatically rejected; do not bypass that review. The CI artifacts are available separately.
+- [x] The Windows workflow filters by relevant source, build, installer, version, license, and workflow paths, so docs-only commits do not consume Actions minutes.
 - [ ] Keep all v0.0.5 implementation on `dev`; do not change the Maya engine/runtime during this work.
+
+### v0.0.5 progress
+
+- [x] Fresh-install preflight now enumerates hardware GPU adapters through DXGI and reports dedicated VRAM and shared-memory capacity. An isolated Worker fixture verifies the wording and its limits: these are total capacities, not currently free VRAM, and do not establish CUDA compatibility. Maya's dependency check remains authoritative.
 
 ### Install layout and Maya selection
 
