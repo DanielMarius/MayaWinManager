@@ -14,6 +14,8 @@
 namespace maya_video
 {
 constexpr UINT_PTR TIMER_ID = 1;
+constexpr UINT WM_MAYA_VIDEO_START = WM_APP + 0x351;
+constexpr UINT WM_MAYA_VIDEO_EVENT = WM_APP + 0x352;
 constexpr int ID_PLAY = 4101;
 constexpr int ID_SEEK = 4102;
 constexpr int ID_VOLUME = 4103;
@@ -50,7 +52,7 @@ inline void UpdateControls(State *state);
 
 struct PlayerCallback final : IMFPMediaPlayerCallback
 {
-    explicit PlayerCallback(State *value) : state(value) {}
+    explicit PlayerCallback(HWND window) : target(window) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **object) override
     {
         if (!object) return E_POINTER;
@@ -72,25 +74,14 @@ struct PlayerCallback final : IMFPMediaPlayerCallback
     }
     void STDMETHODCALLTYPE OnMediaPlayerEvent(MFP_EVENT_HEADER *event) override
     {
-        if (!state || !state->status || !IsWindow(state->status) || !event) return;
-        if (FAILED(event->hrEvent))
-        {
-            wchar_t message[96]{};
-            swprintf_s(message, L"Video playback failed (0x%08X).", static_cast<unsigned int>(event->hrEvent));
-            SetWindowTextW(state->status, message);
-            return;
-        }
-        if (event->eEventType == MFP_EVENT_TYPE_ERROR)
-        {
-            SetWindowTextW(state->status, L"Video playback failed.");
-            return;
-        }
-        if (const auto *message = MayaVideoEventStatus(event->eEventType))
-            SetWindowTextW(state->status, message);
-        UpdateControls(state);
+        if (!target || !event) return;
+        // MFPlay may invoke this callback on its own thread. Keep all State and
+        // HWND access on the player window's UI thread.
+        PostMessageW(target, WM_MAYA_VIDEO_EVENT, static_cast<WPARAM>(event->eEventType),
+                     static_cast<LPARAM>(event->hrEvent));
     }
 
-    State *state = nullptr;
+    HWND target = nullptr;
     volatile LONG references = 1;
 };
 
@@ -135,14 +126,16 @@ inline void UpdateControls(State *state)
         }
         if (state->duration > 0 && !state->seeking)
         {
-            SendMessageW(state->seek, TBM_SETPOS, TRUE,
-                         MayaVideoSeekSlider(state->duration, ticks, SEEK_MAX));
-            SetWindowTextW(state->time,
-                           (TimeText(ticks) + L" / " + TimeText(state->duration)).c_str());
+            if (state->seek)
+                SendMessageW(state->seek, TBM_SETPOS, TRUE,
+                             MayaVideoSeekSlider(state->duration, ticks, SEEK_MAX));
+            if (state->time)
+                SetWindowTextW(state->time,
+                               (TimeText(ticks) + L" / " + TimeText(state->duration)).c_str());
         }
     }
     MFP_MEDIAPLAYER_STATE playback = MFP_MEDIAPLAYER_STATE_EMPTY;
-    if (SUCCEEDED(state->player->GetState(&playback)))
+    if (state->play && SUCCEEDED(state->player->GetState(&playback)))
         SetWindowTextW(state->play, playback == MFP_MEDIAPLAYER_STATE_PLAYING ? L"Pause" : L"Play");
 }
 
@@ -256,11 +249,21 @@ inline LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPA
             return -1;
         SendMessageW(state->seek, TBM_SETRANGE, TRUE, MAKELONG(0, SEEK_MAX));
         SendMessageW(state->volume, TBM_SETRANGE, TRUE, MAKELONG(0, 100));
+        SetWindowTextW(state->status, L"Starting video player…");
+        RECT client{};
+        GetClientRect(window, &client);
+        Layout(state, client.right, client.bottom);
+        if (!PostMessageW(window, WM_MAYA_VIDEO_START, 0, 0)) return -1;
+        return 0;
+    }
+    case WM_MAYA_VIDEO_START:
+    {
+        if (!state || !state->status || state->player || state->mediaFoundationStarted) return 0;
         HRESULT hr = MFStartup(MF_VERSION);
         if (SUCCEEDED(hr))
         {
             state->mediaFoundationStarted = true;
-            state->callback = new (std::nothrow) PlayerCallback(state);
+            state->callback = new (std::nothrow) PlayerCallback(state->window);
             hr = state->callback
                 ? MFPCreateMediaPlayer(state->path.c_str(), TRUE, 0, state->callback, state->surface, &state->player)
                 : E_OUTOFMEMORY;
@@ -268,16 +271,39 @@ inline LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPA
         if (SUCCEEDED(hr) && state->player)
         {
             float volume = 1.0f;
-            state->player->GetVolume(&volume);
-            SendMessageW(state->volume, TBM_SETPOS, TRUE, static_cast<LPARAM>(volume * 100.0f));
+            if (SUCCEEDED(state->player->GetVolume(&volume)) && state->volume)
+                SendMessageW(state->volume, TBM_SETPOS, TRUE, static_cast<LPARAM>(volume * 100.0f));
             SetWindowTextW(state->status, L"Loading video…");
             SetTimer(window, TIMER_ID, 250, nullptr);
         }
         else
-            SetWindowTextW(state->status, L"Could not open this video.");
-        RECT client{};
-        GetClientRect(window, &client);
-        Layout(state, client.right, client.bottom);
+        {
+            wchar_t message[96]{};
+            swprintf_s(message, L"Could not open this video (0x%08X).", static_cast<unsigned int>(hr));
+            SetWindowTextW(state->status, message);
+        }
+        return 0;
+    }
+    case WM_MAYA_VIDEO_EVENT:
+    {
+        if (!state || !state->status) return 0;
+        const HRESULT eventResult = static_cast<HRESULT>(lParam);
+        if (FAILED(eventResult))
+        {
+            wchar_t message[96]{};
+            swprintf_s(message, L"Video playback failed (0x%08X).", static_cast<unsigned int>(eventResult));
+            SetWindowTextW(state->status, message);
+            return 0;
+        }
+        const auto eventType = static_cast<MFP_EVENT_TYPE>(wParam);
+        if (eventType == MFP_EVENT_TYPE_ERROR)
+        {
+            SetWindowTextW(state->status, L"Video playback failed.");
+            return 0;
+        }
+        if (const auto *message = MayaVideoEventStatus(eventType))
+            SetWindowTextW(state->status, message);
+        UpdateControls(state);
         return 0;
     }
     case WM_GETMINMAXINFO:

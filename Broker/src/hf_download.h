@@ -1,7 +1,8 @@
 #pragma once
 
+#include "hf_asset_policy.h"
 #include "hf_catalog.h"
-#include <wincrypt.h>
+#include "hf_integrity.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -33,11 +34,10 @@ public:
     Json DownloadSelectedFile(const std::filesystem::path& managerRoot, const std::wstring& accountId,
                               const std::string& repository, const std::string& revision,
                               const std::string& repositoryPath, const std::string& category) const {
-        static const std::vector<std::string> supportedCategories{
-            "checkpoints", "diffusion_models", "text_encoders", "vae", "vae_approx", "loras",
-            "controlnet", "ipadapter", "clip_vision", "motion_modules", "photomaker", "tokenizers", "pulid"};
-        if (std::find(supportedCategories.begin(), supportedCategories.end(), category) == supportedCategories.end())
+        if (!HubAssetCategorySupported(category))
             throw std::runtime_error("Choose a supported model-file category before downloading.");
+        if (!HubAssetFileSupported(category, repositoryPath))
+            throw std::runtime_error("The selected Hugging Face file extension is not supported for this media category.");
         const auto listing = HfCatalogClient().ListTree(accountId, repository, revision);
         const auto commit = listing.value("revision_commit", std::string());
         if (!ValidCommit(commit))
@@ -48,12 +48,21 @@ public:
         for (const auto& file : listing["files"])
             if (file.is_object() && file.value("path", std::string()) == repositoryPath) { selected = &file; break; }
         if (!selected) throw std::runtime_error("The selected path is not in the pinned Hugging Face catalog.");
-        if (!selected->contains("size_bytes") || !(*selected)["size_bytes"].is_number_integer() ||
-            !selected->contains("sha256") || !(*selected)["sha256"].is_string())
-            throw std::runtime_error("The selected Hub file has no verifiable size and SHA-256 metadata.");
+        if (!selected->contains("size_bytes") || !(*selected)["size_bytes"].is_number_integer())
+            throw std::runtime_error("The selected Hub file has no usable size metadata.");
         const auto size = (*selected)["size_bytes"].get<uint64_t>();
-        const auto sha256 = (*selected)["sha256"].get<std::string>();
-        ValidateFileSelection(repository, commit, repositoryPath, size, sha256);
+        if (selected->contains("is_lfs") && !(*selected)["is_lfs"].is_boolean())
+            throw std::runtime_error("Hugging Face returned malformed LFS file metadata.");
+        const bool isLfs = selected->value("is_lfs", false);
+        if (selected->contains("sha256") && !(*selected)["sha256"].is_string())
+            throw std::runtime_error("Hugging Face returned malformed LFS SHA-256 metadata.");
+        if (selected->contains("oid") && !(*selected)["oid"].is_string())
+            throw std::runtime_error("Hugging Face returned malformed Git object metadata.");
+        const auto integrity = SelectHubFileIntegrity(isLfs, selected->contains("sha256"),
+            selected->value("sha256", std::string()), selected->value("oid", std::string()));
+        if (selected->contains("lfs_size_bytes") && HubMetadataFileSize((*selected)["lfs_size_bytes"]) != size)
+            throw std::runtime_error("Hugging Face returned conflicting file and LFS sizes.");
+        ValidateFileSelection(repository, commit, repositoryPath, size);
 
         auto relative = std::filesystem::path(Wide(category)) / RepositoryDirectory(repository);
         relative /= L"rev-" + Wide(commit.substr(0, 16));
@@ -63,21 +72,36 @@ public:
         const auto partialPath = std::filesystem::path(finalPath.wstring() + L".partial");
         const auto statePath = std::filesystem::path(finalPath.wstring() + L".partial.json");
         const auto manifestPath = std::filesystem::path(finalPath.wstring() + L".download.json");
+        const auto result = [&](const char* status) {
+            Json value{{"status", status}, {"repository", repository}, {"category", category},
+                       {"revision", commit}, {"path", Utf8(finalPath.wstring())}, {"size_bytes", size},
+                       {"integrity", Json{{"algorithm", integrity.algorithm}}}};
+            if (!integrity.expected.empty()) value["integrity"]["expected"] = integrity.expected;
+            if (integrity.algorithm == "sha256") value["sha256"] = integrity.expected;
+            else value["sha256"] = nullptr;
+            return value;
+        };
 
-        EnsureDirectories(assetRoot, finalPath.parent_path());
+        EnsureDirectories(managerRoot, assetRoot, finalPath.parent_path());
         if (std::filesystem::exists(finalPath)) {
             if (IsReparsePoint(finalPath)) throw std::runtime_error("The selected asset path is a reparse point.");
-            if (std::filesystem::file_size(finalPath) != size || HashFile(finalPath) != Lower(sha256))
+            if (integrity.algorithm == "size-only")
+                throw std::runtime_error("The Hub supplied no content digest, so an existing file cannot be verified; it was left unchanged.");
+            if (!HubFileMatches(finalPath, size, integrity))
                 throw std::runtime_error("A different file already exists at the selected asset path; it was not overwritten.");
-            return Json{{"status", "already_present"}, {"repository", repository}, {"category", category}, {"revision", commit},
-                        {"path", Utf8(finalPath.wstring())}, {"size_bytes", size}, {"sha256", Lower(sha256)}};
+            return result("already_present");
         }
         if (std::filesystem::exists(manifestPath))
             throw std::runtime_error("A download manifest exists without its asset file; the path was left unchanged.");
 
         uint64_t offset = 0;
-        const auto state = Json{{"schema", 1}, {"repository", repository}, {"category", category}, {"revision_commit", commit},
-                                {"repository_path", repositoryPath}, {"size_bytes", size}, {"sha256", Lower(sha256)}};
+        Json state{{"schema", 1}, {"repository", repository}, {"category", category}, {"revision_commit", commit},
+                   {"repository_path", repositoryPath}, {"size_bytes", size},
+                   {"sha256", integrity.algorithm == "sha256" ? Json(integrity.expected) : Json(nullptr)}};
+        if (integrity.algorithm != "sha256") {
+            state["integrity_algorithm"] = integrity.algorithm;
+            state["expected_digest"] = integrity.expected.empty() ? Json(nullptr) : Json(integrity.expected);
+        }
         if (std::filesystem::exists(partialPath) || std::filesystem::exists(statePath)) {
             if (!std::filesystem::exists(statePath) || IsReparsePoint(statePath))
                 throw std::runtime_error("An incomplete Hub download is missing its matching state file; it was preserved.");
@@ -89,10 +113,10 @@ public:
             offset = std::filesystem::file_size(partialPath);
             if (offset > size) throw std::runtime_error("The partial file is larger than the selected Hub asset.");
             if (offset == size) {
-                if (HashFile(partialPath) != Lower(sha256)) throw std::runtime_error("The complete partial file failed SHA-256 verification; it was preserved.");
+                if (!HubFileMatches(partialPath, size, integrity))
+                    throw std::runtime_error("The complete partial file failed Hub metadata verification; it was preserved.");
                 Promote(partialPath, finalPath, statePath, manifestPath);
-                return Json{{"status", "downloaded"}, {"repository", repository}, {"category", category}, {"revision", commit},
-                            {"path", Utf8(finalPath.wstring())}, {"size_bytes", size}, {"sha256", Lower(sha256)}};
+                return result("downloaded");
             }
         } else {
             WriteMetadataNew(statePath, state);
@@ -108,46 +132,58 @@ public:
         std::string resource = "/" + EncodeRepo(repository) + "/resolve/" + EncodeSegment(commit) + "/" + EncodePath(repositoryPath) + "?download=true";
         auto hubResponse = OpenGet(L"huggingface.co", Wide(resource), secret.Get(), offset);
         std::unique_ptr<HfDownloadResponse> response;
-        std::wstring redirect;
         if (hubResponse->status >= 300 && hubResponse->status < 400) {
-            redirect = QueryHeader(hubResponse->request, L"Location");
-            if (redirect.empty()) throw std::runtime_error("Hugging Face returned a redirect without a download URL.");
-        } else {
-            response = std::move(hubResponse);
-        }
-        if (!redirect.empty()) {
-            auto url = ParseTrustedRedirect(redirect);
+            SecretText redirect(QueryHeader(hubResponse->request, L"Location"));
+            if (redirect.Empty()) throw std::runtime_error("Hugging Face returned a redirect without a download URL.");
+            auto url = ParseTrustedRedirect(redirect.Get(), L"huggingface.co");
+            redirect.Clear();
+            // Drop the authenticated redirect response before a large storage transfer.
+            hubResponse.reset();
+            bool sendToken = !secret.Empty() && IsHfTokenOriginHost(url.host);
+            const std::wstring noToken;
+            SecretText urlPath(std::move(url.path));
             for (int redirects = 0; redirects < 5; ++redirects) {
-                auto next = OpenGet(url.host, url.path, {}, offset);
+                auto next = OpenGet(url.host, urlPath.Get(), sendToken ? secret.Get() : noToken, offset);
+                urlPath.Clear();
                 if (next->status >= 300 && next->status < 400) {
-                    const auto location = QueryHeader(next->request, L"Location");
-                    if (location.empty()) throw std::runtime_error("Hugging Face storage returned an invalid redirect.");
-                    url = ParseTrustedRedirect(location);
+                    SecretText location(QueryHeader(next->request, L"Location"));
+                    if (location.Empty()) throw std::runtime_error("Hugging Face storage returned an invalid redirect.");
+                    auto nextUrl = ParseTrustedRedirect(location.Get(), url.host);
+                    location.Clear();
+                    sendToken = sendToken && IsHfTokenOriginHost(url.host) &&
+                                IsHfTokenOriginHost(nextUrl.host);
+                    url.host = std::move(nextUrl.host);
+                    urlPath = SecretText(std::move(nextUrl.path));
                     continue;
                 }
                 response = std::move(next);
                 break;
             }
+        } else {
+            response = std::move(hubResponse);
         }
         if (!response) throw std::runtime_error("Hugging Face returned too many storage redirects.");
         if (response->status == 401 || response->status == 403)
-            throw std::runtime_error("Hugging Face denied this file. Check the selected account token and repository access.");
+            throw std::runtime_error(secret.Empty()
+                ? "Hugging Face requires an account token for this private or gated file."
+                : "Hugging Face denied this file. Check the selected account token and repository access.");
         if (offset == 0 && response->status != 200 && response->status != 206)
             throw std::runtime_error("Hugging Face file download failed (HTTP " + std::to_string(response->status) + ").");
         if (offset > 0 && response->status != 206)
             throw std::runtime_error("The Hub server did not honor the byte-range resume; the partial file was preserved.");
         const auto contentRange = QueryHeader(response->request, L"Content-Range");
-        if (response->status == 206 && !ContentRangeStartsAt(contentRange, offset))
+        if (response->status == 206 && !HubContentRangeMatches(contentRange, offset, size))
             throw std::runtime_error("The Hub server returned a mismatched byte range; the partial file was preserved.");
 
+        // The redirected storage request no longer needs the source token while its body streams.
+        secret.Clear();
         AppendResponse(response->request, partialPath, offset, size);
         if (std::filesystem::file_size(partialPath) != size)
             throw std::runtime_error("The Hub connection ended before the expected file size; the partial file is resumable.");
-        if (HashFile(partialPath) != Lower(sha256))
-            throw std::runtime_error("Downloaded file failed SHA-256 verification; the partial file was preserved.");
+        if (!HubFileMatches(partialPath, size, integrity))
+            throw std::runtime_error("Downloaded file failed Hub metadata verification; the partial file was preserved.");
         Promote(partialPath, finalPath, statePath, manifestPath);
-        return Json{{"status", "downloaded"}, {"repository", repository}, {"category", category}, {"revision", commit},
-                    {"path", Utf8(finalPath.wstring())}, {"size_bytes", size}, {"sha256", Lower(sha256)}};
+        return result("downloaded");
     }
 
 private:
@@ -156,17 +192,11 @@ private:
             std::all_of(commit.begin(), commit.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
     }
 
-    static std::string Lower(std::string value) {
-        std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return value;
-    }
-
     static void ValidateFileSelection(const std::string& repository, const std::string& commit,
-                                      const std::string& path, uint64_t size, const std::string& sha256) {
+                                      const std::string& path, uint64_t size) {
         if (repository.find('/') == std::string::npos || !ValidCommit(commit) ||
-            path.empty() || path.size() > 2048 || size == 0 || size > 100ULL * 1024 * 1024 * 1024 ||
-            sha256.size() != 64 || !std::all_of(sha256.begin(), sha256.end(), [](unsigned char c) { return std::isxdigit(c) != 0; }))
-            throw std::runtime_error("The selected Hub file is missing a valid pinned path, size or SHA-256.");
+            path.empty() || path.size() > 2048 || size == 0 || size > 100ULL * 1024 * 1024 * 1024)
+            throw std::runtime_error("The selected Hub file is missing a valid pinned path or size.");
     }
 
     static bool IsWindowsDeviceName(std::wstring value) {
@@ -254,12 +284,27 @@ private:
         DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
         if (!WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy)))
             throw std::runtime_error("Cannot disable automatic redirects for the Hugging Face download.");
-        std::wstring headers = L"Accept: application/octet-stream\r\nUser-Agent: Maya-Win-Manager-Broker/0.0.1\r\n";
-        if (!token.empty()) headers += L"Authorization: Bearer " + token + L"\r\n";
-        if (offset) headers += L"Range: bytes=" + std::to_wstring(offset) + L"-\r\n";
-        SecretText secureHeaders(std::move(headers));
-        if (!WinHttpAddRequestHeaders(request, secureHeaders.Get().c_str(), static_cast<DWORD>(secureHeaders.Get().size()), WINHTTP_ADDREQ_FLAG_ADD) ||
-            !WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+        static constexpr std::wstring_view baseHeaders = L"Accept: application/octet-stream\r\nUser-Agent: Maya-Win-Manager-Broker/0.0.1\r\n";
+        static constexpr std::wstring_view authorizationPrefix = L"Authorization: Bearer ";
+        SecretText secureHeaders;
+        secureHeaders.Reserve(baseHeaders.size() + token.size() + 64);
+        secureHeaders.Append(baseHeaders);
+        if (!token.empty()) {
+            secureHeaders.Append(authorizationPrefix);
+            secureHeaders.Append(token);
+            secureHeaders.Append(L"\r\n");
+        }
+        if (offset) {
+            secureHeaders.Append(L"Range: bytes=");
+            secureHeaders.Append(std::to_wstring(offset));
+            secureHeaders.Append(L"-\r\n");
+        }
+        const BOOL addedHeaders = WinHttpAddRequestHeaders(request, secureHeaders.Get().c_str(),
+            static_cast<DWORD>(secureHeaders.Get().size()), WINHTTP_ADDREQ_FLAG_ADD);
+        const BOOL requestSent = addedHeaders &&
+            WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
+        secureHeaders.Clear();
+        if (!requestSent ||
             !WinHttpReceiveResponse(request, nullptr))
             throw std::runtime_error("The Hugging Face download request failed before returning a response.");
         DWORD status = 0, bytes = sizeof(status);
@@ -279,7 +324,17 @@ private:
         return value;
     }
 
-    static HfUrl ParseTrustedRedirect(const std::wstring& location) {
+    static HfUrl ParseTrustedRedirect(const std::wstring& location, const std::wstring& baseHost) {
+        if (location.empty() || location.size() > 16384 ||
+            std::any_of(location.begin(), location.end(), [](wchar_t c) {
+                return c == L'\\' || c == L'\r' || c == L'\n' || c < 0x20;
+            }))
+            throw std::runtime_error("Hugging Face returned an unsafe download redirect.");
+        if (location.front() == L'/') {
+            if (location.size() < 2 || location[1] == L'/' || location.find(L'#') != std::wstring::npos)
+                throw std::runtime_error("Hugging Face returned an unsafe relative download redirect.");
+            return {baseHost, location};
+        }
         URL_COMPONENTS components{};
         components.dwStructSize = sizeof(components);
         components.dwSchemeLength = components.dwHostNameLength = -1;
@@ -300,13 +355,9 @@ private:
             throw std::runtime_error("Hugging Face redirected the file outside its trusted HTTPS storage domains.");
         std::wstring path(components.lpszUrlPath, components.dwUrlPathLength);
         if (components.dwExtraInfoLength) path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
-        if (path.empty() || path.front() != L'/') throw std::runtime_error("Hugging Face returned an invalid download URL.");
+        if (path.empty() || path.front() != L'/' || path.find(L'#') != std::wstring::npos)
+            throw std::runtime_error("Hugging Face returned an invalid download URL.");
         return {host, path};
-    }
-
-    static bool ContentRangeStartsAt(const std::wstring& value, uint64_t offset) {
-        const auto expected = L"bytes " + std::to_wstring(offset) + L"-";
-        return value.rfind(expected, 0) == 0;
     }
 
     static void AppendResponse(HINTERNET request, const std::filesystem::path& path,
@@ -323,16 +374,16 @@ private:
             if (!SetFilePointerEx(file, position, nullptr, FILE_BEGIN)) { CloseHandle(file); throw std::runtime_error("The partial asset could not be resumed safely."); }
         }
         uint64_t written = offset;
-        char buffer[1024 * 1024];
+        std::vector<char> buffer(256 * 1024);
         DWORD count = 0;
         try {
             while (true) {
-                if (!WinHttpReadData(request, buffer, sizeof(buffer), &count))
+                if (!WinHttpReadData(request, buffer.data(), static_cast<DWORD>(buffer.size()), &count))
                     throw std::runtime_error("The Hub connection stopped while reading the selected file.");
                 if (!count) break;
                 if (written + count > expectedSize) throw std::runtime_error("Hugging Face sent more bytes than its catalog advertised.");
                 DWORD sent = 0;
-                if (!WriteFile(file, buffer, count, &sent, nullptr) || sent != count)
+                if (!WriteFile(file, buffer.data(), count, &sent, nullptr) || sent != count)
                     throw std::runtime_error("Windows could not write the selected Hub file completely.");
                 written += count;
             }
@@ -344,22 +395,47 @@ private:
         CloseHandle(file);
     }
 
-    static void EnsureDirectories(const std::filesystem::path& root, const std::filesystem::path& leaf) {
-        std::error_code error;
-        std::filesystem::create_directories(root, error);
-        if (error || !std::filesystem::is_directory(root) || IsReparsePoint(root))
-            throw std::runtime_error("The Broker asset root could not be created safely.");
-        auto current = root;
-        const auto relative = leaf.lexically_relative(root);
-        if (relative.empty() || relative.native().rfind(L"..", 0) == 0)
-            throw std::runtime_error("The selected Hub file would leave the Broker asset root.");
-        for (const auto& part : relative) {
-            current /= part;
-            if (!CreateDirectoryW(current.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
-                throw std::runtime_error("The Broker could not create the selected asset directory.");
-            if (!std::filesystem::is_directory(current) || IsReparsePoint(current))
-                throw std::runtime_error("The selected asset directory contains a reparse point.");
-        }
+    static void EnsureDirectories(const std::filesystem::path& managerRoot,
+                                  const std::filesystem::path& root,
+                                  const std::filesystem::path& leaf) {
+        const auto manager = managerRoot.lexically_normal();
+        const auto normalizedRoot = root.lexically_normal();
+        const auto rootRelative = normalizedRoot.lexically_relative(manager);
+        if (rootRelative.empty() || rootRelative.is_absolute() || rootRelative.native().rfind(L"..", 0) == 0)
+            throw std::runtime_error("The Broker asset root is outside the Win-Manager directory.");
+
+        const DWORD managerAttributes = GetFileAttributesW(manager.c_str());
+        if (managerAttributes == INVALID_FILE_ATTRIBUTES || !(managerAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+            (managerAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            throw std::runtime_error("The Win-Manager directory is missing or redirected through a reparse point.");
+
+        const auto ensureBelow = [](const std::filesystem::path& base,
+                                    const std::filesystem::path& target) {
+            const auto normalizedBase = base.lexically_normal();
+            const auto relative = target.lexically_normal().lexically_relative(normalizedBase);
+            if (relative.empty() || relative.is_absolute() || relative.native().rfind(L"..", 0) == 0)
+                throw std::runtime_error("The selected Hub file would leave the Broker asset root.");
+            auto current = normalizedBase;
+            for (const auto& part : relative) {
+                if (part.empty() || part == L"." || part == L"..")
+                    throw std::runtime_error("The selected Hub file contains an unsafe directory path.");
+                current /= part;
+                DWORD attributes = GetFileAttributesW(current.c_str());
+                if (attributes == INVALID_FILE_ATTRIBUTES) {
+                    if (!CreateDirectoryW(current.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
+                        throw std::runtime_error("The Broker could not create the selected asset directory.");
+                    attributes = GetFileAttributesW(current.c_str());
+                }
+                if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) ||
+                    (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+                    throw std::runtime_error("A Broker asset path component is missing, not a directory, or a reparse point.");
+            }
+        };
+
+        // Create one component at a time and inspect it before descending. This rejects
+        // a junction/symlink in Broker or assets before it can redirect a Hub download.
+        ensureBelow(manager, normalizedRoot);
+        ensureBelow(normalizedRoot, leaf);
     }
 
     static bool IsReparsePoint(const std::filesystem::path& path) {
@@ -385,40 +461,6 @@ private:
         const bool ok = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) && written == text.size() && FlushFileBuffers(file);
         CloseHandle(file);
         if (!ok) throw std::runtime_error("The Broker could not save Hub download metadata.");
-    }
-
-    static std::string HashFile(const std::filesystem::path& path) {
-        HCRYPTPROV provider{};
-        HCRYPTHASH hash{};
-        if (!CryptAcquireContextW(&provider, nullptr, nullptr, PROV_RSA_AES, CRYPT_VERIFYCONTEXT))
-            throw std::runtime_error("Windows could not initialize the Hub file hash.");
-        if (!CryptCreateHash(provider, CALG_SHA_256, 0, 0, &hash)) {
-            CryptReleaseContext(provider, 0);
-            throw std::runtime_error("Windows could not create the Hub file hash.");
-        }
-        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-        if (file == INVALID_HANDLE_VALUE) { CryptDestroyHash(hash); CryptReleaseContext(provider, 0); throw std::runtime_error("The Broker could not read the selected asset for verification."); }
-        BYTE buffer[1024 * 1024];
-        DWORD count = 0;
-        bool ok = true;
-        while (true) {
-            if (!ReadFile(file, buffer, sizeof(buffer), &count, nullptr)) { ok = false; break; }
-            if (!count) break;
-            if (!CryptHashData(hash, buffer, count, 0)) { ok = false; break; }
-        }
-        BYTE digest[32]{};
-        DWORD digestBytes = sizeof(digest);
-        const bool finished = ok && CryptGetHashParam(hash, HP_HASHVAL, digest, &digestBytes, 0) && digestBytes == 32;
-        CloseHandle(file);
-        CryptDestroyHash(hash);
-        CryptReleaseContext(provider, 0);
-        if (!finished) throw std::runtime_error("The selected asset SHA-256 could not be verified.");
-        static constexpr char hex[] = "0123456789abcdef";
-        std::string output;
-        output.reserve(64);
-        for (BYTE byte : digest) { output.push_back(hex[byte >> 4]); output.push_back(hex[byte & 15]); }
-        SecureZeroMemory(digest, sizeof(digest));
-        return output;
     }
 
     static void Promote(const std::filesystem::path& partial, const std::filesystem::path& final,

@@ -28,6 +28,7 @@
 #include "model_leftover.h"
 #include "model_details.h"
 #include "model_catalog.h"
+#include "model_profile_discovery.h"
 #include "model_switch_result.h"
 #include "model_switch_watch.h"
 #include "thought_display.h"
@@ -35,6 +36,8 @@
 #include "savings_price.h"
 #include "about_report.h"
 #include "broker_process.h"
+#include "broker_mode_toggle.h"
+#include "../../Broker/src/hf_asset_policy.h"
 #include "keyboard_shortcuts.h"
 #include "native_combo_box.h"
 #include "native_edit_text.h"
@@ -58,12 +61,16 @@
 #include "context_warning.h"
 #include "theme_policy.h"
 #include "update_preflight.h"
+#include "maya_install_ui.h"
 #include "update_watch.h"
 #include "turbo_native.h"
 #include "windows_startup_policy.h"
 #include "list_refresh.h"
 #include "status_card.h"
 #include "support_link.h"
+#include "page_scroll_policy.h"
+#include "monitor_window_geometry.h"
+#include "sidebar_layout.h"
 #include "manager_title.h"
 #include "accessible_button.h"
 #include <algorithm>
@@ -97,6 +104,7 @@ namespace fs = std::filesystem;
 
 fs::path FindMayaRoot(fs::path candidate)
 {
+    const auto managerDirectory = candidate;
     for (int depth = 0; depth < 16; ++depth) {
         if (fs::is_regular_file(candidate / L"maya.py") &&
             fs::is_directory(candidate / L"serve" / L"web")) return candidate;
@@ -104,7 +112,11 @@ fs::path FindMayaRoot(fs::path candidate)
         if (parent.empty() || parent == candidate) break;
         candidate = parent;
     }
-    return {};
+    if (managerDirectory.filename() == L"WinManager" &&
+        fs::is_regular_file(managerDirectory / L"MayaNative.exe") &&
+        fs::is_regular_file(managerDirectory / L"MayaManagerWorker.exe"))
+        return managerDirectory.parent_path();
+    return NativeDefaultMayaInstallPath();
 }
 
 using Clock = std::chrono::steady_clock;
@@ -138,12 +150,16 @@ constexpr wchar_t NativeMayaComaintainerGithubUrl[] = L"https://github.com/needm
 constexpr UINT NativeHeaderLayerId = 9015;
 constexpr UINT NativeApiAddressId = 9016;
 constexpr UINT NativeBrokerEngineTabId = 9320, NativeBrokerHubTabId = 9321, NativeBrokerGalleryTabId = 9322,
+               NativeBrokerPackagesTabId = 9329,
                NativeBrokerPreflightId = 9323, NativeBrokerEnableId = 9324, NativeBrokerDisableId = 9325,
                NativeBrokerRefreshId = 9326, NativeBrokerEndpointCopyId = 9327, NativeBrokerKeyCopyId = 9328,
+               NativeBrokerComfyCheckId = 9341, NativeBrokerComfyInstallId = 9342,
+               NativeBrokerStartModeCtrlId = 9339, NativeBrokerSwitchId = 9340,
                NativeBrokerAccountAddId = 9330,
                NativeBrokerAccountRemoveId = 9331, NativeBrokerTreeId = 9332, NativeBrokerDownloadId = 9333,
                NativeBrokerRootAddId = 9334, NativeBrokerRootRemoveId = 9335, NativeBrokerGalleryRefreshId = 9336,
-               NativeBrokerGalleryOpenId = 9337, NativeBrokerGalleryAttachId = 9338;
+               NativeBrokerGalleryOpenId = 9337, NativeBrokerGalleryAttachId = 9338,
+               NativeBrokerRepositoriesId = 9343;
 constexpr UINT NativeBrokerAccountListCtrlId = 9360, NativeBrokerAccountNameCtrlId = 9361,
                NativeBrokerTokenCtrlId = 9362, NativeBrokerRepositoryCtrlId = 9363,
                NativeBrokerRevisionCtrlId = 9364, NativeBrokerTreeCtrlId = 9365,
@@ -158,13 +174,19 @@ constexpr BrokerAssetCategory BrokerAssetCategories[] = {
     {L"PhotoMaker", "photomaker"}, {L"Tokenizer", "tokenizers"}, {L"PuLID weights", "pulid"}
 };
 constexpr UINT NativeCompactToggleId = 219, NativeTrayOpenId = 224, NativeTrayCompactId = 225,
-               NativeTrayExitId = 226, NativeTrayMessageId = WM_APP + 20, NativeRestartTimerId = 14;
+               NativeTrayExitId = 226, NativeTrayMessageId = WM_APP + 20, NativeRestartTimerId = 14,
+               NativeBrokerSwitchAnimationTimerId = 15;
 constexpr int NativeCompactClientWidth = 900, NativeCompactClientHeight = 154;
+constexpr int NativeManagerMinClientWidth = 960, NativeManagerMinClientHeight = 600;
+constexpr int NativeBrokerActiveButtonMinimumWidth = 144;
+constexpr int NativeScrollablePageMinimumBodyHeight = 650;
+constexpr int NativeLayoutReferenceTop = NativePageHeaderBottom, NativeLayoutReferenceBottom = 736, NativeLayoutBottomMargin = 12;
 constexpr DWORD NativeThemedDropdownStyle = CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
 static_assert(752 + 120 + 28 == NativeCompactClientWidth);
 static_assert(ATTACHMENT_OPEN_BASE + 30000 <= ATTACHMENT_REMOVE_BASE &&
               ATTACHMENT_REMOVE_BASE + 30000 == ATTACHMENT_REMOVE_ALL);
-constexpr UINT WM_DONE = WM_APP + 10, WM_STREAM = WM_APP + 11, WM_LIVE_METRICS = WM_APP + 12;
+constexpr UINT WM_DONE = WM_APP + 10, WM_STREAM = WM_APP + 11, WM_LIVE_METRICS = WM_APP + 12,
+               WM_CHAT_CANCEL_FAILED = WM_APP + 13;
 enum Page
 {
     CHAT,
@@ -216,7 +238,8 @@ enum Job
     J_BUDGET_SAVE,
     J_TOKENS,
     J_REPORT,
-    J_BROKER
+    J_BROKER,
+    J_COMFY_PACKAGE
 };
 struct Message
 {
@@ -249,7 +272,7 @@ struct Chat
     std::vector<Message> messages;
     bool thinkingPicked = false;
 };
-struct Folder
+struct ChatFolder
 {
     std::wstring id, name;
     bool collapsed = false;
@@ -258,6 +281,8 @@ struct Folder
 std::wstring W(const std::string &s);
 void SetText(HWND h, const std::wstring &s);
 void SetTextPreservingEditView(HWND h, const std::wstring &s);
+void FitRestoredWindowToMonitor(HWND window, HMONITOR preferredMonitor = nullptr);
+NativeWindowRect NativeManagerWorkRect(NativeWindowRect work) noexcept;
 
 bool ChatTitleIsAuto(const Chat &chat)
 {
@@ -337,7 +362,10 @@ bool g_sharedDefaultsSavePending = false;
 bool g_mcpLoadAttempted = false;
 std::atomic_bool g_mcpPollInFlight = false;
 bool g_sidebarOpen = true;
+bool g_settingsMenuExpanded = false;
 bool g_deferLayoutRedraw = false;
+bool g_brokerStartWithBroker = false, g_layoutPlacementActive = false;
+int g_layoutScalePermille = 1000, g_lastLayoutScalePermille = 1000;
 int SidebarWidth() noexcept { return g_sidebarOpen ? 240 : 72; }
 int SidebarContentLeft() noexcept { return g_sidebarOpen ? 264 : 96; }
 bool g_compactMode = false, g_minimizeToTray = false, g_trayIconAdded = false, g_fullWindowPlacementValid = false;
@@ -345,6 +373,7 @@ WINDOWPLACEMENT g_fullWindowPlacement{sizeof(WINDOWPLACEMENT)};
 UINT g_taskbarCreatedMessage = 0;
 ULONGLONG g_restartStartedAt = 0;
 std::wstring g_profile = L"maya-ds4-abliterated.json", g_userData, g_chatDir;
+std::vector<std::wstring> g_profileOptions;
 std::wstring g_startupQuestion;
 std::string g_defaultSystem;
 std::string g_savedModelId;
@@ -358,7 +387,22 @@ bool g_turboRequestOn = false, g_turboRestartWatching = false, g_turboRestartDow
 Json g_sharedRequest = nullptr;
 std::set<std::string> g_expandedThoughts;
 std::set<std::string> g_collapsedThoughts;
-std::vector<std::pair<CHARRANGE, std::string>> g_thoughtLinks;
+std::string g_lastThoughtLinkActionKey;
+std::uint32_t g_lastThoughtLinkActionTime = 0;
+bool g_hasLastThoughtLinkAction = false;
+struct NativeThoughtLink
+{
+    CHARRANGE range{};
+    CHARRANGE section{};
+    std::string key;
+    size_t messageIndex = 0;
+    bool expanded = false;
+    bool live = false;
+};
+bool BrokerModeSwitchTransitionActive() noexcept;
+void RefreshBrokerSwitchAnimation();
+bool UpdateThoughtSectionInPlace(const NativeThoughtLink &link, bool expand);
+std::vector<NativeThoughtLink> g_thoughtLinks;
 std::set<std::string> g_expandedTools;
 std::vector<std::pair<CHARRANGE, std::string>> g_toolLinks;
 std::vector<std::pair<CHARRANGE, std::wstring>> g_markdownLinks;
@@ -394,7 +438,7 @@ NativeLiveThoughtState g_liveThought;
 std::vector<NativeMessageRange> g_userMessageRanges, g_assistantMessageRanges;
 fs::path g_root, g_worker;
 std::unique_ptr<MayaHttp> g_api;
-    HWND g_headerLayer{}, g_nav[10]{}, g_sidebarToggle{}, g_navTooltip{}, g_savedLine{}, g_profileBox{}, g_start{}, g_stop{}, g_restart{}, g_update{}, g_compactToggle{}, g_status{}, g_detail{}, g_chatList{},
+HWND g_headerLayer{}, g_nav[10]{}, g_sidebarToggle{}, g_navTooltip{}, g_buttonTooltip{}, g_savedLine{}, g_profileBox{}, g_start{}, g_stop{}, g_restart{}, g_update{}, g_compactToggle{}, g_status{}, g_detail{}, g_chatList{},
     g_modelSidebar{}, g_supportSidebar{}, g_supportAbout{},
     g_chatSearch{}, g_newChat{}, g_folderMenu{}, g_undoDelete{}, g_turboButton{}, g_transcript{}, g_input{}, g_send{}, g_attach{}, g_attachmentMenu{}, g_reason{}, g_reasonValue{}, g_ablate{}, g_stopAnswer{},
     g_greeting{}, g_greetingModel{}, g_chatModelMenu{}, g_ideas[4]{},
@@ -424,19 +468,29 @@ std::unique_ptr<MayaHttp> g_api;
     g_mayaVersionLink{}, g_releaseNotes{}, g_winManagerReleaseLink{},
     g_savings{}, g_savingsRefresh{}, g_savingsReset{}, g_priceModels{}, g_priceInput{}, g_priceCached{},
     g_priceOutput{}, g_pricePeak{}, g_priceSave{}, g_priceCancel{}, g_priceDefault{}, g_priceLabels[5]{};
-HWND g_brokerTabs[3]{}, g_brokerState{}, g_brokerDetails{}, g_brokerEndpoint{}, g_brokerPreflight{}, g_brokerEnable{},
+HWND g_brokerTabs[4]{}, g_brokerState{}, g_brokerDetails{}, g_brokerEndpoint{}, g_brokerStartModeLabel{},
+    g_brokerStartMode{}, g_brokerSwitch{}, g_brokerStartModeHint{}, g_brokerPreflight{}, g_brokerEnable{},
     g_brokerDisable{}, g_brokerRefresh{}, g_brokerEndpointCopy{}, g_brokerKeyCopy{}, g_brokerAccountList{}, g_brokerAccountName{},
-    g_brokerToken{}, g_brokerAccountAdd{}, g_brokerAccountRemove{}, g_brokerRepository{}, g_brokerRevision{}, g_brokerCategory{}, g_brokerBrowse{},
+    g_brokerToken{}, g_brokerAccountAdd{}, g_brokerAccountRemove{}, g_brokerRepository{}, g_brokerRevision{}, g_brokerCategory{}, g_brokerBrowse{}, g_brokerMyRepos{},
     g_brokerTree{}, g_brokerDownload{}, g_brokerRootPath{}, g_brokerRoots{}, g_brokerRootAdd{}, g_brokerRootRemove{},
-    g_brokerGallery{}, g_brokerGalleryDetails{}, g_brokerGalleryRefresh{}, g_brokerGalleryOpen{}, g_brokerGalleryAttach{};
+    g_brokerGallery{}, g_brokerGalleryDetails{}, g_brokerGalleryRefresh{}, g_brokerGalleryOpen{}, g_brokerGalleryAttach{},
+    g_brokerPackageStatus{}, g_brokerPackageDetails{}, g_brokerComfyCheck{}, g_brokerComfyInstall{};
 HWND g_monitorGpuButtons[16]{};
 HWND g_hoverButton{};
+std::vector<std::unique_ptr<wchar_t[]>> g_buttonTooltipText;
 Json g_savingsData = Json::object();
 Json g_priceRequest = Json::object();
 Json g_brokerData = Json::object(), g_brokerRequest = Json::object();
-std::vector<Json> g_brokerAccounts, g_brokerFiles, g_brokerRootValues, g_brokerArtifacts;
+Json g_comfyPackageData = Json::object();
+std::vector<Json> g_brokerAccounts, g_brokerFiles, g_brokerRepositories, g_brokerRootValues, g_brokerArtifacts;
 std::unique_ptr<Image> g_brokerPreviewImage;
 std::string g_brokerOperation;
+bool g_brokerSwitchPendingAfterMetrics = false;
+bool g_brokerModeSwitchDeferred = false;
+bool g_brokerModeSwitchOperation = false, g_brokerModeSwitchTargetBroker = false;
+bool g_brokerSwitchPendingAfterStatus = false;
+bool g_brokerSwitchAnimationRunning = false;
+bool g_brokerTreeShowsRepositories = false;
 std::wstring g_brokerPreviewPath;
 int g_brokerTab = 0, g_brokerSelectedArtifact = -1;
 bool g_brokerSnapshotLoaded = false;
@@ -451,20 +505,16 @@ int g_modelSheetTab = 0;
 bool g_modelSheetOpen = false, g_modelSheetPlanPreview = false;
 std::string g_updateSummaryText;
 std::string g_latestReleaseNotesText =
-    "Latest release · v1.1.73\r\n"
-    "• Inkling 2 Mini now supports 8 GB NVIDIA cards, V100 and RTX 20 GPUs, plus AMD on Linux.\r\n"
-    "• Optional drafting measures whether the official drafter is faster on this PC; accepted answers stay identical.\r\n"
-    "• The looped-layer gate step is faster.\r\n"
-    "• DeepSeek now preserves the configured VRAM reserve for the whole run.\r\n"
-    "• Hy4-Flash uses safe host-memory transfers when two-GPU direct copies are unsafe.";
+    "Maya release notes are loaded from the latest official release when you check for updates.\r\n"
+    "Use Full release notes to open the current Project Maya release page.";
 std::wstring g_mayaReleaseUrl;
-std::wstring g_updateNotesUrl = L"https://github.com/mw00/project-maya/releases/tag/v1.1.73";
+std::wstring g_updateNotesUrl = L"https://github.com/mw00/project-maya/releases/latest";
 std::string g_updateTarget;
 Json g_updateCheckResult = Json::object();
 bool g_updateAvailable = false, g_updateWatching = false, g_updateDown = false,
      g_updateRecovering = false, g_updateRecoveryAttempted = false, g_updateChecked = false,
      g_updateCheckInFlight = false, g_updateInstallVisible = false, g_updateCanInstall = false,
-     g_updateFreshInstall = false, g_updateStartAfterCheck = false,
+     g_updateFreshInstall = false, g_updateBootstrapInstall = false, g_updateStartAfterCheck = false,
      g_updateAutoStartAfterCheck = false;
 int g_aboutUpdateCardHeight = 220;
 std::string g_leftoverPath;
@@ -487,15 +537,15 @@ bool g_refreshModelsWhenIdle = false, g_chatModelMenuOpen = false, g_chatModelMe
      g_allRequests = false, g_aboutLogVisible = false,
      g_aboutCopyRequested = false, g_aboutReportRequest = false;
 bool g_monitorVramHitFresh = false;
-HFONT g_font{}, g_bold{}, g_brandFont{}, g_small{}, g_mono{};
+HFONT g_font{}, g_bold{}, g_brandFont{}, g_small{}, g_sidebarModelFont{}, g_mono{};
     HICON g_mayaIconLarge{}, g_mayaIconSmall{}, g_deepseekIcon{};
-    HFONT g_sidebarIconFont{};
+HFONT g_sidebarIconFont{}, g_sidebarIconCompactFont{};
 HBRUSH g_bgBrush{}, g_sideBrush{}, g_cardBrush{}, g_fieldBrush{};
 std::wstring g_monitorCellText;
 constexpr const wchar_t *SidebarNavLabels[10] = {L"Chat", L"Monitor", L"Models", L"Settings", L"Savings",
-    L"Chat defaults", L"Connect your tools", L"Data", L"Broker", L"About and updates"};
+    L"Chat defaults", L"Connect your tools", L"About and updates", L"Data", L"Broker"};
 constexpr const wchar_t *SidebarNavGlyphs[10] = {L"\xE8BD", L"\xE770", L"\xE8AB", L"\xE713", L"\xE8C7",
-    L"\xE734", L"\xE71B", L"\xE946", L"\xE7C3", L"\xE768"};
+    L"\xE734", L"\xE71B", L"\xE768", L"\xE946", L"\xE7C3"};
 void DrawThemedCombo(HWND h, HDC dc)
 {
     RECT client{};
@@ -668,7 +718,7 @@ struct PendingChatDelete
     ULONGLONG expiresAt = 0;
 };
 std::vector<PendingChatDelete> g_pendingChatDeletes;
-std::vector<Folder> g_folders;
+std::vector<ChatFolder> g_folders;
 std::vector<VisibleChatRow> g_visibleChats;
  int g_chat = -1, g_modelSel = -1, g_catalogSel = -1, g_editMessage = -1;
 std::vector<int> g_catalogRowToModel;
@@ -679,6 +729,7 @@ std::wstring g_contextMeterChatId;
 int g_monitorGpuOpen = -1, g_monitorGpuSelected = -1;
 int g_monitorScrollY = 0;
 int g_catalogScrollY = 0, g_pageScrollLimit = 0;
+int g_otherPageScrollY = 0, g_otherPageScrollLimit = 0;
 bool g_pageScrollDragging = false;
 int g_pageScrollDragOffset = 0;
 std::string g_monitorGpuOpenKey;
@@ -692,17 +743,52 @@ std::wstring g_modelActionError;
 Json g_health = Json::object(), g_metrics = Json::object(), g_modelData = Json::object(),
      g_catalogData = Json::object(), g_contextData = Json::object(), g_modelLiveContext = Json::object(),
      g_settingsData = Json::object();
+int NativeProfileComboIndex(const std::wstring& profile)
+{
+    const auto found = std::find(g_profileOptions.begin(), g_profileOptions.end(), profile);
+    return found == g_profileOptions.end() ? -1 : static_cast<int>(found - g_profileOptions.begin());
+}
+
+void NativeRefreshProfileCombo(const std::wstring& preferred = {})
+{
+    if (!g_profileBox) return;
+    if (!preferred.empty()) g_profile = preferred;
+    SendMessageW(g_profileBox, CB_RESETCONTENT, 0, 0);
+    g_profileOptions.clear();
+    for (const auto& choice : NativeDiscoverModelProfiles(g_root))
+    {
+        const LRESULT index = SendMessageW(g_profileBox, CB_ADDSTRING, 0,
+                                           reinterpret_cast<LPARAM>(choice.label.c_str()));
+        if (index == CB_ERR || index == CB_ERRSPACE) continue;
+        g_profileOptions.push_back(choice.file);
+    }
+    if (g_profileOptions.empty())
+    {
+        SendMessageW(g_profileBox, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"No Maya model profile installed"));
+        SendMessageW(g_profileBox, CB_SETCURSEL, 0, 0);
+        EnableWindow(g_profileBox, FALSE);
+        return;
+    }
+    EnableWindow(g_profileBox, TRUE);
+    const int selected = NativeProfileComboIndex(g_profile);
+    if (selected < 0 || static_cast<size_t>(selected) >= g_profileOptions.size())
+        g_profile = g_profileOptions.front();
+    SendMessageW(g_profileBox, CB_SETCURSEL, NativeProfileComboIndex(g_profile), 0);
+}
 std::vector<fs::path> g_attachments;
 std::vector<std::string> g_attachmentSnapshots;
 std::mutex g_streamMutex, g_jobIdMutex;
 std::vector<StreamPart> g_streamParts;
 std::atomic<HINTERNET> g_streamHandle{nullptr};
 std::atomic_bool g_cancelled = false, g_cancelSent = false;
+std::atomic_bool g_streamAwaitingJobId = false;
 std::atomic_uint64_t g_contextSeq{0};
 std::atomic_bool g_metricsInFlight{false};
 uint64_t g_contextTokens = 0;
 bool g_contextTokensKnown = false, g_contextTokensApproximate = false;
-std::string g_jobId;
+std::string g_jobId, g_chatCancelFailureId;
+std::wstring g_jobProfile;
+bool g_jobProfileCaptured = false;
 std::string g_deleteFile;
 std::string g_deleteThen;
 bool g_deleteFiles = false;
@@ -824,6 +910,7 @@ void ApplyAppearance()
     g_sideBrush = CreateSolidBrush(C_SIDE);
     g_cardBrush = CreateSolidBrush(C_CARD);
     g_fieldBrush = CreateSolidBrush(C_CARD2);
+    if (g_transcript) SendMessageW(g_transcript, EM_SETBKGNDCOLOR, 0, C_CARD);
     RefreshCheckboxThemes();
     if (g_hwnd)
     {
@@ -883,6 +970,126 @@ bool NativeMinimizeToTray()
     if (status == ERROR_FILE_NOT_FOUND) return false;
     if (status != ERROR_SUCCESS) throw std::runtime_error("Could not read the minimize-to-tray setting.");
     return value != 0;
+}
+
+bool NativeBrokerStartMode()
+{
+    DWORD value = 0, bytes = sizeof(value);
+    const auto status = RegGetValueW(HKEY_CURRENT_USER, NativeStartupKey, L"BrokerOnStart", RRF_RT_REG_DWORD,
+                                     nullptr, &value, &bytes);
+    if (status == ERROR_FILE_NOT_FOUND) return false;
+    if (status != ERROR_SUCCESS) throw std::runtime_error("Could not read Maya's Broker start mode.");
+    return value == 1;
+}
+
+void UpdateBrokerStartModeHint()
+{
+    if (!g_brokerStartModeHint) return;
+    SetText(g_brokerStartModeHint, g_online || MayaBrokerProcessPresent()
+        ? L"Run mode sets the next startup. Switch changes the live session after Maya confirms it is idle."
+        : L"Maya is offline. Choose the Run mode for the next start; live switching needs Maya online.");
+}
+
+void UpdateBrokerSwitchLabel(bool mayaOnline = g_online)
+{
+    if (!g_brokerSwitch) return;
+    const bool brokerActive = MayaBrokerProcessPresent();
+    const bool targetBroker = NativeBrokerModeSwitchTarget(brokerActive, mayaOnline,
+                                                           g_brokerStartWithBroker);
+    const bool requestedBroker = g_brokerModeSwitchOperation ? g_brokerModeSwitchTargetBroker : targetBroker;
+    const wchar_t *prefix = mayaOnline || brokerActive ? L"Switch to " : L"Set mode: ";
+    const std::wstring label = g_brokerSwitchPendingAfterMetrics ? L"Checking Maya activity…" :
+        g_brokerSwitchPendingAfterStatus ? L"Checking Broker status…" :
+        g_brokerModeSwitchDeferred ? L"Switch queued…" :
+        g_brokerModeSwitchOperation ? std::wstring(L"Switching to ") +
+            (requestedBroker ? L"Maya + Broker…" : L"Maya only…") :
+        std::wstring(prefix) + (targetBroker ? L"Maya + Broker" : L"Maya only");
+    SetText(g_brokerSwitch, label);
+    RefreshBrokerSwitchAnimation();
+}
+
+bool BrokerModeSwitchTransitionActive() noexcept
+{
+    return g_brokerSwitchPendingAfterMetrics || g_brokerModeSwitchDeferred ||
+           g_brokerSwitchPendingAfterStatus || g_brokerModeSwitchOperation;
+}
+
+void RefreshBrokerSwitchAnimation()
+{
+    if (!g_hwnd || !g_brokerSwitch) return;
+    const bool active = BrokerModeSwitchTransitionActive();
+    if (active && !g_brokerSwitchAnimationRunning)
+    {
+        g_brokerSwitchAnimationRunning = SetTimer(g_hwnd, NativeBrokerSwitchAnimationTimerId, 72, nullptr) != 0;
+        InvalidateRect(g_brokerSwitch, nullptr, FALSE);
+    }
+    else if (!active && g_brokerSwitchAnimationRunning)
+    {
+        KillTimer(g_hwnd, NativeBrokerSwitchAnimationTimerId);
+        g_brokerSwitchAnimationRunning = false;
+        InvalidateRect(g_brokerSwitch, nullptr, FALSE);
+    }
+}
+
+COLORREF BrokerSwitchRainbowColor() noexcept
+{
+    constexpr COLORREF colors[] = {
+        RGB(255, 74, 113), RGB(255, 166, 64), RGB(245, 220, 82),
+        RGB(73, 220, 154), RGB(61, 190, 255), RGB(171, 102, 255)};
+    const auto index = static_cast<size_t>((GetTickCount64() / 120) % std::size(colors));
+    return colors[index];
+}
+
+void LoadBrokerStartMode()
+{
+    try
+    {
+        g_brokerStartWithBroker = NativeBrokerStartMode();
+        if (g_brokerStartMode)
+            SendMessageW(g_brokerStartMode, CB_SETCURSEL, g_brokerStartWithBroker ? 1 : 0, 0);
+        UpdateBrokerSwitchLabel();
+        UpdateBrokerStartModeHint();
+    }
+    catch (const std::exception &e)
+    {
+        g_brokerStartWithBroker = false;
+        if (g_brokerStartMode) SendMessageW(g_brokerStartMode, CB_SETCURSEL, 0, 0);
+        UpdateBrokerSwitchLabel();
+        SetText(g_brokerStartModeHint, L"Could not read the saved mode; Maya-only startup is selected. Choose a mode to save it.");
+        if (g_brokerState) SetText(g_brokerState, W(e.what()));
+    }
+}
+
+bool SaveBrokerStartMode()
+{
+    const LRESULT selection = g_brokerStartMode
+        ? SendMessageW(g_brokerStartMode, CB_GETCURSEL, 0, 0) : CB_ERR;
+    if (selection != 0 && selection != 1)
+    {
+        SetText(g_brokerStartModeHint, L"Choose Maya only or Maya + Broker before saving the start mode.");
+        return false;
+    }
+    const DWORD value = selection == 1 ? 1 : 0;
+    HKEY key{};
+    LSTATUS status = RegCreateKeyExW(HKEY_CURRENT_USER, NativeStartupKey, 0, nullptr, 0,
+                                     KEY_SET_VALUE, nullptr, &key, nullptr);
+    if (status == ERROR_SUCCESS)
+    {
+        status = RegSetValueExW(key, L"BrokerOnStart", 0, REG_DWORD,
+                                reinterpret_cast<const BYTE *>(&value), sizeof(value));
+        RegCloseKey(key);
+    }
+    if (status != ERROR_SUCCESS)
+    {
+        if (g_brokerStartMode) SendMessageW(g_brokerStartMode, CB_SETCURSEL, g_brokerStartWithBroker ? 1 : 0, 0);
+        UpdateBrokerSwitchLabel();
+        SetText(g_brokerStartModeHint, L"Windows could not save this start mode; the previous choice remains active.");
+        return false;
+    }
+    g_brokerStartWithBroker = value == 1;
+    UpdateBrokerSwitchLabel();
+    UpdateBrokerStartModeHint();
+    return true;
 }
 
 void AddManagerTrayIcon(HWND window)
@@ -1188,9 +1395,9 @@ void SetUpdateAvailable(bool available)
         SetWindowTextW(g_update, available ? L"Update" : L"Check updates");
         InvalidateRect(g_update, nullptr, FALSE);
     }
-    if (!changed || !g_nav[9]) return;
-    SetWindowTextW(g_nav[9], available ? L"About and updates. A new version is available" : L"About and updates");
-    InvalidateRect(g_nav[9], nullptr, TRUE);
+    if (!changed || !g_nav[7]) return;
+    SetWindowTextW(g_nav[7], available ? L"About and updates. A new version is available" : L"About and updates");
+    InvalidateRect(g_nav[7], nullptr, TRUE);
 }
 bool SetListContentsIfChanged(HWND list, const std::vector<std::wstring> &updated)
 {
@@ -1394,6 +1601,7 @@ void UpdateModelSheetView()
     g_modelSel = index;
     if (g_models) SendMessageW(g_models, LB_SETCURSEL, index, 0);
     const auto &model = g_modelData["models"][index];
+    const bool brokerExternalProfile = model.value("broker_external_profile", false);
     const auto title = ModelDisplayName(model.value("model", std::string("Model"))) + "  " +
                        model.value("quant", std::string());
     SetText(g_modelSheetHeading, W(title));
@@ -1402,10 +1610,18 @@ void UpdateModelSheetView()
         SetText(g_modelSheetTabs[i], (i == g_modelSheetTab ? L"●  " : L"") + std::wstring(labels[i]));
     const bool engineEnabled = ModelSettingsButtonEnabled(model);
     EnableWindow(g_modelSheetTabs[1], engineEnabled);
-    if (!engineEnabled && g_modelSheetTab == 1) g_modelSheetTab = 0;
+    EnableWindow(g_modelSheetTabs[2], !brokerExternalProfile);
+    if ((!engineEnabled && g_modelSheetTab == 1) || (brokerExternalProfile && g_modelSheetTab != 0))
+        g_modelSheetTab = 0;
     EnableWindow(g_modelSheetEditEngine, engineEnabled);
     UpdateModelDeleteButton();
-    if (g_modelSheetTab == 0)
+    if (brokerExternalProfile)
+        SetTextPreservingEditView(g_modelSheetContent,
+            L"This model profile is installed in Maya's main folder. Broker runs Maya from a private runtime profile, "
+            L"so it cannot switch to this sibling profile inside the current Broker session.\r\n\r\n"
+            L"To load it: choose Disable & restore Maya on the Broker page, select this profile in the header, then Start. "
+            L"You can choose Maya + Broker again after the model is loaded.");
+    else if (g_modelSheetTab == 0)
         SetTextPreservingEditView(g_modelSheetContent, W(ModelOverviewReport(model, g_modelData.value("loaded", false))));
     else if (g_modelSheetTab == 1)
         SetTextPreservingEditView(g_modelSheetContent, W(ModelEngineReport(model)));
@@ -1531,9 +1747,17 @@ bool ShowImagePreview(HWND owner, const fs::path &path)
     const auto title = L"Image preview — " + path.filename().wstring();
     RECT ownerRect{};
     GetWindowRect(owner, &ownerRect);
-    const int width = 1000, height = 700;
-    const int x = (int)ownerRect.left + std::max(0, ((int)ownerRect.right - (int)ownerRect.left - width) / 2);
-    const int y = (int)ownerRect.top + std::max(0, ((int)ownerRect.bottom - (int)ownerRect.top - height) / 2);
+    RECT workArea = ownerRect;
+    MONITORINFO monitorInfo{sizeof(monitorInfo)};
+    const HMONITOR monitor = MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST);
+    if (monitor && GetMonitorInfoW(monitor, &monitorInfo))
+        workArea = monitorInfo.rcWork;
+    const int workWidth = std::max(1, (int)workArea.right - (int)workArea.left);
+    const int workHeight = std::max(1, (int)workArea.bottom - (int)workArea.top);
+    const int width = std::max(1, workWidth * 95 / 100);
+    const int height = std::max(1, workHeight * 95 / 100);
+    const int x = (int)workArea.left + (workWidth - width) / 2;
+    const int y = (int)workArea.top + (workHeight - height) / 2;
     auto *data = preview.release();
     if (!CreateWindowExW(WS_EX_TOOLWINDOW, L"MayaAttachmentImagePreview", title.c_str(), WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                          x, y, width, height, owner, nullptr, g_inst, data))
@@ -1741,9 +1965,72 @@ void DrawInlineImagePreviews(HWND h)
     }
     ReleaseDC(h, dc);
 }
+void RenderChat();
+bool OpenAttachmentFile(HWND owner, const fs::path &path);
+void ApplyThoughtLinkAction(const NativeThoughtLink &thoughtLink, bool richEditNotification = false)
+{
+    const auto messageTime = static_cast<std::uint32_t>(GetMessageTime());
+    if (richEditNotification && ThoughtLinkEventIsDuplicate(
+            g_hasLastThoughtLinkAction, g_lastThoughtLinkActionTime, g_lastThoughtLinkActionKey,
+            messageTime, thoughtLink.key))
+        return;
+    g_hasLastThoughtLinkAction = true;
+    g_lastThoughtLinkActionTime = messageTime;
+    g_lastThoughtLinkActionKey = thoughtLink.key;
+
+    const bool shouldExpand = !ThoughtLinkRequestsCollapse(thoughtLink.expanded);
+    if (!UpdateThoughtSectionInPlace(thoughtLink, shouldExpand)) return;
+    SetThoughtExpansion(g_expandedThoughts, g_collapsedThoughts, thoughtLink.key, shouldExpand);
+}
 LRESULT CALLBACK TranscriptSubclassProc(HWND h, UINT message, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data)
 {
     (void)data;
+    if (message == WM_LBUTTONDOWN && h == g_transcript && g_page == CHAT)
+    {
+        g_hasLastThoughtLinkAction = false;
+        g_lastThoughtLinkActionKey.clear();
+    }
+    if (message == WM_LBUTTONUP && h == g_transcript && g_page == CHAT && !g_thoughtLinks.empty())
+    {
+        // Rich Edit's EN_LINK ranges can be stale after streamed thought text is inserted.
+        // Resolve the clicked character against our current ranges so both disclosure labels
+        // use the same reliable hit path.
+        POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        const LRESULT character = SendMessageW(h, EM_CHARFROMPOS, 0, (LPARAM)&point);
+        if (character >= 0)
+            for (const auto &thoughtLink : g_thoughtLinks)
+                if (ThoughtLinkHit(thoughtLink.range.cpMin, thoughtLink.range.cpMax,
+                                   (long)character, (long)character))
+                {
+                    const auto selected = thoughtLink;
+                    ApplyThoughtLinkAction(selected);
+                    return 0;
+                }
+    }
+    if (message == WM_LBUTTONUP && h == g_transcript && g_page == CHAT && !g_inlineImagePreviews.empty())
+    {
+        POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        RECT client{};
+        GetClientRect(h, &client);
+        const int dpi = GetDpiForWindow(h);
+        const int boxWidth = MulDiv(152, dpi, 96), boxHeight = MulDiv(92, dpi, 96);
+        const int lineHeight = MulDiv(20, dpi, 96);
+        for (const auto &image : g_inlineImagePreviews)
+        {
+            POINTL anchor{};
+            SendMessageW(h, EM_POSFROMCHAR, (WPARAM)&anchor, image.position);
+            if (anchor.x < 0) continue;
+            const int left = std::max(4, (int)anchor.x);
+            const int top = (int)anchor.y + lineHeight;
+            const int width = std::min(boxWidth, (int)client.right - left - 4);
+            if (width <= 0 || point.x < left || point.x >= left + width ||
+                point.y < top || point.y >= top + boxHeight)
+                continue;
+            const bool opened = OpenAttachmentFile(h, image.file);
+            SetText(g_status, opened ? L"Image preview opened." : L"Windows could not preview this image.");
+            return 0;
+        }
+    }
     const auto result = DefSubclassProc(h, message, w, l);
     if (message == WM_PAINT) DrawInlineImagePreviews(h);
     if (message == WM_PAINT || message == WM_VSCROLL || message == WM_MOUSEWHEEL || message == WM_SIZE || message == WM_KEYDOWN)
@@ -1906,18 +2193,100 @@ void UpdateLeftoverDetails()
     EnableWindow(g_leftoverDelete, ModelLeftoverDeleteEnabled(true, g_busy != J_NONE,
         g_modelSwitchRequestInFlight, g_switchRestartWatching, g_modelSettingsRestartWatching));
 }
+bool NativePageUsesGenericScroll() noexcept
+{
+    return g_page == SETTINGS || g_page == SAVINGS || g_page == CHAT_DEFAULTS || g_page == CONNECT ||
+           g_page == ABOUT || g_page == DATA || g_page == BROKER;
+}
+
+bool NativePageUsesScrollableLayout() noexcept
+{
+    return NativePageUsesGenericScroll();
+}
+
+int NativePageLogicalBodyHeight(int viewportBodyHeight) noexcept
+{
+    const int height = std::max(0, viewportBodyHeight);
+    return NativePageUsesScrollableLayout()
+        ? std::max(height, NativeScrollablePageMinimumBodyHeight) : height;
+}
+
+bool NativePageFixedChrome(HWND h) noexcept
+{
+    if (!h || h == g_headerLayer || h == g_modelSidebar || h == g_savedLine || h == g_sidebarToggle ||
+        h == g_profileBox || h == g_start || h == g_stop || h == g_restart || h == g_update ||
+        h == g_compactToggle || h == g_brokerStartModeLabel || h == g_brokerStartMode || h == g_brokerSwitch ||
+        h == g_status || h == g_detail || h == g_undoDelete)
+        return true;
+    const int id = GetDlgCtrlID(h);
+    return id >= 101 && id <= 110;
+}
+
 void Place(HWND h, int x, int y, int w, int z)
 {
     if (h)
-        MoveWindow(h, x, y, w, NativeComboLayoutHeight(h, z), !g_deferLayoutRedraw);
+    {
+        const bool bottomAnchored = h == g_modelSidebar || h == g_savedLine;
+        const bool scale = g_layoutPlacementActive && g_layoutScalePermille < 1000 &&
+            GetParent(h) == g_hwnd && y >= NativeLayoutReferenceTop && !bottomAnchored;
+        const int placedY = scale
+            ? NativeLayoutReferenceTop + MulDiv(y - NativeLayoutReferenceTop, g_layoutScalePermille, 1000) : y;
+        const int height = scale && z > 0 ? std::max(1, MulDiv(z, g_layoutScalePermille, 1000)) : z;
+        const bool pageContent = g_layoutPlacementActive && NativePageUsesGenericScroll() &&
+                                 y >= NativeLayoutReferenceTop && !NativePageFixedChrome(h);
+        const int visibleY = pageContent ? NativePageScrolledY(placedY, g_otherPageScrollY, false) : placedY;
+        MoveWindow(h, x, visibleY, w, NativeComboLayoutHeight(h, height), !g_deferLayoutRedraw);
+    }
 }
+
+int NativeResponsivePaintY(int y)
+{
+    if (y < NativeLayoutReferenceTop) return y;
+    return g_lastLayoutScalePermille >= 1000
+        ? y : NativeLayoutReferenceTop + MulDiv(y - NativeLayoutReferenceTop, g_lastLayoutScalePermille, 1000);
+}
+
+RECT NativeResponsivePaintRect(RECT rect)
+{
+    rect.top = NativeResponsivePaintY(rect.top);
+    rect.bottom = NativeResponsivePaintY(rect.bottom);
+    return rect;
+}
+
+struct NativeResponsiveLayoutScope
+{
+    bool wasActive;
+    int previousScale;
+
+    NativeResponsiveLayoutScope(int clientHeight, bool compact, bool allowResponsiveScale = true)
+        : wasActive(g_layoutPlacementActive), previousScale(g_layoutScalePermille)
+    {
+        g_layoutPlacementActive = true;
+        g_layoutScalePermille = 1000;
+        if (allowResponsiveScale && !compact &&
+            clientHeight < NativeLayoutReferenceBottom + NativeLayoutBottomMargin)
+        {
+            const int available = std::max(0, clientHeight - NativeLayoutBottomMargin - NativeLayoutReferenceTop);
+            const int reference = NativeLayoutReferenceBottom - NativeLayoutReferenceTop;
+            g_layoutScalePermille = std::clamp(MulDiv(available, 1000, reference), 760, 1000);
+        }
+    }
+
+    ~NativeResponsiveLayoutScope()
+    {
+        g_layoutPlacementActive = wasActive;
+        g_layoutScalePermille = previousScale;
+    }
+};
+
 void RaiseHeaderControls()
 {
     if (g_headerLayer && IsWindow(g_headerLayer))
         SetWindowPos(g_headerLayer, HWND_TOP, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     for (auto h : {g_profileBox, g_sidebarToggle, g_start, g_stop, g_restart, g_update,
-                   g_compactToggle, g_status, g_detail, g_undoDelete})
+                   g_compactToggle, g_brokerStartModeLabel, g_brokerStartMode, g_brokerSwitch,
+                   g_status, g_detail, g_undoDelete})
         if (h && IsWindow(h)) SetWindowPos(h, HWND_TOP, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
@@ -1930,6 +2299,11 @@ HFONT MakeFont(int pt, bool bold = false, const wchar_t *face = L"Segoe UI Varia
     wcscpy_s(f.lfFaceName, face);
     return CreateFontIndirectW(&f);
 }
+void Layout();
+void LayoutHeaderControls();
+bool BrokerModeSwitchTransitionActive() noexcept;
+void RefreshBrokerSwitchAnimation();
+bool UpdateThoughtSectionInPlace(const NativeThoughtLink &link, bool expand);
 std::wstring StatusText()
 {
     if (g_apiConnection == NativeApiConnection::API_KEY || g_apiConnection == NativeApiConnection::UNREACHABLE)
@@ -1938,11 +2312,33 @@ std::wstring StatusText()
         return NativeApiConnectionText(g_apiConnection);
     return g_online ? L"Connected" : L"Maya is offline";
 }
+int NativeButtonLabelWidth(HWND reference, HWND button, int minimum, int padding = 32)
+{
+    if (!button || !reference) return minimum;
+    wchar_t label[128]{};
+    GetWindowTextW(button, label, (int)std::size(label));
+    HDC dc = GetDC(reference);
+    if (!dc) return minimum;
+    const auto previous = SelectObject(dc, g_bold ? g_bold : GetStockObject(DEFAULT_GUI_FONT));
+    SIZE extent{};
+    const bool measured = GetTextExtentPoint32W(dc, label, (int)wcslen(label), &extent) != FALSE;
+    if (previous) SelectObject(dc, previous);
+    ReleaseDC(reference, dc);
+    return measured ? std::max(minimum, static_cast<int>(extent.cx) + padding) : minimum;
+}
 void SetLifecycleButtons(bool online, bool busy = false)
 {
     const bool brokerOwnsMaya = MayaBrokerProcessPresent();
     busy = busy || g_switchRestartWatching || g_modelSwitchRequestInFlight || brokerOwnsMaya;
-    SetText(g_start, brokerOwnsMaya ? L"Broker active" : g_updateWatching ? L"Updating…" : busy ? L"Working…" : online ? L"Running" : L"Start");
+    const wchar_t* startLabel = brokerOwnsMaya ? L"Broker Active" : g_updateWatching ? L"Updating…" : busy ? L"Working…" :
+        online ? L"Running" : g_brokerStartWithBroker ? L"Start + Broker" : L"Start";
+    wchar_t previousLabel[64]{};
+    wchar_t previousSwitchLabel[128]{};
+    if (g_start) GetWindowTextW(g_start, previousLabel, (int)std::size(previousLabel));
+    if (g_brokerSwitch) GetWindowTextW(g_brokerSwitch, previousSwitchLabel, (int)std::size(previousSwitchLabel));
+    SetText(g_start, startLabel);
+    UpdateBrokerSwitchLabel(online);
+    UpdateBrokerStartModeHint();
     if (g_start)
         EnableWindow(g_start, !brokerOwnsMaya && !busy && !online && !g_updateWatching);
     if (g_stop)
@@ -1951,7 +2347,19 @@ void SetLifecycleButtons(bool online, bool busy = false)
         EnableWindow(g_restart, !brokerOwnsMaya && !busy && online && !g_updateWatching);
     if (g_profileBox)
         EnableWindow(g_profileBox, !brokerOwnsMaya);
+    if (g_brokerSwitch)
+        // Let the user request a switch and show the safety reason in the header.
+        // BeginLiveModeSwitch and the Broker service both fail closed on unknown/busy work.
+        EnableWindow(g_brokerSwitch, NativeBrokerSwitchControlEnabled(
+            g_brokerSwitchPendingAfterMetrics,
+            g_brokerModeSwitchDeferred || g_brokerSwitchPendingAfterStatus,
+            g_brokerModeSwitchOperation, g_updateWatching || g_busy == J_UPDATE_START));
     UpdateModelSwitchButton();
+    wchar_t currentSwitchLabel[128]{};
+    if (g_brokerSwitch) GetWindowTextW(g_brokerSwitch, currentSwitchLabel, (int)std::size(currentSwitchLabel));
+    if (g_hwnd && ((g_start && wcscmp(previousLabel, startLabel) != 0) ||
+                   (g_brokerSwitch && wcscmp(previousSwitchLabel, currentSwitchLabel) != 0)))
+        LayoutHeaderControls();
 }
 MayaHttp Api()
 {
@@ -2009,18 +2417,33 @@ bool StoreChatAttachment(const Chat &chat, const fs::path &source, const std::st
     }
     return true;
 }
+thread_local DWORD g_chatHistoryWriteError = ERROR_SUCCESS;
+std::wstring ChatHistoryWriteFailure(std::wstring message)
+{
+    if (g_chatHistoryWriteError != ERROR_SUCCESS)
+        message += L" (Windows error " + std::to_wstring(g_chatHistoryWriteError) + L")";
+    return message;
+}
 bool AppendHistoryRecord(const Chat &c, const Json &record)
 {
+    g_chatHistoryWriteError = ERROR_SUCCESS;
     auto path = fs::path(g_chatDir) / (c.id + L".jsonl");
     HANDLE h = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                            nullptr);
     if (h == INVALID_HANDLE_VALUE)
+    {
+        g_chatHistoryWriteError = GetLastError();
         return false;
+    }
     auto line = record.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n";
     DWORD n = 0;
-    const BOOL ok = WriteFile(h, line.data(), (DWORD)line.size(), &n, nullptr);
+    const BOOL written = WriteFile(h, line.data(), (DWORD)line.size(), &n, nullptr);
+    if (!written)
+        g_chatHistoryWriteError = GetLastError();
+    else if (n != line.size())
+        g_chatHistoryWriteError = ERROR_WRITE_FAULT;
     CloseHandle(h);
-    return ok && n == line.size();
+    return g_chatHistoryWriteError == ERROR_SUCCESS;
 }
 bool AppendLog(const Chat &c, const Message &m) { return AppendHistoryRecord(c, MessageRecord(m)); }
 bool SaveChatMetadata(const Chat &c)
@@ -2112,7 +2535,7 @@ void LoadChatPreferences()
         g_sidebarOpen = true;
         g_savedCurrentChat.clear();
     }
-    SendMessageW(g_profileBox, CB_SETCURSEL, ChatProfileComboIndex(g_profile), 0);
+    NativeRefreshProfileCombo(g_profile);
     if (g_defaultInstructions) SetText(g_defaultInstructions, W(g_defaultSystem));
     if (g_showThinkingCheck)
         SendMessageW(g_showThinkingCheck, BM_SETCHECK, g_showThinking ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -2171,7 +2594,6 @@ bool SetMonitorGpuOpen(int index)
     }
     return true;
 }
-void Layout();
 void SetPageControls();
 std::wstring HeaderApiAddress();
 void SelectModelSettingsTab(int tab);
@@ -2515,15 +2937,21 @@ void StartQueuedModelRefreshWhenIdle()
 }
 bool IsSettingsPage(Page page)
 {
-    return page == SETTINGS || page == CHAT_DEFAULTS || page == CONNECT || page == ABOUT;
+    return page == SETTINGS || page == SAVINGS || page == CHAT_DEFAULTS || page == CONNECT || page == DATA;
 }
 void ShowPage(Page page)
 {
     const Page previousPage = g_page;
     const HWND focused = GetFocus();
     if (IsSettingsPage(page) && !IsSettingsPage(g_page)) g_settingsReturnPage = g_page;
+    g_settingsMenuExpanded = IsSettingsPage(page);
     if (page == MONITOR && g_page != MONITOR) g_monitorScrollY = 0;
     if (page == MODELS && g_page != MODELS) g_catalogScrollY = 0;
+    if (previousPage != page)
+    {
+        g_otherPageScrollY = 0;
+        g_otherPageScrollLimit = 0;
+    }
     g_page = page;
     UpdateMetricsPollTimer(IsIconic(g_hwnd) != FALSE, GetForegroundWindow() == g_hwnd);
     if (previousPage != page)
@@ -2534,7 +2962,7 @@ void ShowPage(Page page)
     {
         RECT client{};
         GetClientRect(g_hwnd, &client);
-        RECT dirty{std::min(SidebarWidth(), (int)client.right), std::min(128, (int)client.bottom),
+        RECT dirty{std::min(SidebarWidth(), (int)client.right), std::min(NativeLayoutReferenceTop, (int)client.bottom),
                    client.right, client.bottom};
         NativeLayoutTransition transition(&dirty);
         Layout();
@@ -2593,6 +3021,16 @@ void UpdateJumpLatest()
 {
     if (g_jumpLatest) ShowWindow(g_jumpLatest, g_page == CHAT && !TranscriptAtBottom(g_transcript) ? SW_SHOW : SW_HIDE);
 }
+LONG RichTextLength(HWND control) noexcept
+{
+    if (!control) return 0;
+    GETTEXTLENGTHEX request{};
+    request.flags = GTL_NUMCHARS | GTL_PRECISE;
+    request.codepage = 1200;
+    const LRESULT length = SendMessageW(control, EM_GETTEXTLENGTHEX, (WPARAM)&request, 0);
+    return length >= 0 && length <= std::numeric_limits<LONG>::max()
+        ? static_cast<LONG>(length) : GetWindowTextLengthW(control);
+}
 void RichAppend(HWND h, const std::wstring &text, COLORREF color, bool bold = false, bool link = false, bool code = false, bool strike = false, bool italic = false, int listDepth = -2, int fontTwips = 220, int spaceBeforeTwips = 0, bool blockQuote = false)
 {
     if (!h || text.empty())
@@ -2629,7 +3067,7 @@ void RichAppend(HWND h, const std::wstring &text, COLORREF color, bool bold = fa
 
     CHARFORMAT2W cf{};
     cf.cbSize = sizeof(cf);
-    cf.dwMask = CFM_COLOR | CFM_FACE | CFM_SIZE | CFM_BOLD | (link ? CFM_LINK : 0) |
+    cf.dwMask = CFM_COLOR | CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_LINK |
         (strike ? CFM_STRIKEOUT : 0) | (italic ? CFM_ITALIC : 0);
     cf.crTextColor = link ? C_PURPLE_TEXT : color;
     cf.yHeight = MulDiv(fontTwips, GetDpiForSystem(), 96);
@@ -2647,6 +3085,22 @@ void RichAppend(HWND h, const std::wstring &text, COLORREF color, bool bold = fa
     }
     if (h == g_transcript) UpdateJumpLatest();
 }
+void SetTranscriptRangeAppearance(LONG start, LONG end, COLORREF textColor, COLORREF backColor,
+                                 bool bold, bool link = false)
+{
+    if (!g_transcript || end <= start) return;
+    CHARRANGE range{start, end};
+    SendMessageW(g_transcript, EM_EXSETSEL, 0, (LPARAM)&range);
+    CHARFORMAT2W format{};
+    format.cbSize = sizeof(format);
+    format.dwMask = CFM_COLOR | CFM_BACKCOLOR | CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_LINK;
+    format.crTextColor = textColor;
+    format.crBackColor = backColor;
+    format.yHeight = MulDiv(11 * 20, GetDpiForSystem(), 96);
+    format.dwEffects = (bold ? CFE_BOLD : 0) | (link ? CFE_LINK : 0);
+    wcscpy_s(format.szFaceName, L"Segoe UI");
+    SendMessageW(g_transcript, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&format);
+}
 void RichAppendMarkdown(HWND h, const std::wstring &markdown, COLORREF color, int initialSpaceBeforeTwips = 0)
 {
     NativeCodeBlock block;
@@ -2657,7 +3111,7 @@ void RichAppendMarkdown(HWND h, const std::wstring &markdown, COLORREF color, in
         {
             inBlock = true;
             block = {};
-            block.range.cpMin = GetWindowTextLengthW(h);
+            block.range.cpMin = RichTextLength(h);
             block.language = span.target;
         }
         const auto headingStyle = span.headingStyle != ChatMarkdownStyle::TEXT ? span.headingStyle :
@@ -2686,14 +3140,14 @@ void RichAppendMarkdown(HWND h, const std::wstring &markdown, COLORREF color, in
             (span.style == ChatMarkdownStyle::CODE_FUNCTION || link || tableHead) ? C_CYAN_TEXT :
             (span.blockQuote || span.style == ChatMarkdownStyle::HORIZONTAL_RULE) ? C_MUTED : color;
         CHARRANGE range{};
-        if (link && h == g_transcript) range.cpMin = GetWindowTextLengthW(h);
+        if (link && h == g_transcript) range.cpMin = RichTextLength(h);
         RichAppend(h, span.text, tint, bold || tableHead, link, code, strike,
                    italic || span.style == ChatMarkdownStyle::CODE_COMMENT, span.listDepth,
                    fontTwips, spaceBeforeTwips, span.blockQuote);
         if (h == g_transcript && span.fenced)
         {
             block.source += span.text;
-            block.range.cpMax = GetWindowTextLengthW(h);
+            block.range.cpMax = RichTextLength(h);
         }
         if (h == g_transcript && inBlock && !span.fenced)
         {
@@ -2703,7 +3157,7 @@ void RichAppendMarkdown(HWND h, const std::wstring &markdown, COLORREF color, in
         }
         if (link && h == g_transcript)
         {
-            range.cpMax = GetWindowTextLengthW(h);
+            range.cpMax = RichTextLength(h);
             g_markdownLinks.push_back({range, span.target});
         }
     }
@@ -2720,16 +3174,21 @@ void AppendThoughtSummary(const Chat &chat, size_t index, const Message &message
                                                chat.messages.size(), !g_answer.text.empty());
     const bool expanded = ThoughtIsExpanded(g_expandedThoughts, g_collapsedThoughts, key,
                                             live && g_showThinking);
+    const LONG sectionStart = RichTextLength(g_transcript);
+    LONG headingEnd = sectionStart, linkStart = sectionStart, sectionEnd = sectionStart;
     if (expanded)
     {
-        RichAppend(g_transcript, L"Thinking\r\n", C_MUTED, true);
+        RichAppend(g_transcript, L"Thinking\r\n", C_WARN, true);
+        headingEnd = RichTextLength(g_transcript);
         RichAppend(g_transcript, W(message.reasoning) + L"\r\n\r\n", C_SOFT);
-        const LONG bodyEnd = GetWindowTextLengthW(g_transcript) - 4;
+        const LONG bodyEnd = RichTextLength(g_transcript) - 4;
         CHARRANGE range{};
-        range.cpMin = GetWindowTextLengthW(g_transcript);
-        RichAppend(g_transcript, L"Hide thoughts\r\n\r\n", C_PURPLE_TEXT, false, true);
-        range.cpMax = GetWindowTextLengthW(g_transcript);
-        g_thoughtLinks.push_back({range, key});
+        range.cpMin = RichTextLength(g_transcript);
+        linkStart = range.cpMin;
+        RichAppend(g_transcript, L"Hide thoughts\r\n\r\n", C_WARN, false, true);
+        range.cpMax = RichTextLength(g_transcript);
+        sectionEnd = range.cpMax;
+        g_thoughtLinks.push_back({range, {sectionStart, sectionEnd}, key, index, true, live});
         if (live) g_liveThought = {true, true, key, bodyEnd, g_thoughtLinks.size() - 1};
     }
     else
@@ -2737,19 +3196,156 @@ void AppendThoughtSummary(const Chat &chat, size_t index, const Message &message
         std::wstring label = live ? L"Thinking…" : ThoughtSummaryLabel(message.thinkSecs);
         label += L" — click to expand\r\n\r\n";
         CHARRANGE range{};
-        range.cpMin = GetWindowTextLengthW(g_transcript);
-        RichAppend(g_transcript, label, C_PURPLE_TEXT, false, true);
-        range.cpMax = GetWindowTextLengthW(g_transcript);
-        g_thoughtLinks.push_back({range, key});
+        range.cpMin = RichTextLength(g_transcript);
+        linkStart = range.cpMin;
+        RichAppend(g_transcript, label, C_WARN, false, true);
+        range.cpMax = RichTextLength(g_transcript);
+        sectionEnd = range.cpMax;
+        g_thoughtLinks.push_back({range, {sectionStart, sectionEnd}, key, index, false, live});
         if (live) g_liveThought = {true, false, key, 0, g_thoughtLinks.size() - 1};
     }
+    if (expanded)
+    {
+        SetTranscriptRangeAppearance(sectionStart, sectionEnd, C_SOFT, C_CARD2, false);
+        SetTranscriptRangeAppearance(sectionStart, headingEnd, C_WARN, C_CARD2, true);
+        SetTranscriptRangeAppearance(linkStart, sectionEnd, C_WARN, C_CARD2, true, true);
+    }
+    else
+        SetTranscriptRangeAppearance(linkStart, sectionEnd, C_WARN, C_CARD2, false, true);
+}
+bool UpdateThoughtSectionInPlace(const NativeThoughtLink &link, bool expand)
+{
+    if (!g_transcript || g_chat < 0 || g_chat >= (int)g_chats.size()) return false;
+    const auto &chat = g_chats[g_chat];
+    if (link.messageIndex > chat.messages.size() ||
+        link.key != U(chat.id) + ":" + std::to_string(link.messageIndex)) return false;
+
+    const Message *message = nullptr;
+    if (link.messageIndex < chat.messages.size())
+        message = &chat.messages[link.messageIndex];
+    else if (chat.id == g_jobChatId && g_busy == J_CHAT && !g_answer.reasoning.empty())
+        message = &g_answer;
+    if (!message || message->reasoning.empty()) return false;
+    const bool live = link.live && chat.id == g_jobChatId && g_busy == J_CHAT &&
+                      link.messageIndex == chat.messages.size() && g_answer.text.empty();
+
+    const LONG oldStart = link.section.cpMin;
+    const LONG oldEnd = link.section.cpMax;
+    const LONG documentLength = RichTextLength(g_transcript);
+    if (oldStart < 0 || oldEnd < oldStart || oldEnd > documentLength) return false;
+
+    const auto reasoning = W(message->reasoning);
+    const std::wstring heading = L"Thinking\r\n";
+    const std::wstring hideLabel = L"Hide thoughts\r\n\r\n";
+    const std::wstring collapsedLabel =
+        (live ? std::wstring(L"Thinking…") : ThoughtSummaryLabel(message->thinkSecs)) +
+        L" — click to expand\r\n\r\n";
+    const auto targetLink = std::find_if(g_thoughtLinks.begin(), g_thoughtLinks.end(), [&](const NativeThoughtLink &item) {
+        return item.key == link.key && item.messageIndex == link.messageIndex;
+    });
+    if (targetLink == g_thoughtLinks.end()) return false;
+    const size_t targetLinkIndex = (size_t)std::distance(g_thoughtLinks.begin(), targetLink);
+
+    POINT scroll{};
+    SendMessageW(g_transcript, EM_GETSCROLLPOS, 0, (LPARAM)&scroll);
+    CHARRANGE selection{};
+    SendMessageW(g_transcript, EM_EXGETSEL, 0, (LPARAM)&selection);
+    CHARRANGE replaced{oldStart, oldEnd};
+    // Hide Rich Edit's automatic caret scroll while selecting a distant thought section.
+    SendMessageW(g_transcript, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(g_transcript, EM_EXSETSEL, 0, (LPARAM)&replaced);
+
+    const auto replaceTextAndGetEnd = [](const wchar_t *text) {
+        SendMessageW(g_transcript, EM_REPLACESEL, FALSE, (LPARAM)text);
+        CHARRANGE inserted{};
+        SendMessageW(g_transcript, EM_EXGETSEL, 0, (LPARAM)&inserted);
+        return inserted.cpMax;
+    };
+    LONG headingEnd = oldStart;
+    LONG bodyEnd = oldStart;
+    LONG linkStart = oldStart;
+    LONG newEnd = oldStart;
+    if (expand)
+    {
+        headingEnd = replaceTextAndGetEnd(heading.c_str());
+        bodyEnd = replaceTextAndGetEnd(reasoning.c_str());
+        linkStart = replaceTextAndGetEnd(L"\r\n\r\n");
+        newEnd = replaceTextAndGetEnd(hideLabel.c_str());
+    }
+    else
+        newEnd = replaceTextAndGetEnd(collapsedLabel.c_str());
+
+    // EM_REPLACESEL leaves the caret at the end of the inserted text. Read that exact
+    // position after each insertion: RichTextLength is the end of the whole transcript,
+    // which is later than this section whenever more messages follow it.
+    const LONG replacementLength = newEnd - oldStart;
+
+    if (expand)
+    {
+        SetTranscriptRangeAppearance(oldStart, newEnd, C_SOFT, C_CARD2, false);
+        SetTranscriptRangeAppearance(oldStart, headingEnd, C_WARN, C_CARD2, true);
+        SetTranscriptRangeAppearance(linkStart, newEnd, C_WARN, C_CARD2, true, true);
+    }
+    else
+        SetTranscriptRangeAppearance(oldStart, newEnd, C_WARN, C_CARD2, false, true);
+
+    const auto shiftRange = [oldStart, oldEnd, replacementLength](CHARRANGE &range) {
+        ShiftThoughtRangeAfterReplace(range.cpMin, range.cpMax, oldStart, oldEnd, replacementLength);
+    };
+    for (size_t i = 0; i < g_thoughtLinks.size(); ++i)
+    {
+        auto &thought = g_thoughtLinks[i];
+        if (thought.key == link.key && thought.messageIndex == link.messageIndex)
+        {
+            thought.range = {linkStart, newEnd};
+            thought.section = {oldStart, newEnd};
+            thought.expanded = expand;
+            thought.live = live;
+        }
+        else
+        {
+            shiftRange(thought.range);
+            shiftRange(thought.section);
+        }
+    }
+    for (auto &item : g_toolLinks) shiftRange(item.first);
+    for (auto &item : g_markdownLinks) shiftRange(item.first);
+    for (auto &item : g_attachmentLinks) shiftRange(item.first);
+    for (auto &block : g_codeBlocks) shiftRange(block.range);
+    for (auto &range : g_userMessageRanges)
+        ShiftThoughtRangeAfterReplace(range.start, range.end, oldStart, oldEnd, replacementLength);
+    for (auto &range : g_assistantMessageRanges)
+        ShiftThoughtRangeAfterReplace(range.start, range.end, oldStart, oldEnd, replacementLength);
+    for (auto &preview : g_inlineImagePreviews)
+        preview.position = ShiftThoughtPositionAfterReplace(preview.position, oldStart, oldEnd, replacementLength);
+    g_liveAnswer.start = ShiftThoughtPositionAfterReplace(g_liveAnswer.start, oldStart, oldEnd, replacementLength);
+    g_liveAnswer.tailStart = ShiftThoughtPositionAfterReplace(g_liveAnswer.tailStart, oldStart, oldEnd, replacementLength);
+    if (g_liveThought.key == link.key)
+    {
+        g_liveThought.active = live;
+        g_liveThought.expanded = live && expand;
+        g_liveThought.bodyEnd = live && expand ? bodyEnd : 0;
+        g_liveThought.linkIndex = targetLinkIndex;
+    }
+    else if (g_liveThought.active && g_liveThought.bodyEnd >= oldEnd)
+        g_liveThought.bodyEnd = ShiftThoughtPositionAfterReplace(g_liveThought.bodyEnd, oldStart, oldEnd, replacementLength);
+
+    CHARRANGE restored{
+        ShiftThoughtPositionAfterReplace(selection.cpMin, oldStart, oldEnd, replacementLength),
+        ShiftThoughtPositionAfterReplace(selection.cpMax, oldStart, oldEnd, replacementLength)};
+    SendMessageW(g_transcript, EM_EXSETSEL, 0, (LPARAM)&restored);
+    SendMessageW(g_transcript, EM_SETSCROLLPOS, 0, (LPARAM)&scroll);
+    SendMessageW(g_transcript, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(g_transcript, nullptr, FALSE);
+    UpdateJumpLatest();
+    return true;
 }
 void AppendLiveThoughtText(const std::wstring &text)
 {
     if (!g_liveThought.active || !g_liveThought.expanded || text.empty() || !g_transcript) return;
     if (g_liveThought.linkIndex >= g_thoughtLinks.size()) return;
     auto &link = g_thoughtLinks[g_liveThought.linkIndex];
-    if (link.second != g_liveThought.key) return;
+    if (link.key != g_liveThought.key) return;
 
     SCROLLINFO si{sizeof(si), SIF_ALL};
     const bool follow = !GetScrollInfo(g_transcript, SB_VERT, &si) ||
@@ -2763,16 +3359,21 @@ void AppendLiveThoughtText(const std::wstring &text)
     SendMessageW(g_transcript, EM_SETSEL, position, position);
     CHARFORMAT2W format{};
     format.cbSize = sizeof(format);
-    format.dwMask = CFM_COLOR | CFM_FACE | CFM_SIZE | CFM_BOLD;
+    // Keep streamed reasoning outside the following Hide thoughts hyperlink.
+    format.dwMask = CFM_COLOR | CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_LINK;
     format.crTextColor = C_SOFT;
     format.yHeight = MulDiv(11 * 20, GetDpiForSystem(), 96);
     wcscpy_s(format.szFaceName, L"Segoe UI");
     SendMessageW(g_transcript, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&format);
     SendMessageW(g_transcript, EM_REPLACESEL, FALSE, (LPARAM)text.c_str());
 
-    const LONG added = (LONG)text.size();
+    CHARRANGE insertedSelection{};
+    SendMessageW(g_transcript, EM_EXGETSEL, 0, (LPARAM)&insertedSelection);
+    const LONG added = (LONG)NativeThoughtInsertedLength(position,
+        std::max(insertedSelection.cpMin, insertedSelection.cpMax));
     g_liveThought.bodyEnd += added;
-    ShiftThoughtRangeAfterInsert(link.first.cpMin, link.first.cpMax, position, added);
+    ShiftThoughtRangeAfterInsert(link.range.cpMin, link.range.cpMax, position, added);
+    ShiftThoughtRangeAfterInsert(link.section.cpMin, link.section.cpMax, position, added);
     if (follow)
     {
         SendMessageW(g_transcript, EM_SETSEL, -1, -1);
@@ -2790,10 +3391,34 @@ void AppendToolSummary(const Chat &chat, size_t messageIndex, size_t toolIndex, 
 {
     const auto key = U(chat.id) + ":" + std::to_string(messageIndex) + ":" + std::to_string(toolIndex);
     const bool expanded = g_expandedTools.count(key) != 0;
-    const auto start = GetWindowTextLengthW(g_transcript);
+    const auto start = RichTextLength(g_transcript);
     if (expanded)
     {
         RichAppend(g_transcript, McpSavedText(tool), tool.value("state", std::string()) == "error" ? C_RED_TEXT : C_CYAN_TEXT);
+        const auto artifactName = NativeMcpMediaArtifactFilename(tool);
+        if (!artifactName.empty())
+        {
+            const fs::path artifact = g_root / L"WinManager" / L"Broker" / L"gallery" / W(artifactName);
+            std::error_code error;
+            if (fs::is_regular_file(artifact, error) && !error)
+            {
+                const auto kind = MayaAttachmentType(artifact);
+                if (kind == MayaAttachmentKind::IMAGE || kind == MayaAttachmentKind::VIDEO)
+                {
+                    CHARRANGE range{};
+                    range.cpMin = RichTextLength(g_transcript);
+                    RichAppend(g_transcript, kind == MayaAttachmentKind::IMAGE
+                        ? L"Open full image\r\n" : L"Play video\r\n", C_CYAN_TEXT, false, true);
+                    range.cpMax = RichTextLength(g_transcript);
+                    g_attachmentLinks.push_back({range, artifact});
+                    if (kind == MayaAttachmentKind::IMAGE)
+                    {
+                        g_inlineImagePreviews.push_back({range.cpMin, artifact, {}});
+                        RichAppend(g_transcript, L"\r\n\r\n\r\n\r\n\r\n", C_TEXT);
+                    }
+                }
+            }
+        }
         RichAppend(g_transcript, L"Hide tool details\r\n\r\n", C_PURPLE_TEXT, false, true);
     }
     else
@@ -2804,7 +3429,7 @@ void AppendToolSummary(const Chat &chat, size_t messageIndex, size_t toolIndex, 
         event["skipped"] = tool.value("state", std::string()) == "skipped";
         RichAppend(g_transcript, McpCompactText(event) + L"Click to expand tool details\r\n\r\n", C_PURPLE_TEXT, false, true);
     }
-    const auto end = GetWindowTextLengthW(g_transcript);
+    const auto end = RichTextLength(g_transcript);
     g_toolLinks.push_back({CHARRANGE{start, end}, key});
 }
 void AppendLiveAnswerText(const Chat &chat, const std::wstring &text, size_t begin, size_t end, int initialSpaceBeforeTwips = 0)
@@ -2870,7 +3495,7 @@ void RefreshLiveAnswer(const Chat &chat)
                                g_liveAnswer.frozenUntil ? 180 : 0);
             g_liveAnswer.frozenUntil = cut;
         }
-        g_liveAnswer.tailStart = GetWindowTextLengthW(g_transcript);
+        g_liveAnswer.tailStart = RichTextLength(g_transcript);
         g_liveAnswer.tailToolLinks = g_toolLinks.size();
         g_liveAnswer.tailMarkdownLinks = g_markdownLinks.size();
         g_liveAnswer.tailCodeBlocks = g_codeBlocks.size();
@@ -2883,7 +3508,7 @@ void RefreshLiveAnswer(const Chat &chat)
         AppendLiveAnswerText(chat, text, 0, text.size());
     }
 
-    const LONG length = GetWindowTextLengthW(g_transcript);
+    const LONG length = RichTextLength(g_transcript);
     if (follow)
     {
         SendMessageW(g_transcript, EM_SETSEL, -1, -1);
@@ -2906,7 +3531,7 @@ void AppendLiveAnswer(const Chat &chat)
     if (!g_answer.reasoning.empty()) AppendThoughtSummary(chat, chat.messages.size(), g_answer);
     if (g_answer.text.empty() && g_answer.tools.empty() && !g_answer.toolLimit) return;
     g_liveAnswer.active = true;
-    g_liveAnswer.start = g_liveAnswer.tailStart = GetWindowTextLengthW(g_transcript);
+    g_liveAnswer.start = g_liveAnswer.tailStart = RichTextLength(g_transcript);
     g_liveAnswer.frozenUntil = 0;
     g_liveAnswer.baseToolLinks = g_liveAnswer.tailToolLinks = g_toolLinks.size();
     g_liveAnswer.baseMarkdownLinks = g_liveAnswer.tailMarkdownLinks = g_markdownLinks.size();
@@ -2995,9 +3620,11 @@ void RenderChat()
     for (size_t i = 0; i < chat.messages.size(); ++i)
     {
         const auto &m = chat.messages[i];
-        const auto userStart = GetWindowTextLengthW(g_transcript);
+        const auto userStart = RichTextLength(g_transcript);
         RichAppend(g_transcript, m.role == "user" ? L"You\r\n" : L"Maya\r\n", m.role == "user" ? C_CYAN_TEXT : C_PURPLE_TEXT,
                    true);
+        SetTranscriptRangeAppearance(userStart, RichTextLength(g_transcript),
+            m.role == "user" ? C_CYAN_TEXT : C_PURPLE_TEXT, C_CARD2, true);
         if (!m.reasoning.empty()) AppendThoughtSummary(chat, i, m);
         if (!m.error.empty())
             RichAppend(g_transcript, W(m.error) + L"\r\n", C_RED_TEXT);
@@ -3022,26 +3649,26 @@ void RenderChat()
             const bool video = kind == MayaAttachmentKind::VIDEO;
             RichAppend(g_transcript, image ? L"Image: " : video ? L"Video: " : L"File: ", C_MUTED);
             CHARRANGE range{};
-            range.cpMin = GetWindowTextLengthW(g_transcript);
+            range.cpMin = RichTextLength(g_transcript);
             const auto label = (image ? L"Preview " : video ? L"Play " : L"") + file.filename().wstring();
             RichAppend(g_transcript, label + L"\r\n", image || video ? C_CYAN_TEXT : C_MUTED, false, image || video);
             if (image)
             {
-                range.cpMax = GetWindowTextLengthW(g_transcript);
+                range.cpMax = RichTextLength(g_transcript);
                 g_attachmentLinks.push_back({range, file});
                 g_inlineImagePreviews.push_back({range.cpMin, file, {}});
                 RichAppend(g_transcript, L"\r\n\r\n\r\n\r\n\r\n", C_TEXT);
             }
             else if (video)
             {
-                range.cpMax = GetWindowTextLengthW(g_transcript);
+                range.cpMax = RichTextLength(g_transcript);
                 g_attachmentLinks.push_back({range, file});
                 if (g_inlineVideoPath == file)
                     RichAppend(g_transcript, L"\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n", C_TEXT);
             }
         }
         auto &ranges = m.role == "user" ? g_userMessageRanges : g_assistantMessageRanges;
-        ranges.push_back({userStart, GetWindowTextLengthW(g_transcript), (int)i});
+        ranges.push_back({userStart, RichTextLength(g_transcript), (int)i});
     }
     if (!g_inlineVideoPath.empty())
     {
@@ -3196,7 +3823,7 @@ void RefreshChatList()
     std::vector<int> unfiled;
     for (int index : recentOrder)
     {
-        const auto it = std::find_if(g_folders.begin(), g_folders.end(), [&](const Folder &f) {
+        const auto it = std::find_if(g_folders.begin(), g_folders.end(), [&](const ChatFolder &f) {
             return f.id == g_chats[index].folder;
         });
         if (!g_chats[index].pinned && it == g_folders.end())
@@ -3802,7 +4429,7 @@ void ShowChatMenu(HWND owner, LPARAM screenPoint, int activeChat = -1)
             return;
         auto name = TrimAndLimitName(*value, 60);
         if (name.empty()) return;
-        Folder folder{NewId(), std::move(name)};
+        ChatFolder folder{NewId(), std::move(name)};
         chat.folder = NativeChatFolderDestination(false, folder.id);
         g_folders.push_back(folder);
         SaveFolders();
@@ -4030,6 +4657,7 @@ void EnableBusy(bool b)
 {
     g_busy = b ? J_CHAT : g_modelSettingsRequestInFlight;
     UpdateModelSwitchButton();
+    SetLifecycleButtons(g_online, b || g_modelSettingsRequestInFlight != J_NONE);
     if (b)
         SetTimer(g_hwnd, 6, 1000, nullptr);
     else
@@ -4236,6 +4864,130 @@ LRESULT CALLBACK PageScrollSubclassProc(HWND control, UINT message, WPARAM w, LP
     }
     return DefSubclassProc(control, message, w, l);
 }
+LRESULT CALLBACK GenericPageWheelProc(HWND control, UINT message, WPARAM w, LPARAM l,
+                                      UINT_PTR id, DWORD_PTR)
+{
+    if (message == WM_NCDESTROY)
+    {
+        RemoveWindowSubclass(control, GenericPageWheelProc, id);
+        return DefSubclassProc(control, message, w, l);
+    }
+    if (message == WM_MOUSEWHEEL && GetParent(control) == g_hwnd)
+    {
+        wchar_t className[64]{};
+        GetClassNameW(control, className, (int)std::size(className));
+        const std::wstring cls(className);
+        const bool popupOpen = cls == L"ComboBox" &&
+            SendMessageW(control, CB_GETDROPPEDSTATE, 0, 0) != 0;
+        const LONG_PTR style = GetWindowLongPtrW(control, GWL_STYLE);
+        const bool editOwnsScroll = cls == L"Edit" && (style & ES_MULTILINE) &&
+                                    (style & (WS_VSCROLL | ES_AUTOVSCROLL));
+        const bool scrollableChild = cls == L"ListBox" || cls == L"SysListView32" ||
+                                     cls.rfind(L"RichEdit", 0) == 0 || editOwnsScroll;
+        SCROLLINFO scroll{sizeof(scroll), SIF_RANGE | SIF_PAGE | SIF_POS};
+        const bool childCanScroll = scrollableChild && GetScrollInfo(control, SB_VERT, &scroll) &&
+            NativePageChildCanScrollVertically(scroll.nPos, scroll.nMin, scroll.nMax,
+                                               static_cast<int>(scroll.nPage),
+                                               GET_WHEEL_DELTA_WPARAM(w));
+        if (NativePageWheelBubbles(NativePageUsesGenericScroll() && g_pageScrollLimit > 0,
+                                   popupOpen, childCanScroll))
+        {
+            PostMessageW(g_hwnd, message, w, l);
+            return 0;
+        }
+    }
+    return DefSubclassProc(control, message, w, l);
+}
+
+int NativePageContentBottom(HWND parent, int scrollOffset)
+{
+    int bottom = NativePageUsesGenericScroll() ? NativePageGenericContentTop : NativeLayoutReferenceTop;
+    for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+    {
+        if (!IsWindowVisible(child) || NativePageFixedChrome(child)) continue;
+        RECT rect{};
+        if (!GetWindowRect(child, &rect)) continue;
+        MapWindowPoints(HWND_DESKTOP, parent, reinterpret_cast<POINT*>(&rect), 2);
+        if (rect.right <= SidebarWidth()) continue;
+        bottom = std::max(bottom, NativePageContentAbsoluteBottom((int)rect.bottom, scrollOffset));
+    }
+    return bottom;
+}
+
+void ClipPageContentChildren(HWND parent, int viewportTop, int viewportBottom,
+                             bool forwardWheel)
+{
+    bool regionChanged = false, siblingStyleChanged = false;
+    for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+    {
+        if (!IsWindowVisible(child) || NativePageFixedChrome(child)) continue;
+        if (NativePageUsesGenericScroll())
+        {
+            const LONG_PTR style = GetWindowLongPtrW(child, GWL_STYLE);
+            if ((style & WS_CLIPSIBLINGS) == 0)
+            {
+                SetLastError(ERROR_SUCCESS);
+                const LONG_PTR previous = SetWindowLongPtrW(child, GWL_STYLE, style | WS_CLIPSIBLINGS);
+                if (previous != 0 || GetLastError() == ERROR_SUCCESS)
+                {
+                    SetWindowPos(child, nullptr, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                        SWP_NOOWNERZORDER | SWP_NOREDRAW | SWP_FRAMECHANGED);
+                    siblingStyleChanged = true;
+                }
+            }
+        }
+        RECT rect{};
+        if (!GetWindowRect(child, &rect)) continue;
+        MapWindowPoints(HWND_DESKTOP, parent, reinterpret_cast<POINT*>(&rect), 2);
+        if (rect.right <= SidebarWidth()) continue;
+
+        if (forwardWheel) SetWindowSubclass(child, GenericPageWheelProc, 3, 0);
+
+        const auto clipped = NativePageClipChildRegion((int)rect.top, (int)rect.bottom,
+                                                       viewportTop, viewportBottom);
+        const int width = (int)rect.right - (int)rect.left;
+        const int height = (int)rect.bottom - (int)rect.top;
+        if (width <= 0 || height <= 0) continue;
+
+        HRGN wanted = clipped.visible
+            ? CreateRectRgn(0, clipped.top, width, clipped.bottom)
+            : CreateRectRgn(0, 0, 0, 0);
+        if (!wanted) continue;
+
+        HRGN current = CreateRectRgn(0, 0, 0, 0);
+        const bool hasCurrent = current && GetWindowRgn(child, current) != ERROR;
+        if (clipped.full)
+        {
+            DeleteObject(wanted);
+            if (hasCurrent && SetWindowRgn(child, nullptr, FALSE)) regionChanged = true;
+            if (current) DeleteObject(current);
+            continue;
+        }
+        if (hasCurrent && EqualRgn(current, wanted))
+        {
+            DeleteObject(wanted);
+            DeleteObject(current);
+            continue;
+        }
+        if (current) DeleteObject(current);
+        if (SetWindowRgn(child, wanted, FALSE)) regionChanged = true;
+        else DeleteObject(wanted);
+    }
+    if (regionChanged || siblingStyleChanged)
+    {
+        RECT client{};
+        if (GetClientRect(parent, &client))
+        {
+            RECT invalid{SidebarWidth(), viewportTop, client.right,
+                         std::min(static_cast<int>(client.bottom), viewportBottom)};
+            // Region clipping exposes the parent behind partially hidden child controls.
+            // Erase that area with the themed page background before repainting children;
+            // RDW_NOERASE left black strips at the viewport edge on Settings pages.
+            RedrawWindow(parent, &invalid, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE);
+        }
+    }
+}
 std::string PreferredLanIPv4Address()
 {
     ULONG bytes = 15000;
@@ -4322,12 +5074,35 @@ void PostDone(Job job, Json val = {}, std::string error = {}, bool backgroundPol
 void RequestChatCancellation(std::string id, std::wstring profile)
 {
     std::thread([id = std::move(id), profile = std::move(profile)] {
+        auto reportFailure = [&] {
+            bool notify = false;
+            {
+                std::lock_guard<std::mutex> lock(g_jobIdMutex);
+                if (g_jobId == id)
+                {
+                    g_cancelled = false;
+                    g_cancelSent = false;
+                    g_chatCancelFailureId = id;
+                    notify = true;
+                }
+            }
+            if (notify && g_hwnd)
+                PostMessageW(g_hwnd, WM_CHAT_CANCEL_FAILED, 0, 0);
+        };
         try
         {
             MayaHttp a(Configuration(g_root, profile));
-            a.Post(L"/v1/strata/cancel", {{"id", id}});
+            const auto response = a.Post(L"/v1/strata/cancel", {{"id", id}});
+            if (!NativeChatCancelConfirmed(response))
+            {
+                reportFailure();
+                return;
+            }
+            std::lock_guard<std::mutex> lock(g_jobIdMutex);
+            if (g_jobId == id)
+                a.Cancel(g_streamHandle);
         }
-        catch (...) {}
+        catch (...) { reportFailure(); }
     }).detach();
 }
 
@@ -4335,12 +5110,16 @@ void WorkerJob(Job job, std::wstring action, bool backgroundPoll, std::string in
 {
     auto profile = g_profile;
     const auto brokerOperation = g_brokerOperation;
-    std::thread([job, action = std::move(action), profile, backgroundPoll, input = std::move(input), brokerOperation]() mutable {
+    const bool bootstrapInstall = job == J_UPDATE_START && g_updateBootstrapInstall;
+    std::thread([job, action = std::move(action), profile, backgroundPoll, input = std::move(input),
+                 brokerOperation, bootstrapInstall]() mutable {
         try
         {
-            const DWORD timeout = job == J_RESTART ? 660000 : job == J_UPDATE_START ? 3600000
-                : job == J_BROKER && brokerOperation == "enable" ? 4 * 60 * 60 * 1000
-                : job == J_BROKER && brokerOperation == "download" ? 3 * 60 * 60 * 1000 : 180000;
+            const DWORD timeout = bootstrapInstall ? 8U * 60U * 60U * 1000U
+                : job == J_UPDATE_CHECK ? 20U * 60U * 1000U
+                : job == J_RESTART ? 660000 : job == J_UPDATE_START ? 3600000
+                : job == J_COMFY_PACKAGE && action == L"comfy-install" ? 45U * 60U * 1000U
+                : job == J_BROKER ? NativeBrokerWorkerTimeoutMs(brokerOperation) : 180000;
             const size_t outputLimit = job == J_BROKER && brokerOperation == "tree" ? 16 * 1024 * 1024 : 131072;
             auto j = RunWorker(g_worker, g_root, action.c_str(), timeout, g_root / profile, input, outputLimit);
             if (!input.empty()) SecureZeroMemory(input.data(), input.size());
@@ -4355,7 +5134,8 @@ void WorkerJob(Job job, std::wstring action, bool backgroundPoll, std::string in
 }
 void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
 {
-    const bool backgroundRoutine = backgroundPoll && (job == J_UPDATE_CHECK || job == J_TURBO_INFO);
+    const bool backgroundRoutine = backgroundPoll &&
+        (job == J_UPDATE_CHECK || job == J_TURBO_INFO || job == J_MCP);
     const bool isModelSettingsRequest = job == J_MODEL_SETTINGS_PREVIEW || job == J_MODEL_SETTINGS_SAVE;
     const bool settingsDuringChat = isModelSettingsRequest && g_busy == J_CHAT &&
         NativeModelSettingsRequestMayOverlapChat(true, g_modelSettingsRequestInFlight != J_NONE);
@@ -4415,6 +5195,11 @@ void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
         WorkerJob(job, action ? action : L"status", backgroundPoll);
         return;
     }
+    if (job == J_COMFY_PACKAGE)
+    {
+        WorkerJob(job, action ? action : L"comfy-check", false);
+        return;
+    }
     auto profile = g_profile;
     const auto deleteFile = g_deleteFile;
     const auto deleteThen = g_deleteThen;
@@ -4426,9 +5211,10 @@ void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
     const auto leftoverPath = g_leftoverPath;
     const auto allRequests = g_allRequests;
     const int budgetRequest = g_budgetRequest;
+    const auto mayaRoot = g_root;
     const auto budgetInfo = g_contextData.value("budget", Json::object());
     std::thread([job, profile, deleteFile, deleteThen, deleteFiles, priceRequest, modelSettingsRequest, sharedRequest, turboRequest,
-                 leftoverPath, allRequests, budgetRequest, budgetInfo, backgroundPoll] {
+                 leftoverPath, allRequests, budgetRequest, budgetInfo, mayaRoot, backgroundPoll] {
         try
         {
             MayaHttp a(Configuration(g_root, profile));
@@ -4452,6 +5238,7 @@ void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
             }
             case J_MODELS:
                 j = a.Get(L"/api/models");
+                j = NativeMergeLocalModelProfiles(std::move(j), mayaRoot, Utf8(profile));
                 if (ModelContextTelemetryRequested(j))
                     try { j["live_context"] = a.Get(L"/api/context"); } catch (...) { j["live_context"] = Json::object(); }
                 break;
@@ -4638,17 +5425,41 @@ std::wstring BrokerEndpoint()
     return L"http://" + HeaderApiAddress() + L"/broker/mcp";
 }
 
+std::wstring BrokerHubIntegrityDescription(const Json &integrity)
+{
+    if (!integrity.is_object() || !integrity.contains("algorithm") || !integrity["algorithm"].is_string())
+        return L"verification metadata unavailable";
+    const auto algorithm = integrity["algorithm"].get<std::string>();
+    if (algorithm == "sha256") return L"the Hub-published SHA-256 file digest";
+    if (algorithm == "git-sha1") return L"the Hub-published Git blob SHA-1 object ID";
+    if (algorithm == "git-sha256") return L"the Hub-published Git blob SHA-256 object ID";
+    if (algorithm == "size-only") return L"only the Hub-published file size (no content digest was available)";
+    return L"an unrecognized Hub verification method";
+}
+
 void PopulateBrokerSnapshot(const Json &snapshot)
 {
     if (snapshot.contains("broker") && snapshot["broker"].is_object()) g_brokerData = snapshot["broker"];
+    std::string selectedAccountId;
+    const int previousAccountIndex = (int)SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0);
+    if (previousAccountIndex >= 0 && previousAccountIndex < (int)g_brokerAccounts.size())
+        selectedAccountId = g_brokerAccounts[previousAccountIndex].value("id", std::string());
     const auto accounts = snapshot.value("accounts", Json::array());
     g_brokerAccounts = accounts.is_array() ? accounts.get<std::vector<Json>>() : std::vector<Json>{};
     SendMessageW(g_brokerAccountList, LB_RESETCONTENT, 0, 0);
-    for (const auto &account : g_brokerAccounts)
+    int selectedAccountIndex = -1;
+    for (size_t i = 0; i < g_brokerAccounts.size(); ++i)
     {
+        const auto &account = g_brokerAccounts[i];
         const auto label = W(account.value("label", account.value("id", std::string())));
         SendMessageW(g_brokerAccountList, LB_ADDSTRING, 0, (LPARAM)label.c_str());
+        const auto id = account.value("id", std::string());
+        if ((!selectedAccountId.empty() && id == selectedAccountId) ||
+            (selectedAccountId.empty() && id == "@public"))
+            selectedAccountIndex = static_cast<int>(i);
     }
+    if (selectedAccountIndex < 0 && !g_brokerAccounts.empty()) selectedAccountIndex = 0;
+    if (selectedAccountIndex >= 0) SendMessageW(g_brokerAccountList, LB_SETCURSEL, selectedAccountIndex, 0);
     const auto roots = snapshot.value("roots", Json::array());
     g_brokerRootValues = roots.is_array() ? roots.get<std::vector<Json>>() : std::vector<Json>{};
     SendMessageW(g_brokerRoots, LB_RESETCONTENT, 0, 0);
@@ -4695,9 +5506,24 @@ void SelectBrokerArtifact(int index)
     if (item.value("mime_type", std::string()).rfind("image/", 0) == 0 &&
         item.value("size_bytes", uint64_t(0)) <= 16 * 1024 * 1024)
     {
-        auto image = std::make_unique<Image>(g_brokerPreviewPath.c_str());
-        if (image->GetLastStatus() == Ok && image->GetWidth() <= 8192 && image->GetHeight() <= 8192)
-            g_brokerPreviewImage = std::move(image);
+        if (!MayaEnsureGdiplus(g_gdiplusToken))
+            SetText(g_brokerGalleryDetails, details + L"\r\nImage preview is unavailable because GDI+ could not be initialized.");
+        else
+        {
+            auto image = std::make_unique<Image>(g_brokerPreviewPath.c_str());
+            if (image->GetLastStatus() == Ok)
+            {
+                const auto width = image->GetWidth();
+                const auto height = image->GetHeight();
+                if (width && height && width <= 8192 && height <= 8192 &&
+                    static_cast<uint64_t>(width) * height <= 60000000ULL)
+                    g_brokerPreviewImage = std::move(image);
+                else
+                    SetText(g_brokerGalleryDetails, details + L"\r\nImage preview is unavailable because its dimensions are invalid or too large.");
+            }
+            else
+                SetText(g_brokerGalleryDetails, details + L"\r\nImage preview could not be decoded.");
+        }
     }
     if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
 }
@@ -4756,6 +5582,16 @@ void AttachSelectedBrokerArtifactToChat()
         SetFocus(g_input);
 }
 
+std::wstring BrokerSlotContinuityText()
+{
+    const auto retention = g_brokerData.find("kv_slot_retention_enabled");
+    if (retention == g_brokerData.end() || !retention->is_boolean())
+        return L"This Broker version has not reported DeepSeek disk-slot retention; do not assume Maya's in-memory KV was saved.";
+    if (retention->get<bool>())
+        return L"DeepSeek disk-slot retention is enabled. Matching prompt and tool histories may restore from disk; this is not a snapshot of the active in-memory KV.";
+    return L"DeepSeek disk-slot retention is disabled. Maya rebuilds conversation state from the history the client sends after reload.";
+}
+
 void UpdateBrokerStatusDisplay()
 {
     const auto state = g_brokerData.value("state", std::string("unknown"));
@@ -4772,30 +5608,220 @@ void UpdateBrokerStatusDisplay()
         SetText(g_brokerDetails, L"Maya profile: " + W(g_brokerData.value("profile", std::string())) +
             L"\r\nModel: " + W(g_brokerData.value("model", std::string())) +
             L"\r\nMedia runtime: " + (g_brokerData.value("media_runtime_ready", false) ? L"ready" : L"missing") +
-            L"\r\nConversation: the MCP host must replay history; Maya's in-memory KV cache is not saved." +
+            L"\r\nConversation: " + BrokerSlotContinuityText() +
+            L" External API clients must keep and replay matching prompt and tool history." +
             L"\r\nLAN API uses plain HTTP. Bearer credentials are not encrypted in transit.");
     else if (state == "disabled")
         SetText(g_brokerDetails, L"Default Maya startup remains unchanged. Enabling Broker builds the native C++ Broker and CUDA media runtime, then hands Maya over only after preflight succeeds.");
     SetLifecycleButtons(g_online);
-    if (g_brokerTab == 0) SetPageControls();
+    if (g_brokerTab == 0 && !BrokerModeSwitchTransitionActive()) SetPageControls();
 }
 
 void BeginBrokerRequest(Json request)
 {
-    if (g_busy != J_NONE) return;
+    if (g_busy != J_NONE || g_modelSettingsRequestInFlight != J_NONE)
+    {
+        const bool abandonedModeSwitch = g_brokerModeSwitchOperation || g_brokerSwitchPendingAfterStatus;
+        if (abandonedModeSwitch)
+        {
+            g_brokerModeSwitchOperation = false;
+            g_brokerSwitchPendingAfterStatus = false;
+            SetLifecycleButtons(g_online);
+        }
+        SetText(g_status, abandonedModeSwitch
+            ? L"Mode switch cancelled: Maya Win-Manager is finishing another action. No runtime was changed."
+            : L"Broker action not started: Maya Win-Manager is finishing another action.");
+        return;
+    }
     g_brokerOperation = request.value("operation", std::string());
     g_brokerRequest = std::move(request);
     const auto operation = g_brokerOperation;
     SetText(g_brokerState, operation == "enable" ? L"Building and starting Maya Broker…" :
-        operation == "disable" ? L"Stopping Broker and restoring Maya…" :
+        operation == "disable" ? L"Stopping Broker and restoring Maya's previous state…" :
+        operation == "switch-to-maya" ? L"Stopping Broker and starting Maya only…" :
         operation == "preflight" ? L"Checking local prerequisites…" :
         operation == "download" ? L"Downloading and verifying the selected Hugging Face file…" :
+        operation == "repositories" ? L"Loading your Hugging Face model repositories…" :
         operation == "tree" ? L"Loading Hugging Face repository files…" :
         L"Working with Broker settings…");
-    SetText(g_brokerDetails, L"Runs in the hidden Manager worker. Media catalog and generation calls unload/reload Maya; the external MCP host must retain and replay chat history because the engine does not export its in-memory KV cache.");
+    SetText(g_brokerDetails, L"Runs in the hidden Manager worker. Media catalog and generation calls unload/reload Maya. " +
+        BrokerSlotContinuityText() + L" External API clients must retain and replay matching prompt and tool history.");
     BeginJob(J_BROKER, L"broker", false);
-    SetPageControls();
-    if (g_page == BROKER) Layout();
+    SetLifecycleButtons(g_online, true);
+    if (g_brokerModeSwitchOperation)
+        SetText(g_status, g_brokerModeSwitchTargetBroker
+            ? L"Switching to Maya + Broker; Maya will reload behind the Broker."
+            : operation == "disable"
+                ? L"Switching to Maya only by restoring Maya's prior running model state after Broker releases its API."
+                : L"Switching to Maya only; Maya will start on its configured address after Broker releases it.");
+    if (g_brokerModeSwitchOperation)
+        LayoutHeaderControls();
+    else
+    {
+        SetPageControls();
+        if (g_page == BROKER) Layout();
+    }
+}
+
+void BeginLiveModeSwitch(bool metricsFresh = false, bool brokerStatusFresh = false)
+{
+    if (g_brokerSwitchPendingAfterMetrics || g_brokerModeSwitchDeferred ||
+        g_brokerSwitchPendingAfterStatus || g_brokerModeSwitchOperation) return;
+    if (g_busy != J_NONE || g_modelSettingsRequestInFlight != J_NONE)
+    {
+        const bool readOnlyJob = g_busy == J_STATUS || g_busy == J_TOKENS ||
+            g_busy == J_REFRESH ||
+            (g_busy == J_BROKER && NativeBrokerModeSwitchCanWaitForBrokerOperation(g_brokerOperation));
+        if (readOnlyJob && g_modelSettingsRequestInFlight == J_NONE)
+        {
+            g_brokerModeSwitchDeferred = true;
+            SetLifecycleButtons(g_online);
+            SetText(g_status, L"Mode switch queued behind a read-only status check; Maya and Broker will be checked again before switching.");
+            return;
+        }
+        const wchar_t *reason = g_busy == J_CHAT ? L"Maya is still answering. Let the response finish, then switch."
+            : g_busy == J_BROKER ? L"A Broker operation is still running. Wait for it to finish, then switch."
+            : g_modelSettingsRequestInFlight != J_NONE ? L"An engine-settings check is still running. Wait for it to finish, then switch."
+            : L"Maya Win-Manager is finishing another action. Wait for it to finish, then switch.";
+        SetText(g_status, std::wstring(L"Mode switch blocked: ") + reason);
+        return;
+    }
+    if (!metricsFresh && (g_online || MayaBrokerProcessPresent()))
+    {
+        g_brokerSwitchPendingAfterMetrics = true;
+        SetLifecycleButtons(g_online);
+        SetText(g_status, L"Checking Maya's latest activity counts before switching...");
+        if (!NativeBrokerModeSwitchWaitsForMetrics(g_busy == J_REFRESH, g_metricsInFlight.load()))
+            BeginJob(J_REFRESH);
+        return;
+    }
+
+    const bool brokerActive = MayaBrokerProcessPresent();
+    const bool targetBroker = NativeBrokerModeSwitchTarget(brokerActive, g_online,
+                                                           g_brokerStartWithBroker);
+    if (!g_online && !brokerActive)
+    {
+        if (!g_brokerStartMode)
+        {
+            SetText(g_status, L"Mode switch blocked: the Maya startup selector is unavailable.");
+            return;
+        }
+        SendMessageW(g_brokerStartMode, CB_SETCURSEL, targetBroker ? 1 : 0, 0);
+        if (!SaveBrokerStartMode()) return;
+        SetLifecycleButtons(false);
+        LayoutHeaderControls();
+        SetText(g_status, targetBroker
+            ? L"Startup mode set to Maya + Broker. Maya remains stopped until you press Start."
+            : L"Startup mode set to Maya only. Maya remains stopped until you press Start.");
+        return;
+    }
+
+    const auto live = g_metrics.value("live", Json::object());
+    const bool countsKnown = live.is_object() && live.contains("active") && live["active"].is_number_integer() &&
+                             live.contains("queued") && live["queued"].is_number_integer() &&
+                             live.contains("writing") && live["writing"].is_number_integer();
+    const bool idle = countsKnown && live.value("active", int64_t(-1)) == 0 &&
+                      live.value("queued", int64_t(-1)) == 0 && live.value("writing", int64_t(-1)) == 0;
+    if (g_online && !countsKnown)
+    {
+        SetText(g_status, L"Switch blocked: Maya has not confirmed that active and queued requests are clear.");
+        return;
+    }
+    if ((g_online || brokerActive) && !idle)
+    {
+        SetText(g_status, L"Switch blocked: Maya has active or queued work, or its activity counts are unknown. Let it finish, then switch.");
+        return;
+    }
+
+    if (brokerActive && !brokerStatusFresh)
+    {
+        g_brokerSwitchPendingAfterStatus = true;
+        SetLifecycleButtons(g_online);
+        SetText(g_status, L"Refreshing Broker ownership and media-job status before switching...");
+        BeginBrokerRequest(Json{{"operation", "status"}});
+        return;
+    }
+    const bool brokerSupportsMayaOnlySwitch = g_brokerData.value(
+        "supports_live_maya_only_switch", false);
+    const bool mayaWasRunningBeforeBroker =
+        g_brokerData.contains("maya_was_running_before_broker") &&
+        g_brokerData["maya_was_running_before_broker"].is_boolean() &&
+        g_brokerData["maya_was_running_before_broker"].get<bool>();
+    const bool modelWasLoadedBeforeBroker =
+        g_brokerData.contains("maya_model_was_loaded_before_broker") &&
+        g_brokerData["maya_model_was_loaded_before_broker"].is_boolean() &&
+        g_brokerData["maya_model_was_loaded_before_broker"].get<bool>();
+    const char *switchOperation = NativeBrokerModeSwitchOperation(
+        targetBroker, brokerSupportsMayaOnlySwitch,
+        mayaWasRunningBeforeBroker, modelWasLoadedBeforeBroker);
+    if (brokerActive && !switchOperation)
+    {
+        constexpr wchar_t reason[] = L"This running Broker cannot guarantee Maya will return with its model loaded. Update/restart Broker from Win-Manager while Maya is idle, then retry. No runtime was changed.";
+        SetLifecycleButtons(g_online);
+        SetText(g_brokerState, L"Broker update required before switching to Maya only.");
+        SetText(g_brokerDetails, reason);
+        SetText(g_status, reason);
+        return;
+    }
+    if (brokerActive && !NativeBrokerModeSwitchMayProceedAfterStatus(
+            g_brokerData.value("state", std::string("unknown")),
+            g_brokerData.value("media_lease", true), switchOperation != nullptr))
+    {
+        SetLifecycleButtons(g_online);
+        SetText(g_status, g_brokerData.value("media_lease", false)
+            ? L"Switch blocked: a Broker media job still holds the model lease."
+            : L"Switch blocked: Broker did not confirm a ready state. Refresh Broker status and retry.");
+        return;
+    }
+
+    if (!g_brokerStartMode)
+    {
+        SetText(g_status, L"Switch blocked: the Maya startup mode selector is unavailable.");
+        return;
+    }
+    g_brokerModeSwitchTargetBroker = targetBroker;
+    g_brokerModeSwitchOperation = true;
+    BeginBrokerRequest(Json{{"operation", switchOperation}});
+}
+
+void CompletePendingBrokerSwitchAfterMetrics(bool metricsFresh)
+{
+    if (!g_brokerSwitchPendingAfterMetrics) return;
+    g_brokerSwitchPendingAfterMetrics = false;
+    SetLifecycleButtons(g_online);
+    if (!metricsFresh)
+    {
+        SetText(g_status, L"Mode switch cancelled: Maya's activity could not be verified. No runtime was changed.");
+        return;
+    }
+    BeginLiveModeSwitch(true);
+}
+
+void CompletePendingBrokerSwitchAfterStatus(bool statusFresh)
+{
+    if (!g_brokerSwitchPendingAfterStatus) return;
+    g_brokerSwitchPendingAfterStatus = false;
+    SetLifecycleButtons(g_online);
+    if (!statusFresh)
+    {
+        SetText(g_status, L"Mode switch cancelled: Broker status could not be verified. No runtime was changed.");
+        return;
+    }
+    BeginLiveModeSwitch(true, true);
+}
+
+void BeginStartWithSelectedMode(HWND owner, bool automatic)
+{
+    if (!g_brokerStartWithBroker)
+    {
+        BeginJob(J_START, L"start");
+        return;
+    }
+    if (!automatic && MessageBoxW(owner,
+        L"Build and start Maya with Broker? The first build can take time and download pinned source. Maya stays untouched if preflight finds active work or a dependency problem.",
+        L"Start Maya + Broker", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+        return;
+    BeginBrokerRequest(Json{{"operation", "enable"}});
 }
 
 void ShowContextCount(uint64_t tokens, uint64_t maximum, bool approximate)
@@ -4906,7 +5932,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                 if (!AppendHistoryRecord(chat, TruncateChatHistory(chat.messages.size() - 1)))
                 {
                     g_pendingChatRetryAt = GetTickCount64() + 30000;
-                    SetText(g_status, L"Could not replace the interrupted answer; the existing chat was kept.");
+                    SetText(g_status, ChatHistoryWriteFailure(L"Could not replace the interrupted answer; the existing chat was kept."));
                     return;
                 }
                 chat.messages.pop_back();
@@ -4975,7 +6001,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
         {
             if (!AppendHistoryRecord(chat, ReplaceChatHistoryFrom((size_t)g_editMessage, MessageRecord(user))))
             {
-                SetText(g_status, L"Could not save the edit; the existing conversation was kept.");
+                SetText(g_status, ChatHistoryWriteFailure(L"Could not save the edit; the existing conversation was kept."));
                 return;
             }
             chat.messages.resize((size_t)g_editMessage);
@@ -4988,7 +6014,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
         {
             if (!AppendLog(chat, user))
             {
-                SetText(g_status, L"Could not save the message; it was not sent.");
+                SetText(g_status, ChatHistoryWriteFailure(L"Could not save the message; it was not sent."));
                 return;
             }
             chat.messages.push_back(user);
@@ -5032,9 +6058,13 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
     EnableBusy(true);
     ++g_contextSeq;
     KillTimer(g_hwnd, 5);
+    auto profile = g_profile;
     {
         std::lock_guard<std::mutex> lock(g_jobIdMutex);
         g_jobId = resumeJob;
+        g_jobProfile = profile;
+        g_jobProfileCaptured = true;
+        g_chatCancelFailureId.clear();
     }
     g_cancelled = false;
     g_cancelSent = false;
@@ -5057,7 +6087,6 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
         AddNativeChatDefaultThinkBudget(body, g_health, g_samplingPrefs, activeModel,
                                         U(ChatThinking(chat)), chat.thinkingPicked, chat.thinkingFor);
     }
-    auto profile = g_profile;
     std::vector<Message> serverHistory;
     std::string serverSystem;
     Json serverHealth;
@@ -5079,10 +6108,11 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                 requestChat.system = std::move(system);
                 // shortcut: saved server-extracted files are re-read per request; cache only if this proves slow.
                 body["messages"] = BuildChatMessages(requestChat, history, false, health, &a);
-                if (g_cancelled.load()) throw std::runtime_error("Attachment processing was cancelled.");
             }
+            if (!NativeChatArmStream(g_cancelled, g_streamAwaitingJobId))
+                throw std::runtime_error("Chat request was cancelled before the stream began.");
             bool announced = !resumeJob.empty();
-            a.Stream(body, g_streamHandle, [&announced, profile, &a](const Json &j) {
+            a.Stream(body, g_streamHandle, [&announced, profile](const Json &j) {
                 std::wstring r, t;
                 Json stats = Json::object();
                 if (j.contains("usage"))
@@ -5092,6 +6122,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                 if (j.contains("id") && j["id"].is_string())
                 {
                     const auto id = j["id"].get<std::string>();
+                    g_streamAwaitingJobId = false;
                     std::string cancelId;
                     {
                         std::lock_guard<std::mutex> lock(g_jobIdMutex);
@@ -5101,10 +6132,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                             cancelId = g_jobId;
                     }
                     if (!cancelId.empty())
-                    {
                         RequestChatCancellation(cancelId, profile);
-                        a.Cancel(g_streamHandle);
-                    }
                     if (!announced)
                     {
                         announced = true;
@@ -5133,10 +6161,12 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                         g_streamParts.push_back({StreamPart::STATS, {}, std::move(stats)});
                 }
             }, resumeJob);
+            g_streamAwaitingJobId = false;
             PostDone(J_CHAT, {{"ok", true}});
         }
         catch (const std::exception &e)
         {
+            g_streamAwaitingJobId = false;
             PostDone(J_CHAT, {}, NativeChatFailureText(g_cancelled.load(), e.what()));
         }
     }).detach();
@@ -5257,7 +6287,7 @@ void RegenerateLastAnswer()
         return;
     if (keep != before && !AppendHistoryRecord(g_chats[g_chat], TruncateChatHistory(keep)))
     {
-        SetText(g_status, L"Could not save the regenerate point; chat history was kept.");
+        SetText(g_status, ChatHistoryWriteFailure(L"Could not save the regenerate point; chat history was kept."));
         return;
     }
     messages.resize(keep);
@@ -5267,15 +6297,28 @@ void StopChat()
 {
     g_cancelled = true;
     std::string id;
+    std::wstring requestProfile;
+    bool requestProfileCaptured = false;
     {
         std::lock_guard<std::mutex> lock(g_jobIdMutex);
         id = g_jobId;
+        requestProfile = g_jobProfile;
+        requestProfileCaptured = g_jobProfileCaptured;
     }
-    if (id.empty())
-        SetText(g_status, L"Stop requested; waiting for Maya's stream ID…");
-    else if (!g_cancelSent.exchange(true))
-        RequestChatCancellation(id, g_profile);
-    Api().Cancel(g_streamHandle);
+    const auto cancelProfile = NativeChatCancellationProfile(requestProfileCaptured, requestProfile, g_profile);
+    if (!NativeChatStopCanCloseStream(!id.empty(), g_streamAwaitingJobId.load()))
+    {
+        // A strata_resume stream keeps running if its reader disconnects. Maya assigns and
+        // sends the resumable ID after MCP readiness/preparation; let the stream deliver it
+        // so the callback can cancel the server job before this request is closed.
+        SetText(g_status, L"Stop requested; waiting for Maya's stream ID before closing it…");
+        return;
+    }
+    if (NativeChatCancelReady(true, g_cancelSent.load(), !id.empty()) && !g_cancelSent.exchange(true))
+    {
+        SetText(g_status, L"Stopping chat…");
+        RequestChatCancellation(id, cancelProfile);
+    }
 }
 
 void LoadStatusData()
@@ -5406,7 +6449,31 @@ void OpenHeaderApiAddress(HWND owner)
 void UpdateAboutFacts()
 {
     if (g_aboutFacts)
-        SetText(g_aboutFacts, W(MayaAboutFacts(g_health, g_metrics, U(Configuration(g_root, g_profile).Address()))));
+    {
+        auto facts = MayaAboutFacts(g_health, g_metrics, U(Configuration(g_root, g_profile).Address()));
+        RECT client{};
+        GetClientRect(g_hwnd, &client);
+        const bool compactAbout = client.bottom > 0 && client.bottom - NativePageGenericContentTop - 22 < 650;
+        if (compactAbout)
+        {
+            std::istringstream lines(facts);
+            std::string line, compactFacts;
+            const char *wanted[] = {"Version:", "Model:", "Context:", "KV cache:", "Images:",
+                                    "GPU:", "CPU:", "RAM:", "API:"};
+            while (std::getline(lines, line))
+            {
+                const bool keep = std::any_of(std::begin(wanted), std::end(wanted), [&](const char *prefix)
+                {
+                    return line.rfind(prefix, 0) == 0;
+                });
+                if (!keep) continue;
+                if (!compactFacts.empty()) compactFacts += '\n';
+                compactFacts += line;
+            }
+            facts = compactFacts;
+        }
+        SetText(g_aboutFacts, W(facts));
+    }
     const auto engine = g_metrics.value("engine", Json::object());
     const auto version = engine.value("maya_version", g_health.value("version", std::string()));
     const bool validVersion = !version.empty() && version.size() <= 32 &&
@@ -5428,7 +6495,11 @@ void UpdateAboutFacts()
 void UpdateSupportLinkVisibility()
 {
     const auto placement = NativeSupportLinkPlacementFor(g_updateInstallVisible, g_updateWatching);
-    if (g_supportAbout) ShowWindow(g_supportAbout, g_page == ABOUT && placement.about ? SW_SHOW : SW_HIDE);
+    RECT client{};
+    if (g_hwnd) GetClientRect(g_hwnd, &client);
+    const bool compactAbout = client.bottom > 0 && client.bottom - NativePageGenericContentTop - 22 < 650;
+    if (g_supportAbout)
+        ShowWindow(g_supportAbout, g_page == ABOUT && placement.about && !compactAbout ? SW_SHOW : SW_HIDE);
 }
 
 void ApplyCompactVisibility()
@@ -5436,9 +6507,11 @@ void ApplyCompactVisibility()
     for (HWND child = GetWindow(g_hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
     {
         const bool controller = child == g_headerLayer || child == g_profileBox || child == g_start || child == g_stop || child == g_restart ||
-                                child == g_update || child == g_compactToggle || child == g_status || child == g_detail;
+                                child == g_update || child == g_compactToggle || child == g_brokerStartModeLabel || child == g_brokerSwitch ||
+                                child == g_brokerStartMode || child == g_status || child == g_detail;
         ShowWindow(child, controller ? SW_SHOW : SW_HIDE);
     }
+    if (g_brokerStartMode) EnableWindow(g_brokerStartMode, g_busy == J_NONE);
 }
 
 void SetPageControls()
@@ -5480,14 +6553,20 @@ void SetPageControls()
                    g_savings, g_savingsRefresh, g_savingsReset, g_priceModels, g_priceInput, g_priceCached,
                    g_priceOutput, g_pricePeak, g_priceSave, g_priceCancel, g_priceDefault,
                    g_priceLabels[0], g_priceLabels[1], g_priceLabels[2], g_priceLabels[3], g_priceLabels[4],
-                   g_brokerTabs[0], g_brokerTabs[1], g_brokerTabs[2], g_brokerState, g_brokerDetails, g_brokerEndpoint,
-                   g_brokerPreflight, g_brokerEnable, g_brokerDisable, g_brokerRefresh, g_brokerEndpointCopy, g_brokerKeyCopy,
+                   g_brokerTabs[0], g_brokerTabs[1], g_brokerTabs[2], g_brokerTabs[3], g_brokerState, g_brokerDetails, g_brokerEndpoint,
+                    g_brokerStartModeLabel, g_brokerStartMode, g_brokerStartModeHint,
+                    g_brokerPreflight, g_brokerEnable, g_brokerDisable, g_brokerRefresh, g_brokerEndpointCopy, g_brokerKeyCopy,
                    g_brokerAccountList, g_brokerAccountName, g_brokerToken, g_brokerAccountAdd, g_brokerAccountRemove,
-                   g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerBrowse, g_brokerTree, g_brokerDownload, g_brokerRootPath, g_brokerRoots,
+                   g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerMyRepos, g_brokerBrowse, g_brokerTree, g_brokerDownload, g_brokerRootPath, g_brokerRoots,
                    g_brokerRootAdd, g_brokerRootRemove, g_brokerGallery, g_brokerGalleryDetails,
-                   g_brokerGalleryRefresh, g_brokerGalleryOpen, g_brokerGalleryAttach})
+                   g_brokerGalleryRefresh, g_brokerGalleryOpen, g_brokerGalleryAttach,
+                   g_brokerPackageStatus, g_brokerPackageDetails, g_brokerComfyCheck, g_brokerComfyInstall})
         if (h)
             ShowWindow(h, SW_HIDE);
+    ShowWindow(g_brokerStartModeLabel, SW_SHOW);
+    ShowWindow(g_brokerStartMode, SW_SHOW);
+    ShowWindow(g_brokerSwitch, SW_SHOW);
+    EnableWindow(g_brokerStartMode, g_busy == J_NONE);
     if (g_transcript) EnableWindow(g_transcript, g_page == CHAT);
     for (auto h : g_monitorGpuButtons) if (h) ShowWindow(h, SW_HIDE);
     for (auto h : g_samplingLabels) if (h) ShowWindow(h, SW_HIDE);
@@ -5657,7 +6736,8 @@ void SetPageControls()
         for (auto tab : g_brokerTabs) if (tab) ShowWindow(tab, SW_SHOW);
         if (g_brokerTab == 0)
         {
-            for (auto h : {g_brokerState, g_brokerDetails, g_brokerEndpoint, g_brokerPreflight,
+            for (auto h : {g_brokerState, g_brokerDetails, g_brokerEndpoint, g_brokerStartModeLabel,
+                           g_brokerStartMode, g_brokerStartModeHint, g_brokerPreflight,
                            g_brokerEnable, g_brokerDisable, g_brokerRefresh, g_brokerEndpointCopy, g_brokerKeyCopy})
                 if (h) ShowWindow(h, SW_SHOW);
             const auto state = g_brokerData.value("state", std::string());
@@ -5666,22 +6746,29 @@ void SetPageControls()
             EnableWindow(g_brokerDisable, ready && !g_brokerData.value("media_lease", false) && g_busy == J_NONE);
             EnableWindow(g_brokerPreflight, g_busy == J_NONE);
             EnableWindow(g_brokerRefresh, g_busy == J_NONE);
+            EnableWindow(g_brokerStartMode, g_busy == J_NONE);
             EnableWindow(g_brokerEndpointCopy, ready);
             EnableWindow(g_brokerKeyCopy, ready && g_busy == J_NONE);
         }
         else if (g_brokerTab == 1)
         {
             for (auto h : {g_brokerAccountList, g_brokerAccountName, g_brokerToken, g_brokerAccountAdd,
-                           g_brokerAccountRemove, g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerBrowse, g_brokerTree,
+                           g_brokerAccountRemove, g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerMyRepos, g_brokerBrowse, g_brokerTree,
                            g_brokerDownload, g_brokerRootPath, g_brokerRoots, g_brokerRootAdd, g_brokerRootRemove})
                 if (h) ShowWindow(h, SW_SHOW);
-            EnableWindow(g_brokerAccountRemove, SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0) != LB_ERR);
+            const int selectedAccount = (int)SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0);
+            const bool removableAccount = selectedAccount >= 0 && selectedAccount < (int)g_brokerAccounts.size() &&
+                g_brokerAccounts[selectedAccount].value("id", std::string()) != "@public";
+            EnableWindow(g_brokerAccountList, g_busy == J_NONE);
+            EnableWindow(g_brokerAccountRemove, removableAccount);
+            EnableWindow(g_brokerMyRepos, removableAccount && g_busy == J_NONE);
+            EnableWindow(g_brokerBrowse, g_busy == J_NONE);
             EnableWindow(g_brokerDownload, SendMessageW(g_brokerTree, LB_GETCURSEL, 0, 0) != LB_ERR &&
-                SendMessageW(g_brokerCategory, CB_GETCURSEL, 0, 0) > 0 && g_busy == J_NONE);
+                SendMessageW(g_brokerCategory, CB_GETCURSEL, 0, 0) > 0 && !g_brokerTreeShowsRepositories && g_busy == J_NONE);
             EnableWindow(g_brokerRootRemove, SendMessageW(g_brokerRoots, LB_GETCURSEL, 0, 0) > 0 && g_busy == J_NONE);
             EnableWindow(g_brokerAccountAdd, g_busy == J_NONE);
         }
-        else
+        else if (g_brokerTab == 2)
         {
             for (auto h : {g_brokerGallery, g_brokerGalleryDetails, g_brokerGalleryRefresh, g_brokerGalleryOpen,
                            g_brokerGalleryAttach})
@@ -5689,6 +6776,13 @@ void SetPageControls()
             EnableWindow(g_brokerGalleryRefresh, g_busy == J_NONE);
             EnableWindow(g_brokerGalleryOpen, g_brokerSelectedArtifact >= 0 && g_busy == J_NONE);
             EnableWindow(g_brokerGalleryAttach, g_brokerSelectedArtifact >= 0 && g_busy == J_NONE);
+        }
+        else
+        {
+            for (auto h : {g_brokerPackageStatus, g_brokerPackageDetails, g_brokerComfyCheck, g_brokerComfyInstall})
+                if (h) ShowWindow(h, SW_SHOW);
+            EnableWindow(g_brokerComfyCheck, g_busy == J_NONE);
+            EnableWindow(g_brokerComfyInstall, g_comfyPackageData.value("ready", false) && g_busy == J_NONE);
         }
     }
 }
@@ -5729,16 +6823,48 @@ void Layout()
     NativeLayoutTransition transition;
     RECT c{};
     GetClientRect(g_hwnd, &c);
+    const bool fixedOffsetPage = g_page == MODELS &&
+        (g_modelSheetOpen || g_modelSettingsOpen || g_leftoverOpen);
+    NativeResponsiveLayoutScope responsiveLayout((int)c.bottom, g_compactMode, fixedOffsetPage);
+    g_lastLayoutScalePermille = g_layoutScalePermille;
     if (g_compactMode)
     {
-        Place(g_headerLayer, 0, 0, (int)c.right, std::min(128, (int)c.bottom));
-        Place(g_profileBox, 138, 18, 208, 34);
-        Place(g_start, 356, 18, 88, 34);
-        Place(g_stop, 452, 18, 82, 34);
-        Place(g_restart, 542, 18, 94, 34);
-        Place(g_update, 644, 18, 100, 34);
-        Place(g_compactToggle, 752, 18, 120, 34);
-        Place(g_status, 24, 72, std::max(120, (int)c.right - 48), 26);
+        wchar_t startLabel[64]{};
+        if (g_start) GetWindowTextW(g_start, startLabel, (int)std::size(startLabel));
+        const bool brokerActiveLabel = wcscmp(startLabel, L"Broker Active") == 0;
+        int profileWidth = 0;
+        const int startWidth = NativeButtonLabelWidth(g_hwnd, g_start,
+            brokerActiveLabel ? NativeBrokerActiveButtonMinimumWidth : g_brokerStartWithBroker ? 150 : 96,
+            brokerActiveLabel ? 24 : 32);
+        const int stopWidth = 72, restartWidth = 84;
+        const int updateWidth = NativeButtonLabelWidth(g_hwnd, g_update, 120, 24);
+        const int compactWidth = 84, compactGap = 6;
+        const int available = std::max(0, (int)c.right - 138 - 24);
+        const int required = startWidth + stopWidth + restartWidth + updateWidth + compactWidth + 5 * compactGap;
+        profileWidth = std::max(0, available - required);
+        int x = 138;
+        Place(g_headerLayer, 0, 0, (int)c.right, std::min(NativeLayoutReferenceTop, (int)c.bottom));
+        Place(g_profileBox, x, 18, profileWidth, 34);
+        x += profileWidth + compactGap;
+        Place(g_start, x, 18, startWidth, 34);
+        x += startWidth + compactGap;
+        Place(g_stop, x, 18, stopWidth, 34);
+        x += stopWidth + compactGap;
+        Place(g_restart, x, 18, restartWidth, 34);
+        x += restartWidth + compactGap;
+        Place(g_update, x, 18, updateWidth, 34);
+        x += updateWidth + compactGap;
+        Place(g_compactToggle, x, 18, compactWidth, 34);
+        const int modeWidth = 154, modeLabelWidth = 76;
+        const int switchWidth = NativeButtonLabelWidth(g_hwnd, g_brokerSwitch, 210, 24);
+        const int modeRight = (int)c.right - 24;
+        const int switchX = modeRight - switchWidth;
+        const int modeComboX = switchX - 8 - modeWidth;
+        const int modeLabelX = modeComboX - 8 - modeLabelWidth;
+        Place(g_status, 24, 72, std::max(0, modeLabelX - 36), 26);
+        Place(g_brokerStartModeLabel, modeLabelX, 72, modeLabelWidth, 24);
+        Place(g_brokerStartMode, modeComboX, 68, modeWidth, 30);
+        Place(g_brokerSwitch, switchX, 68, switchWidth, 30);
         Place(g_detail, 24, 104, std::max(120, (int)c.right - 48), 22);
         ApplyCompactVisibility();
         RaiseHeaderControls();
@@ -5760,10 +6886,13 @@ void Layout()
     }
     if (g_page != MONITOR) g_monitorScrollY = 0;
     GetClientRect(g_hwnd, &c);
-    int w = c.right, h = c.bottom, side = SidebarWidth(), top = 128;
+    const bool genericScrollPage = NativePageUsesGenericScroll();
+    int w = c.right, h = c.bottom, side = SidebarWidth(),
+        top = genericScrollPage ? NativePageGenericContentTop : NativeLayoutReferenceTop;
+    const int bodyH = NativePageLogicalBodyHeight(h - top - 22);
     const auto monitorBounds = MonitorPageBoundsFor(pageStartX, std::max(0, w - pageStartX - 28));
     const int monitorPageX = monitorBounds.left, monitorPageWidth = monitorBounds.width;
-    const int monitorContentTop = g_page == MONITOR ? MonitorPageContentTop(monitorPageWidth, g_metrics) : 150;
+    const int monitorContentTop = g_page == MONITOR ? MonitorPageContentTop(monitorPageWidth, g_metrics) : NativePageGenericContentTop;
     const int monitorScrollLimit = g_page == MONITOR
         ? MonitorPageScrollLimit(monitorContentTop, monitorPageWidth, gpuRows, gpuExpanded, h - 22, requestRows) : 0;
     g_monitorScrollY = std::clamp(g_monitorScrollY, 0, monitorScrollLimit);
@@ -5779,6 +6908,8 @@ void Layout()
         g_pageScrollLimit = monitorScrollLimit;
     else if (modelCatalogPage)
         g_pageScrollLimit = std::max(0, modelButtonsRawY + 34 + 16 - (h - 22));
+    else if (genericScrollPage)
+        g_pageScrollLimit = g_otherPageScrollLimit;
     else
         g_pageScrollLimit = 0;
     if (!modelCatalogPage) g_catalogScrollY = 0;
@@ -5788,48 +6919,118 @@ void Layout()
     }
     else if (modelCatalogPage)
         g_catalogScrollY = std::clamp(g_catalogScrollY, 0, g_pageScrollLimit);
-    const int navTop = 132, navStep = 42;
-    for (int i = 0; i < 10; ++i)
+    else if (genericScrollPage)
+        g_otherPageScrollY = NativePageScrollClamp(g_otherPageScrollY, g_pageScrollLimit);
+    constexpr int navTop = 132;
+    const bool settingsMenuVisible = g_sidebarOpen && g_settingsMenuExpanded;
+    const auto navLayout = NativeSidebarNavLayoutFor(h, g_sidebarOpen, settingsMenuVisible);
+    const int navScale = std::max(1, g_layoutScalePermille);
+    const bool inverseNavScale = g_layoutPlacementActive && navScale < 1000;
+    const int navPlacedHeight = inverseNavScale
+        ? std::max(1, MulDiv(navLayout.itemHeight, 1000, navScale)) : navLayout.itemHeight;
+    std::array<bool, 10> visibleNav{};
+    for (int slot = 0; slot < navLayout.itemCount; ++slot)
     {
-        ShowWindow(g_nav[i], SW_SHOW);
-        Place(g_nav[i], g_sidebarOpen ? 20 : 12, navTop + i * navStep,
-              g_sidebarOpen ? 200 : 48, g_sidebarOpen ? 40 : 42);
+        const int navIndex = NativeSidebarNavIndexAt(slot, settingsMenuVisible);
+        if (navIndex >= 0 && navIndex < (int)visibleNav.size()) visibleNav[(size_t)navIndex] = true;
+    }
+    for (size_t i = 0; i < visibleNav.size(); ++i)
+        if (g_nav[i] && (IsWindowVisible(g_nav[i]) != FALSE) != visibleNav[i])
+            ShowWindow(g_nav[i], visibleNav[i] ? SW_SHOW : SW_HIDE);
+    for (int slot = 0; slot < navLayout.itemCount; ++slot)
+    {
+        const int navIndex = NativeSidebarNavIndexAt(slot, settingsMenuVisible);
+        if (navIndex < 0 || navIndex >= (int)std::size(g_nav) || !g_nav[navIndex]) continue;
+        const bool settingsChild = NativeSidebarNavIndexIsSettingsChild(navIndex);
+        const HWND nav = g_nav[navIndex];
+        int navY = navTop + slot * navLayout.itemStep;
+        if (inverseNavScale && navY >= NativeLayoutReferenceTop)
+            navY = NativeLayoutReferenceTop + MulDiv(navY - NativeLayoutReferenceTop, 1000, navScale);
+        Place(nav, g_sidebarOpen ? (settingsChild ? 34 : 20) : 12, navY,
+              g_sidebarOpen ? (settingsChild ? 186 : 200) : 48, navPlacedHeight);
     }
     Place(g_sidebarToggle, g_sidebarOpen ? 206 : 12, g_sidebarOpen ? 28 : 68,
           g_sidebarOpen ? 28 : 48, 28);
-    Place(g_modelSidebar, g_sidebarOpen ? 18 : 12, std::max(116, h - (g_sidebarOpen ? 124 : 128)),
+    Place(g_modelSidebar, g_sidebarOpen ? 18 : 12, navLayout.modelCardTop,
           g_sidebarOpen ? 204 : 48, g_sidebarOpen ? 60 : 48);
-    ShowWindow(g_modelSidebar, SW_SHOW);
+    if (g_modelSidebar && !IsWindowVisible(g_modelSidebar)) ShowWindow(g_modelSidebar, SW_SHOW);
     Place(g_savedLine, 20, std::max(552, h - 52), 200, 32);
     UpdateSavingsSidebar();
     const int controllerLeft = side + 24;
     const int controllerWidth = std::max(0, w - controllerLeft - 24);
     const bool fullControllerRow = controllerWidth >= 848;
+    wchar_t startLabel[64]{};
+    if (g_start) GetWindowTextW(g_start, startLabel, (int)std::size(startLabel));
+    const bool brokerActiveLabel = wcscmp(startLabel, L"Broker Active") == 0;
     const int controlGap = controllerWidth < 400 ? 0 : controllerWidth < 600 ? 4 : 8;
     const int maxProfileWidth = std::max(0, controllerWidth - 5 * controlGap);
-    const int profileWidth = fullControllerRow ? 260
+    int profileWidth = fullControllerRow ? 260
         : std::clamp(controllerWidth * 3 / 10, std::min(96, maxProfileWidth), maxProfileWidth);
     const int actionWidth = fullControllerRow ? 0
         : std::max(0, (controllerWidth - profileWidth - 5 * controlGap) / 5);
+    int actionWidths[] = {fullControllerRow ? 108 : actionWidth, fullControllerRow ? 108 : actionWidth,
+                          fullControllerRow ? 108 : actionWidth,
+                          fullControllerRow ? NativeButtonLabelWidth(g_hwnd, g_update, 120, 24) : actionWidth,
+                          fullControllerRow ? 100 : actionWidth};
+    if (fullControllerRow && brokerActiveLabel)
+    {
+        actionWidths[0] = NativeButtonLabelWidth(g_hwnd, g_start, NativeBrokerActiveButtonMinimumWidth, 24);
+        if (controllerWidth < 890)
+        {
+            actionWidths[1] = 100;
+            actionWidths[2] = 100;
+            actionWidths[3] = NativeButtonLabelWidth(g_hwnd, g_update, 120, 24);
+            actionWidths[4] = 94;
+        }
+    }
+    else if (fullControllerRow && g_brokerStartWithBroker)
+    {
+        actionWidths[0] = NativeButtonLabelWidth(g_hwnd, g_start, 150, 32);
+    }
+    else if (!fullControllerRow)
+    {
+        const int startWidth = NativeButtonLabelWidth(g_hwnd, g_start,
+            brokerActiveLabel ? NativeBrokerActiveButtonMinimumWidth : g_brokerStartWithBroker ? 150 : 96,
+            brokerActiveLabel ? 24 : 32);
+        actionWidths[0] = startWidth;
+        actionWidths[1] = 78;
+        actionWidths[2] = 92;
+        actionWidths[3] = NativeButtonLabelWidth(g_hwnd, g_update, 120, 24);
+        actionWidths[4] = 88;
+        const int required = actionWidths[0] + actionWidths[1] + actionWidths[2] + actionWidths[3] + actionWidths[4] + 5 * controlGap;
+        profileWidth = std::min(profileWidth, std::max(0, controllerWidth - required));
+    }
+    const int actionWidthTotal = actionWidths[0] + actionWidths[1] + actionWidths[2] + actionWidths[3] + actionWidths[4];
+    profileWidth = std::min(profileWidth,
+        std::max(0, controllerWidth - 5 * controlGap - actionWidthTotal));
     int actionX = controllerLeft + profileWidth + controlGap;
     Place(g_profileBox, controllerLeft, 18, profileWidth, 34);
-    Place(g_start, actionX, 18, fullControllerRow ? 108 : actionWidth, 34);
-    actionX += (fullControllerRow ? 108 : actionWidth) + controlGap;
-    Place(g_stop, actionX, 18, fullControllerRow ? 108 : actionWidth, 34);
-    actionX += (fullControllerRow ? 108 : actionWidth) + controlGap;
-    Place(g_restart, actionX, 18, fullControllerRow ? 108 : actionWidth, 34);
-    actionX += (fullControllerRow ? 108 : actionWidth) + controlGap;
-    Place(g_update, actionX, 18, fullControllerRow ? 124 : actionWidth, 34);
-    actionX += (fullControllerRow ? 124 : actionWidth) + controlGap;
-    Place(g_compactToggle, actionX, 18, fullControllerRow ? 100 : actionWidth, 34);
+    Place(g_start, actionX, 18, actionWidths[0], 34);
+    actionX += actionWidths[0] + controlGap;
+    Place(g_stop, actionX, 18, actionWidths[1], 34);
+    actionX += actionWidths[1] + controlGap;
+    Place(g_restart, actionX, 18, actionWidths[2], 34);
+    actionX += actionWidths[2] + controlGap;
+    Place(g_update, actionX, 18, actionWidths[3], 34);
+    actionX += actionWidths[3] + controlGap;
+    Place(g_compactToggle, actionX, 18, actionWidths[4], 34);
     const int statusX = side + 24;
     const int undoWidth = NativeChatUndoAvailable(g_pendingChatDeletes.size()) ? 84 : 0;
-    Place(g_status, statusX, 65, std::max(0, w - statusX - undoWidth - 32), 24);
+    const int modeWidth = w < 850 ? 148 : 164, modeLabelWidth = 78;
+    const int switchWidth = NativeButtonLabelWidth(g_hwnd, g_brokerSwitch, 210, 24);
+    const int modeRight = w - 24 - (undoWidth ? undoWidth + 12 : 0);
+    const int switchX = modeRight - switchWidth;
+    const int modeComboX = switchX - 8 - modeWidth;
+    const int modeLabelX = modeComboX - 8 - modeLabelWidth;
+    Place(g_status, statusX, 65, std::max(0, modeLabelX - statusX - 12), 24);
+    Place(g_brokerStartModeLabel, modeLabelX, 63, modeLabelWidth, 24);
+    Place(g_brokerStartMode, modeComboX, 60, modeWidth, 30);
+    Place(g_brokerSwitch, switchX, 60, switchWidth, 30);
     Place(g_undoDelete, w - 104, 61, 80, 30);
     ShowWindow(g_undoDelete, NativeChatUndoAvailable(g_pendingChatDeletes.size()) ? SW_SHOW : SW_HIDE);
     Place(g_detail, statusX, 91, std::max(0, w - statusX - 24), 22);
-    Place(g_headerLayer, 0, 0, w, 128);
-    int x = side + 24, bodyY = top, bodyW = w - side - 48, bodyH = h - top - 22;
+    Place(g_headerLayer, 0, 0, w, NativeLayoutReferenceTop);
+    int x = side + 24, bodyY = top, bodyW = w - side - 48;
     const auto chatColumn = NativeChatColumnFor(x, bodyW, 220, 768);
     const int chatX = chatColumn.left, chatW = chatColumn.width;
     Place(g_newChat, x, bodyY, 126, 32);
@@ -5840,17 +7041,19 @@ void Layout()
     Place(g_chatOptions, chatX + std::max(0, chatW - chatOptionsWidth), bodyY, chatOptionsWidth, 30);
     Place(g_chatModelMenu, chatX, bodyY, std::min(330, std::max(0, chatW - chatOptionsWidth - 16)), 30);
     const int composerTop = bodyY + bodyH - g_inputHeight - 52;
-    Place(g_transcript, chatX + 8, bodyY + 42, std::max(0, chatW - 16), std::max(0, composerTop - bodyY - 100));
+    Place(g_transcript, chatX + 8, bodyY + 42, std::max(0, chatW - 16),
+          std::max(0, composerTop - bodyY - 132));
     Place(g_greeting, chatX + 24, bodyY + 82, std::max(0, chatW - 48), 38);
     Place(g_greetingModel, chatX + 24, bodyY + 126, std::max(0, chatW - 48), 42);
     const int ideaGap = 12, ideaWidth = std::max(0, (chatW - 48 - ideaGap) / 2);
     for (int i = 0; i < 4; ++i)
         Place(g_ideas[i], chatX + 24 + (i % 2) * (ideaWidth + ideaGap), bodyY + 182 + (i / 2) * 52, ideaWidth, 42);
-    Place(g_jumpLatest, chatX + std::max(0, chatW - 122), bodyY + bodyH - 158, std::min(104, chatW), 28);
-    Place(g_editLast, chatX, bodyY + bodyH - 144, 110, 28);
-    Place(g_regenerate, chatX + 118, bodyY + bodyH - 144, 110, 28);
-    Place(g_cancelEdit, chatX + 236, bodyY + bodyH - 144, 100, 28);
-    Place(g_answerOptions, chatX + 344, bodyY + bodyH - 144, 112, 28);
+    const int chatActionY = composerTop - 86;
+    Place(g_jumpLatest, chatX + std::max(0, chatW - 122), chatActionY, std::min(104, chatW), 28);
+    Place(g_editLast, chatX, chatActionY, 110, 28);
+    Place(g_regenerate, chatX + 118, chatActionY, 110, 28);
+    Place(g_cancelEdit, chatX + 236, chatActionY, 100, 28);
+    Place(g_answerOptions, chatX + 344, chatActionY, 112, 28);
     Place(g_contextMeter, chatX + 14, composerTop - 34, chatW - 28, 22);
     Place(g_input, chatX + 12, composerTop, std::max(0, chatW - 24), g_inputHeight);
     const int composerY = bodyY + bodyH - 42;
@@ -6056,11 +7259,13 @@ void Layout()
     Place(g_minimizeToTrayCheck, x + 24, bodyY + 430, settingsLeftWidth - 42, 26);
     Place(g_saveWindowsStartup, x + 24, bodyY + 462, 170, 34);
     Place(g_shortcutsButton, x + 210, bodyY + 462, 190, 34);
-    Place(g_defaultInstructionsLabel, x + 24, bodyY + 502, std::max(0, bodyW - 282), 22);
-    Place(g_defaultInstructions, x + 24, bodyY + 530, bodyW - 48, std::max(70, bodyH - 540));
+    Place(g_defaultInstructionsLabel, x + 24, bodyY + 508, std::max(0, bodyW - 282), 22);
+    Place(g_defaultInstructions, x + 24, bodyY + 534, bodyW - 48, std::max(70, bodyH - 566));
     const bool wideAbout = bodyW >= 760;
     const int aboutTeamY = bodyY;
-    const int aboutTeamHeight = 86;
+    const bool compactAbout = bodyH < 650;
+    if (g_page == ABOUT) UpdateAboutFacts();
+    const int aboutTeamHeight = compactAbout ? 76 : 86;
     Place(g_mayaProjectCredit, x + 18, aboutTeamY + 10, bodyW - 36, 24);
     const int teamLinkGap = 10;
     const int teamLinkWidth = std::max(120, (bodyW - 36 - 2 * teamLinkGap) / 3);
@@ -6070,12 +7275,12 @@ void Layout()
     Place(g_mayaComaintainerGithub, x + 18 + 2 * (teamLinkWidth + teamLinkGap),
           aboutTeamY + 44, bodyW - 36 - 2 * (teamLinkWidth + teamLinkGap), 30);
     const int aboutRowY = bodyY + aboutTeamHeight + 12;
-    const int aboutRowHeight = std::min(320, std::max(272, bodyH - 548));
+    const int aboutRowHeight = compactAbout ? 250 : std::min(320, std::max(272, bodyH - 548));
     const int aboutFactsWidth = wideAbout ? bodyW * 57 / 100 : bodyW;
     const int aboutAuthorX = wideAbout ? x + aboutFactsWidth + 14 : x;
     const int aboutAuthorY = wideAbout ? aboutRowY : aboutRowY + aboutRowHeight + 10;
     const int aboutAuthorWidth = wideAbout ? bodyW - aboutFactsWidth - 14 : bodyW;
-    const int aboutAuthorHeight = wideAbout ? aboutRowHeight : 210;
+    const int aboutAuthorHeight = wideAbout ? aboutRowHeight : (compactAbout ? 250 : 210);
     Place(g_aboutFacts, x + 16, aboutRowY + 54, aboutFactsWidth - 32, aboutRowHeight - 68);
     Place(g_mayaVersionLink, x + 16, aboutRowY + 12, aboutFactsWidth - 32, 30);
     Place(g_authorCredit, aboutAuthorX + 18, aboutAuthorY + 18, aboutAuthorWidth - 36, 44);
@@ -6100,13 +7305,25 @@ void Layout()
             ReleaseDC(g_hwnd, summaryDc);
         }
     }
-    const int changelogHeight = std::min(360, std::max({220, bodyH - (updateRow - bodyY) - 126,
+    if (compactAbout)
+    {
+        updateSummaryHeight = 56;
+        const auto compactSummary = W(g_updateSummaryText);
+        SetText(g_updateSummary, compactSummary.empty()
+            ? L"Maya update information is unavailable. Open Full release notes for details."
+            : compactSummary.c_str());
+    }
+    else
+        SetText(g_updateSummary, W(g_updateSummaryText));
+    int changelogHeight = std::min(360, std::max({220, bodyH - (updateRow - bodyY) - 126,
         updateSummaryHeight + 144}));
+    if (compactAbout)
+        changelogHeight = std::max(120, bodyY + bodyH - 8 - updateRow);
     g_aboutUpdateCardHeight = changelogHeight;
     const int updateSummaryTop = updateRow + 12;
     const int releaseNotesTop = updateSummaryTop + updateSummaryHeight + 12;
     const int updateButtonsTop = updateRow + changelogHeight - 44;
-    const int releaseNotesHeight = std::max(64, updateButtonsTop - releaseNotesTop - 8);
+    const int releaseNotesHeight = compactAbout ? 0 : std::max(64, updateButtonsTop - releaseNotesTop - 8);
     Place(g_updateSummary, x + 18, updateSummaryTop, updateSummaryWidth, updateSummaryHeight);
     Place(g_releaseNotes, x + 18, releaseNotesTop, bodyW - 36, releaseNotesHeight);
     Place(g_updateNotes, x + 18, updateButtonsTop, 210, 32);
@@ -6118,9 +7335,24 @@ void Layout()
     Place(GetDlgItem(g_hwnd, 260), x + 232, reportButtons, 170, 34);
     Place(g_aboutReport, x, reportButtons + 40,
           bodyW, std::max(80, bodyH - (reportButtons - bodyY) - 46));
+    if (g_page == ABOUT)
+    {
+        const bool showAboutSupport = !compactAbout;
+        ShowWindow(g_updateSummary, SW_SHOW);
+        ShowWindow(g_releaseNotes, compactAbout ? SW_HIDE : SW_SHOW);
+        if (compactAbout)
+            ShowWindow(g_supportAbout, SW_HIDE);
+        else
+            UpdateSupportLinkVisibility();
+        ShowWindow(g_aboutReportCopy, showAboutSupport ? SW_SHOW : SW_HIDE);
+        ShowWindow(GetDlgItem(g_hwnd, 260), showAboutSupport ? SW_SHOW : SW_HIDE);
+        ShowWindow(g_aboutReport,
+                   showAboutSupport && g_aboutLogVisible && GetWindowTextLengthW(g_aboutReport) > 0
+                       ? SW_SHOW : SW_HIDE);
+    }
     Place(g_dataInfo, x, bodyY, bodyW, 180);
     Place(g_clearDataButton, x, bodyY + 196, 260, 38);
-    Place(g_saveDefaultInstructions, x + bodyW - 234, bodyY + 498, 210, 30);
+    Place(g_saveDefaultInstructions, x + bodyW - 234, bodyY + 508, 210, 30);
     const int pricingTop = bodyY + bodyH - 166;
     Place(g_savings, x, bodyY, bodyW, std::max(180, pricingTop - bodyY - 14));
     const int priceGap = 14;
@@ -6161,10 +7393,11 @@ void Layout()
         Place(g_sharedDefaultsCheck, x + 12, bodyY + 86, std::max(0, bodyW - 24), 28);
         Place(g_sharedDefaultsSummary, x + 12, bodyY + 115, std::max(0, bodyW - 24), 13);
         const int sampleGap = 24, sampleW = std::max(0, (bodyW - 2 * sampleGap) / 3);
+        const int samplingRowStep = bodyH < 650 ? 112 : 120;
         for (int i = 0; i < 9; ++i)
         {
             const int col = i % 3, row = i / 3;
-            const int sx = x + col * (sampleW + sampleGap), sy = bodyY + 148 + row * 120;
+            const int sx = x + col * (sampleW + sampleGap), sy = bodyY + 148 + row * samplingRowStep;
             Place(g_samplingLabels[i], sx + 12, sy, std::max(0, sampleW - 24), 22);
             Place(g_samplingFields[i], sx + 12, sy + 28, std::max(0, sampleW - 24), 34);
         }
@@ -6178,49 +7411,61 @@ void Layout()
         Place(g_settingsSave, footerLeft + saveWidth + resetWidth + 2 * footerGap,
               bodyY + bodyH - 48, applyWidth, 36);
     }
+    const bool compactConnect = bodyH < 600;
     const int connectCopyWidth = std::min(112, std::max(0, bodyW - 36));
     const int connectCopyX = x + bodyW - 12 - connectCopyWidth;
     for (int i = 0; i < 3; ++i)
     {
-        const int cy = bodyY + 42 + i * 80;
+        const int cy = bodyY + (compactConnect ? 30 : 42) + i * (compactConnect ? 72 : 80);
         Place(g_connectTitle[i], x + 12, cy, std::max(0, bodyW - 24), 22);
         Place(g_connectValue[i], x + 12, cy + 26, std::max(0, connectCopyX - x - 24), 34);
         Place(g_connectCopy[i], connectCopyX, cy + 26, connectCopyWidth, 34);
     }
-    Place(g_connectAuth, x + 12, bodyY + 286, std::max(0, bodyW - 24), 26);
-    Place(g_connectInfo, x + 12, bodyY + 316, std::max(0, bodyW - 24), 40);
-    Place(g_connectKeyLabel, x + 12, bodyY + 374, std::max(0, bodyW - 24), 20);
+    Place(g_connectAuth, x + 12, bodyY + (compactConnect ? 256 : 286), std::max(0, bodyW - 24), 26);
+    Place(g_connectInfo, x + 12, bodyY + (compactConnect ? 284 : 316), std::max(0, bodyW - 24),
+          compactConnect ? 40 : 40);
+    Place(g_connectKeyLabel, x + 12, bodyY + (compactConnect ? 342 : 374), std::max(0, bodyW - 24), 20);
     const int keyClearWidth = std::min(112, std::max(0, (bodyW - 36) / 2));
     const int keySaveWidth = std::min(108, std::max(0, bodyW - 36 - keyClearWidth - 12));
     const int keyClearX = x + bodyW - 12 - keyClearWidth;
     const int keySaveX = keyClearX - 12 - keySaveWidth;
-    Place(g_connectKey, x + 12, bodyY + 398, std::max(0, keySaveX - x - 24), 34);
-    Place(g_connectKeySave, keySaveX, bodyY + 398, keySaveWidth, 34);
-    Place(g_connectKeyClear, keyClearX, bodyY + 398, keyClearWidth, 34);
-    Place(g_connectExampleLabel, x + 12, bodyY + 456, std::max(0, bodyW - 24), 22);
+    const int connectKeyY = bodyY + (compactConnect ? 366 : 398);
+    Place(g_connectKey, x + 12, connectKeyY, std::max(0, keySaveX - x - 24), 34);
+    Place(g_connectKeySave, keySaveX, connectKeyY, keySaveWidth, 34);
+    Place(g_connectKeyClear, keyClearX, connectKeyY, keyClearWidth, 34);
+    Place(g_connectExampleLabel, x + 12, bodyY + (compactConnect ? 430 : 456), std::max(0, bodyW - 24), 22);
     const int exampleCopyWidth = std::min(132, std::max(0, bodyW - 36));
     const int exampleCopyX = x + bodyW - 12 - exampleCopyWidth;
     const int exampleSelectWidth = std::min(250, std::max(0, exampleCopyX - x - 24));
-    Place(g_connectExamples, x + 12, bodyY + 484, exampleSelectWidth, 34);
-    Place(g_connectCopyExample, exampleCopyX, bodyY + 484, exampleCopyWidth, 34);
-    Place(g_connectExample, x + 12, bodyY + 528, std::max(0, bodyW - 24), std::max(60, bodyH - 550));
-    const int brokerTabGap = 10, brokerTabWidth = std::max(1, (bodyW - 2 * brokerTabGap) / 3);
-    for (int i = 0; i < 3; ++i)
+    const int exampleControlsY = bodyY + (compactConnect ? 458 : 484);
+    Place(g_connectExamples, x + 12, exampleControlsY, exampleSelectWidth, 34);
+    Place(g_connectCopyExample, exampleCopyX, exampleControlsY, exampleCopyWidth, 34);
+    Place(g_connectExample, x + 12, bodyY + (compactConnect ? 498 : 528), std::max(0, bodyW - 24),
+          compactConnect ? std::max(48, bodyH - 485) : std::max(60, bodyH - 550));
+    const int brokerTabGap = 8, brokerTabWidth = std::max(1, (bodyW - 3 * brokerTabGap) / 4);
+    for (int i = 0; i < 4; ++i)
         Place(g_brokerTabs[i], x + i * (brokerTabWidth + brokerTabGap), bodyY, brokerTabWidth, 34);
     const int brokerPanelY = bodyY + 46;
     if (g_brokerTab == 0)
     {
-        const int buttonGap = 10, buttonW = std::max(1, (bodyW - 5 * buttonGap) / 6);
+        const int buttonGap = 10;
+        const bool twoRows = bodyW < 1120;
+        const int columns = twoRows ? 3 : 6;
+        const int buttonW = std::max(1, (bodyW - 32 - (columns - 1) * buttonGap) / columns);
         Place(g_brokerState, x + 20, brokerPanelY + 22, std::max(1, bodyW - 40), 34);
         Place(g_brokerDetails, x + 20, brokerPanelY + 62, std::max(1, bodyW - 40), 122);
-        Place(g_brokerEndpoint, x + 20, brokerPanelY + 190, std::max(1, bodyW - 40), 30);
-        const int actionY = brokerPanelY + 238;
-        Place(g_brokerPreflight, x + 16, actionY, buttonW, 36);
-        Place(g_brokerEnable, x + 16 + buttonW + buttonGap, actionY, buttonW, 36);
-        Place(g_brokerDisable, x + 16 + 2 * (buttonW + buttonGap), actionY, buttonW, 36);
-        Place(g_brokerRefresh, x + 16 + 3 * (buttonW + buttonGap), actionY, buttonW, 36);
-        Place(g_brokerEndpointCopy, x + 16 + 4 * (buttonW + buttonGap), actionY, buttonW, 36);
-        Place(g_brokerKeyCopy, x + 16 + 5 * (buttonW + buttonGap), actionY, buttonW, 36);
+        Place(g_brokerStartModeHint, x + 20, brokerPanelY + 190, std::max(1, bodyW - 40), 42);
+        const int actionY = brokerPanelY + 278;
+        Place(g_brokerEndpoint, x + 20, brokerPanelY + 232, std::max(1, bodyW - 40), 30);
+        const HWND actions[] = {g_brokerPreflight, g_brokerEnable, g_brokerDisable,
+                                g_brokerRefresh, g_brokerEndpointCopy, g_brokerKeyCopy};
+        for (int i = 0; i < 6; ++i)
+        {
+            const int column = twoRows ? i % 3 : i;
+            const int row = twoRows ? i / 3 : 0;
+            Place(actions[i], x + 16 + column * (buttonW + buttonGap),
+                  actionY + row * 42, buttonW, 36);
+        }
     }
     else if (g_brokerTab == 1)
     {
@@ -6238,13 +7483,14 @@ void Layout()
         Place(g_brokerAccountAdd, formX, accountY + 92, accountButtonW, 34);
         Place(g_brokerAccountRemove, formX + accountButtonW + smallGap, accountY + 92, formW - accountButtonW - smallGap, 34);
         const int browseX = x + bodyW - 192;
-        const int fieldsW = std::max(3, bodyW - 232);
+        const int fieldsW = std::max(3, bodyW - 344);
         const int repositoryW = fieldsW * 45 / 100;
         const int revisionW = fieldsW * 20 / 100;
         const int categoryW = std::max(1, fieldsW - repositoryW - revisionW);
         Place(g_brokerRepository, x + 16, repoY + 12, repositoryW, 32);
         Place(g_brokerRevision, x + 24 + repositoryW, repoY + 12, revisionW, 32);
         Place(g_brokerCategory, x + 32 + repositoryW + revisionW, repoY + 12, categoryW, 32);
+        Place(g_brokerMyRepos, browseX - 112, repoY + 12, 104, 32);
         Place(g_brokerBrowse, browseX, repoY + 12, 176, 32);
         Place(g_brokerTree, x + 16, repoY + 52, std::max(1, bodyW - 32), std::max(54, repoH - 96));
         Place(g_brokerDownload, x + bodyW - 220, repoY + repoH - 38, 204, 32);
@@ -6256,7 +7502,7 @@ void Layout()
         Place(g_brokerRootRemove, rootFormX + (rootFormW - 8) / 2 + 8, rootsY + 54,
               std::max(1, rootFormW - (rootFormW - 8) / 2 - 8), 32);
     }
-    else
+    else if (g_brokerTab == 2)
     {
         const int galleryButtonY = bodyY + bodyH - 38;
         const int listW = std::max(210, bodyW * 36 / 100);
@@ -6285,8 +7531,35 @@ void Layout()
                   actionsW - 2 * (buttonW + gap), 32);
         }
     }
+    else
+    {
+        const int packageActionY = brokerPanelY + 226;
+        const int packageGap = 10;
+        const int packageButtonWidth = std::max(1, (bodyW - 40 - packageGap) / 2);
+        Place(g_brokerPackageStatus, x + 20, brokerPanelY + 18, std::max(1, bodyW - 40), 54);
+        Place(g_brokerPackageDetails, x + 20, brokerPanelY + 78, std::max(1, bodyW - 40), 132);
+        Place(g_brokerComfyCheck, x + 20, packageActionY, packageButtonWidth, 36);
+        Place(g_brokerComfyInstall, x + 20 + packageButtonWidth + packageGap, packageActionY,
+              packageButtonWidth, 36);
+    }
     SetPageControls();
-    Place(g_headerLayer, 0, 0, w, 128);
+    if (genericScrollPage)
+    {
+        const int contentBottom = NativePageContentBottom(g_hwnd, g_otherPageScrollY);
+        g_otherPageScrollLimit = NativePageScrollLimit(contentBottom, h - 22);
+        g_pageScrollLimit = g_otherPageScrollLimit;
+        const int clampedScroll = NativePageScrollClamp(g_otherPageScrollY, g_otherPageScrollLimit);
+        if (clampedScroll != g_otherPageScrollY)
+        {
+            g_otherPageScrollY = clampedScroll;
+            Layout();
+            return;
+        }
+    }
+    const int pageViewportTop = NativePageScrollViewportTopForScale(genericScrollPage, g_layoutScalePermille);
+    ClipPageContentChildren(g_hwnd, pageViewportTop, std::max(pageViewportTop, h - 18),
+                            genericScrollPage && g_pageScrollLimit > 0);
+    Place(g_headerLayer, 0, 0, w, NativeLayoutReferenceTop);
     RaiseHeaderControls();
 }
 
@@ -6344,7 +7617,23 @@ void UpdateGreeting()
     if (g_chatModelMenu)
         SetText(g_chatModelMenu, W(NativeChatModelButtonName(g_health.value("model", std::string()))));
     if (g_modelSidebar)
-        SetText(g_modelSidebar, W(g_health.value("model_label", g_health.value("model", std::string("Maya")))));
+    {
+        const auto modelName = g_health.value("model", std::string("Maya"));
+        auto modelLabel = NativeChatModelButtonName(modelName);
+        if (modelLabel.empty()) modelLabel = g_health.value("model_label", std::string());
+        if (modelLabel.empty()) modelLabel = modelName;
+        auto modelIdentity = modelName;
+        std::transform(modelIdentity.begin(), modelIdentity.end(), modelIdentity.begin(),
+            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        if (modelIdentity.find("abliterated") != std::string::npos)
+        {
+            auto labelIdentity = modelLabel;
+            std::transform(labelIdentity.begin(), labelIdentity.end(), labelIdentity.begin(),
+                [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            if (labelIdentity.find("abliterated") == std::string::npos) modelLabel += " Abliterated";
+        }
+        SetText(g_modelSidebar, W(modelLabel));
+    }
     if (g_greetingModel)
     {
         const auto model = g_health.value("model_label", g_health.value("model", std::string()));
@@ -6362,6 +7651,125 @@ void UpdateGreeting()
             SetText(g_ideas[i], ideas[i].label);
             ShowWindow(g_ideas[i], empty ? SW_SHOW : SW_HIDE);
         }
+}
+
+void LayoutHeaderControls()
+{
+    if (!g_hwnd) return;
+    RECT client{};
+    GetClientRect(g_hwnd, &client);
+    const bool fixedOffsetPage = g_page == MODELS &&
+        (g_modelSheetOpen || g_modelSettingsOpen || g_leftoverOpen);
+    NativeResponsiveLayoutScope responsiveLayout((int)client.bottom, g_compactMode, fixedOffsetPage);
+    g_lastLayoutScalePermille = g_layoutScalePermille;
+    RECT dirty{0, 0, client.right, std::min(NativeLayoutReferenceTop, (int)client.bottom)};
+    NativeLayoutTransition transition(&dirty);
+    const int width = (int)client.right;
+    if (g_compactMode)
+    {
+        wchar_t startLabel[64]{};
+        if (g_start) GetWindowTextW(g_start, startLabel, (int)std::size(startLabel));
+        const bool brokerActiveLabel = wcscmp(startLabel, L"Broker Active") == 0;
+        const int startWidth = NativeButtonLabelWidth(g_hwnd, g_start,
+            brokerActiveLabel ? NativeBrokerActiveButtonMinimumWidth : g_brokerStartWithBroker ? 150 : 96,
+            brokerActiveLabel ? 24 : 32);
+        const int stopWidth = 72, restartWidth = 84;
+        const int updateWidth = NativeButtonLabelWidth(g_hwnd, g_update, 120, 24);
+        const int compactWidth = 84, gap = 6;
+        const int available = std::max(0, width - 138 - 24);
+        const int required = startWidth + stopWidth + restartWidth + updateWidth + compactWidth + 5 * gap;
+        const int profileWidth = std::max(0, available - required);
+        int x = 138;
+        Place(g_headerLayer, 0, 0, width, std::min(NativeLayoutReferenceTop, (int)client.bottom));
+        Place(g_profileBox, x, 18, profileWidth, 34); x += profileWidth + gap;
+        Place(g_start, x, 18, startWidth, 34); x += startWidth + gap;
+        Place(g_stop, x, 18, stopWidth, 34); x += stopWidth + gap;
+        Place(g_restart, x, 18, restartWidth, 34); x += restartWidth + gap;
+        Place(g_update, x, 18, updateWidth, 34); x += updateWidth + gap;
+        Place(g_compactToggle, x, 18, compactWidth, 34);
+        const int modeWidth = 154, modeLabelWidth = 76;
+        const int switchWidth = NativeButtonLabelWidth(g_hwnd, g_brokerSwitch, 210, 24);
+        const int modeRight = width - 24;
+        const int switchX = modeRight - switchWidth;
+        const int modeComboX = switchX - 8 - modeWidth;
+        const int modeLabelX = modeComboX - 8 - modeLabelWidth;
+        Place(g_status, 24, 72, std::max(0, modeLabelX - 36), 26);
+        Place(g_brokerStartModeLabel, modeLabelX, 72, modeLabelWidth, 24);
+        Place(g_brokerStartMode, modeComboX, 68, modeWidth, 30);
+        Place(g_brokerSwitch, switchX, 68, switchWidth, 30);
+        Place(g_detail, 24, 104, std::max(120, width - 48), 22);
+    }
+    else
+    {
+        const int side = SidebarWidth();
+        const int controllerLeft = side + 24;
+        const int controllerWidth = std::max(0, width - controllerLeft - 24);
+        const bool fullControllerRow = controllerWidth >= 848;
+        wchar_t startLabel[64]{};
+        if (g_start) GetWindowTextW(g_start, startLabel, (int)std::size(startLabel));
+        const bool brokerActiveLabel = wcscmp(startLabel, L"Broker Active") == 0;
+        const int gap = controllerWidth < 400 ? 0 : controllerWidth < 600 ? 4 : 8;
+        const int maxProfileWidth = std::max(0, controllerWidth - 5 * gap);
+        int profileWidth = fullControllerRow ? 260
+            : std::clamp(controllerWidth * 3 / 10, std::min(96, maxProfileWidth), maxProfileWidth);
+        const int actionWidth = fullControllerRow ? 0
+            : std::max(0, (controllerWidth - profileWidth - 5 * gap) / 5);
+        int actionWidths[] = {fullControllerRow ? 108 : actionWidth, fullControllerRow ? 108 : actionWidth,
+                              fullControllerRow ? 108 : actionWidth,
+                              fullControllerRow ? NativeButtonLabelWidth(g_hwnd, g_update, 120, 24) : actionWidth,
+                              fullControllerRow ? 100 : actionWidth};
+        if (fullControllerRow && brokerActiveLabel)
+        {
+            actionWidths[0] = NativeButtonLabelWidth(g_hwnd, g_start, NativeBrokerActiveButtonMinimumWidth, 24);
+            if (controllerWidth < 890)
+            {
+                actionWidths[1] = 100;
+                actionWidths[2] = 100;
+                actionWidths[3] = NativeButtonLabelWidth(g_hwnd, g_update, 120, 24);
+                actionWidths[4] = 94;
+            }
+        }
+        else if (fullControllerRow && g_brokerStartWithBroker)
+            actionWidths[0] = NativeButtonLabelWidth(g_hwnd, g_start, 150, 32);
+        else if (!fullControllerRow)
+        {
+            actionWidths[0] = NativeButtonLabelWidth(g_hwnd, g_start,
+                brokerActiveLabel ? NativeBrokerActiveButtonMinimumWidth : g_brokerStartWithBroker ? 150 : 96,
+                brokerActiveLabel ? 24 : 32);
+            actionWidths[1] = 78;
+            actionWidths[2] = 92;
+            actionWidths[3] = NativeButtonLabelWidth(g_hwnd, g_update, 120, 24);
+            actionWidths[4] = 88;
+            const int required = actionWidths[0] + actionWidths[1] + actionWidths[2] + actionWidths[3] + actionWidths[4] + 5 * gap;
+            profileWidth = std::min(profileWidth, std::max(0, controllerWidth - required));
+        }
+        const int actionTotal = actionWidths[0] + actionWidths[1] + actionWidths[2] + actionWidths[3] + actionWidths[4];
+        profileWidth = std::min(profileWidth, std::max(0, controllerWidth - 5 * gap - actionTotal));
+        int x = controllerLeft + profileWidth + gap;
+        Place(g_profileBox, controllerLeft, 18, profileWidth, 34);
+        Place(g_start, x, 18, actionWidths[0], 34); x += actionWidths[0] + gap;
+        Place(g_stop, x, 18, actionWidths[1], 34); x += actionWidths[1] + gap;
+        Place(g_restart, x, 18, actionWidths[2], 34); x += actionWidths[2] + gap;
+        Place(g_update, x, 18, actionWidths[3], 34); x += actionWidths[3] + gap;
+        Place(g_compactToggle, x, 18, actionWidths[4], 34);
+        const int statusX = side + 24;
+        const int undoWidth = NativeChatUndoAvailable(g_pendingChatDeletes.size()) ? 84 : 0;
+        const int modeWidth = width < 850 ? 148 : 164, modeLabelWidth = 78;
+        const int switchWidth = NativeButtonLabelWidth(g_hwnd, g_brokerSwitch, 210, 24);
+        const int modeRight = width - 24 - (undoWidth ? undoWidth + 12 : 0);
+        const int switchX = modeRight - switchWidth;
+        const int modeComboX = switchX - 8 - modeWidth;
+        const int modeLabelX = modeComboX - 8 - modeLabelWidth;
+        Place(g_status, statusX, 65, std::max(0, modeLabelX - statusX - 12), 24);
+        Place(g_brokerStartModeLabel, modeLabelX, 63, modeLabelWidth, 24);
+        Place(g_brokerStartMode, modeComboX, 60, modeWidth, 30);
+        Place(g_brokerSwitch, switchX, 60, switchWidth, 30);
+        Place(g_undoDelete, width - 104, 61, 80, 30);
+        ShowWindow(g_undoDelete, NativeChatUndoAvailable(g_pendingChatDeletes.size()) ? SW_SHOW : SW_HIDE);
+        Place(g_detail, statusX, 91, std::max(0, width - statusX - 24), 22);
+        Place(g_headerLayer, 0, 0, width, NativeLayoutReferenceTop);
+    }
+    RaiseHeaderControls();
 }
 
 void ToggleCompactController()
@@ -6385,15 +7793,19 @@ void ToggleCompactController()
         RECT bounds{0, 0, NativeCompactClientWidth, NativeCompactClientHeight};
         const DWORD exStyle = (DWORD)GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE);
         AdjustWindowRectEx(&bounds, (DWORD)GetWindowLongPtrW(g_hwnd, GWL_STYLE), GetMenu(g_hwnd) != nullptr, exStyle);
-        const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+        int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
         RECT current{};
         GetWindowRect(g_hwnd, &current);
         int x = current.left, y = current.top;
         MONITORINFO info{sizeof(info)};
         if (monitor && GetMonitorInfoW(monitor, &info))
         {
-            const int left = (int)info.rcWork.left, top = (int)info.rcWork.top;
-            const int right = (int)info.rcWork.right, bottom = (int)info.rcWork.bottom;
+            const auto work = NativeManagerWorkRect(
+                {info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom});
+            const int left = work.left, top = work.top;
+            const int right = work.right, bottom = work.bottom;
+            width = std::min(width, std::max(1, right - left));
+            height = std::min(height, std::max(1, bottom - top));
             x = std::clamp(x, left, std::max(left, right - width));
             y = std::clamp(y, top, std::max(top, bottom - height));
         }
@@ -6402,14 +7814,75 @@ void ToggleCompactController()
     }
     else
     {
+        const HMONITOR compactMonitor = MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST);
         g_compactMode = false;
         SetText(g_compactToggle, L"Compact");
         if (g_fullWindowPlacementValid)
             SetWindowPlacement(g_hwnd, &g_fullWindowPlacement);
         g_fullWindowPlacementValid = false;
+        if (!IsZoomed(g_hwnd) && !IsIconic(g_hwnd))
+            FitRestoredWindowToMonitor(g_hwnd, compactMonitor);
     }
     SetPageControls();
     Layout();
+}
+
+std::wstring NativeSidebarModelLabel(HDC dc, const wchar_t *label, int maxWidth)
+{
+    const std::wstring text = label ? label : L"";
+    if (!dc || maxWidth <= 0 || text.empty()) return text;
+
+    std::wstring wrapped;
+    size_t start = 0;
+    while (start < text.size())
+    {
+        size_t fit = start;
+        for (size_t end = start + 1; end <= text.size(); ++end)
+        {
+            SIZE extent{};
+            if (!GetTextExtentPoint32W(dc, text.data() + start, (int)(end - start), &extent) ||
+                extent.cx > maxWidth)
+                break;
+            fit = end;
+        }
+        if (fit == text.size())
+        {
+            wrapped.append(text.substr(start));
+            break;
+        }
+        if (fit == start) fit = start + 1;
+        size_t split = fit;
+        for (size_t end = fit; end > start; --end)
+        {
+            const wchar_t ch = text[end - 1];
+            if (ch == L'-' || ch == L' ')
+            {
+                split = end;
+                break;
+            }
+        }
+        wrapped.append(text.substr(start, split - start));
+        wrapped.append(L"\r\n");
+        start = split;
+        while (start < text.size() && text[start] == L' ') ++start;
+    }
+    return wrapped;
+}
+
+void RedrawOwnerDrawButton(HWND button)
+{
+    if (!button || !IsWindow(button)) return;
+    HWND parent = GetParent(button);
+    RECT rect{};
+    if (parent && GetWindowRect(button, &rect))
+    {
+        MapWindowPoints(HWND_DESKTOP, parent, reinterpret_cast<POINT *>(&rect), 2);
+        InflateRect(&rect, 1, 1);
+        RedrawWindow(parent, &rect, nullptr,
+                     RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE | RDW_ALLCHILDREN);
+        return;
+    }
+    RedrawWindow(button, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
 }
 
 LRESULT CALLBACK NativeButtonHoverProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam,
@@ -6421,16 +7894,19 @@ LRESULT CALLBACK NativeButtonHoverProc(HWND hwnd, UINT message, WPARAM wParam, L
         {
             const HWND previous = g_hoverButton;
             g_hoverButton = hwnd;
-            if (previous && IsWindow(previous)) InvalidateRect(previous, nullptr, FALSE);
+            RedrawOwnerDrawButton(previous);
+            RedrawOwnerDrawButton(hwnd);
+            TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
+            TrackMouseEvent(&tracking);
         }
-        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
-        TrackMouseEvent(&tracking);
-        InvalidateRect(hwnd, nullptr, FALSE);
     }
     else if (message == WM_MOUSELEAVE)
     {
-        if (g_hoverButton == hwnd) g_hoverButton = nullptr;
-        InvalidateRect(hwnd, nullptr, FALSE);
+        if (g_hoverButton == hwnd)
+        {
+            g_hoverButton = nullptr;
+            RedrawOwnerDrawButton(hwnd);
+        }
     }
     else if (message == WM_NCDESTROY)
     {
@@ -6473,6 +7949,57 @@ void InitSidebarTooltips()
     for (int i = 0; i < 10; ++i) add(g_navTooltip, g_nav[i], SidebarNavLabels[i]);
     add(g_navTooltip, g_sidebarToggle, L"Expand or collapse the navigation");
     add(g_navTooltip, g_modelSidebar, L"DeepSeek V4.1 Flash");
+}
+std::wstring NativeControlTooltipText(HWND control)
+{
+    if (control == g_start) return L"Start Maya using the selected run mode.";
+    if (control == g_stop) return L"Stop Maya. This ends active requests.";
+    if (control == g_restart) return L"Restart Maya. Active requests may be interrupted.";
+    if (control == g_update) return L"Check for a newer Maya release and install it after preflight.";
+    if (control == g_profileBox) return L"Choose which installed Maya model profile to start.";
+    if (control == g_brokerStartMode)
+        return L"Choose the mode Win-Manager should start next time. Switch toggles the live session.";
+    if (control == g_brokerSwitch)
+        return L"Switch the live runtime when Maya is running, or change the saved startup mode while it is stopped.";
+    if (control == g_brokerEnable) return L"Build and start the optional Broker for the live Maya session.";
+    if (control == g_brokerDisable) return L"Stop Broker and restore the Maya-only runtime.";
+
+    wchar_t text[512]{};
+    const int length = GetWindowTextW(control, text, (int)std::size(text));
+    return length > 0 ? std::wstring(text, length) : std::wstring();
+}
+void InitButtonTooltips()
+{
+    g_buttonTooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+        TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+        g_hwnd, nullptr, g_inst, nullptr);
+    if (!g_buttonTooltip) return;
+    SendMessageW(g_buttonTooltip, TTM_SETMAXTIPWIDTH, 0, 360);
+    SendMessageW(g_buttonTooltip, TTM_SETDELAYTIME, TTDT_INITIAL, 350);
+    for (HWND child = GetWindow(g_hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+    {
+        if (child == g_buttonTooltip) continue;
+        bool alreadyCovered = child == g_sidebarToggle || child == g_modelSidebar;
+        for (const auto nav : g_nav) alreadyCovered = alreadyCovered || child == nav;
+        if (alreadyCovered) continue;
+
+        wchar_t className[64]{};
+        GetClassNameW(child, className, (int)std::size(className));
+        if (wcscmp(className, L"Button") != 0 && wcscmp(className, L"ComboBox") != 0) continue;
+        const auto text = NativeControlTooltipText(child);
+        if (text.empty()) continue;
+
+        auto ownedText = std::make_unique<wchar_t[]>(text.size() + 1);
+        std::copy(text.c_str(), text.c_str() + text.size() + 1, ownedText.get());
+        TOOLINFOW info{};
+        info.cbSize = sizeof(info);
+        info.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        info.hwnd = g_hwnd;
+        info.uId = (UINT_PTR)child;
+        info.lpszText = ownedText.get();
+        if (SendMessageW(g_buttonTooltip, TTM_ADDTOOLW, 0, (LPARAM)&info))
+            g_buttonTooltipText.push_back(std::move(ownedText));
+    }
 }
 void StyleDropdown(HWND combo)
 {
@@ -6963,12 +8490,10 @@ void CreateUi()
     g_profileBox = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
                                  CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS, 0, 0, 1, 1,
                                  g_hwnd, (HMENU)110, g_inst, nullptr);
-    SendMessageW(g_profileBox, CB_ADDSTRING, 0, (LPARAM)L"DeepSeek V4.1 Flash");
-    SendMessageW(g_profileBox, CB_ADDSTRING, 0, (LPARAM)L"DeepSeek V4.1 Flash Abliterated");
     SendMessageW(g_profileBox, CB_SETITEMHEIGHT, (WPARAM)-1, 34);
     SendMessageW(g_profileBox, CB_SETITEMHEIGHT, 0, 30);
     SetWindowSubclass(g_profileBox, ThemedComboProc, 1, 0);
-    SendMessageW(g_profileBox, CB_SETCURSEL, g_profile == L"maya-ds4.json" ? 0 : 1, 0);
+    NativeRefreshProfileCombo(g_profile);
     g_nav[0] = Button(L"Chat", 101);
     g_nav[1] = Button(L"Monitor", 102);
     g_nav[2] = Button(L"Models", 103);
@@ -6976,15 +8501,25 @@ void CreateUi()
     g_nav[4] = Button(L"Savings", 105);
     g_nav[5] = Button(L"Chat defaults", 106);
     g_nav[6] = Button(L"Connect your tools", 107);
-    g_nav[7] = Button(L"Data", 109);
-    g_nav[8] = Button(L"Broker", 110);
-    g_nav[9] = Button(L"About and updates", 108);
+    g_nav[7] = Button(L"About and updates", 108);
+    g_nav[8] = Button(L"Data", 109);
+    g_nav[9] = Button(L"Broker", 110);
     g_brokerTabs[0] = Button(L"Engine", NativeBrokerEngineTabId);
     g_brokerTabs[1] = Button(L"Hugging Face & models", NativeBrokerHubTabId);
     g_brokerTabs[2] = Button(L"Media gallery", NativeBrokerGalleryTabId);
+    g_brokerTabs[3] = Button(L"Packages", NativeBrokerPackagesTabId);
     g_brokerState = CreateWindowW(L"STATIC", L"Broker status has not been checked.", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     g_brokerDetails = CreateWindowW(L"STATIC", L"Broker is optional. Default Maya startup stays unchanged until you enable it here.", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     g_brokerEndpoint = CreateWindowW(L"STATIC", L"MCP endpoint: available after Broker is enabled", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    g_brokerStartModeLabel = CreateWindowW(L"STATIC", L"Next start", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    g_brokerStartMode = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | NativeThemedDropdownStyle,
+        0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeBrokerStartModeCtrlId, g_inst, nullptr);
+    StyleDropdown(g_brokerStartMode);
+    SendMessageW(g_brokerStartMode, CB_ADDSTRING, 0, (LPARAM)L"Maya only");
+    SendMessageW(g_brokerStartMode, CB_ADDSTRING, 0, (LPARAM)L"Maya + Broker");
+    g_brokerSwitch = Button(L"Switch mode", NativeBrokerSwitchId);
+    g_brokerStartModeHint = CreateWindowW(L"STATIC", L"", WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    LoadBrokerStartMode();
     g_brokerPreflight = Button(L"Check prerequisites", NativeBrokerPreflightId);
     g_brokerEnable = Button(L"Build & enable Broker", NativeBrokerEnableId);
     g_brokerDisable = Button(L"Disable & restore Maya", NativeBrokerDisableId);
@@ -7008,6 +8543,7 @@ void CreateUi()
     for (const auto &category : BrokerAssetCategories)
         SendMessageW(g_brokerCategory, CB_ADDSTRING, 0, (LPARAM)category.label);
     SendMessageW(g_brokerCategory, CB_SETCURSEL, 0, 0);
+    g_brokerMyRepos = Button(L"My models", NativeBrokerRepositoriesId);
     g_brokerBrowse = Button(L"Browse repository files", NativeBrokerTreeId);
     g_brokerTree = CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeBrokerTreeCtrlId, g_inst, nullptr);
     g_brokerDownload = Button(L"Download selected file", NativeBrokerDownloadId);
@@ -7021,6 +8557,14 @@ void CreateUi()
     g_brokerGalleryRefresh = Button(L"Refresh gallery", NativeBrokerGalleryRefreshId);
     g_brokerGalleryOpen = Button(L"Open selected artifact", NativeBrokerGalleryOpenId);
     g_brokerGalleryAttach = Button(L"Attach to Chat", NativeBrokerGalleryAttachId);
+    g_brokerPackageStatus = CreateWindowW(L"STATIC",
+        L"Optional package: ComfyUI Desktop is separate from Maya and the native Broker. Broker does not require ComfyUI.",
+        WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    g_brokerPackageDetails = CreateWindowW(L"STATIC",
+        L"Check Windows version, architecture, detected hardware, and installer staging space. A dedicated GPU is recommended but not required; Comfy Desktop detects hardware and offers the available setup choices. Model storage needs extra space.",
+        WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    g_brokerComfyCheck = Button(L"Check ComfyUI prerequisites", NativeBrokerComfyCheckId);
+    g_brokerComfyInstall = Button(L"Download and install Comfy Desktop", NativeBrokerComfyInstallId);
     g_sidebarToggle = Button(L"Menu", 263);
     g_modelSidebar = Button(L"Model", NativeModelSidebarId);
     g_savedLine = Button(L"Saved – vs the API", NativeSavingsSidebarId);
@@ -7043,7 +8587,7 @@ void CreateUi()
                                    WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     g_authorGithub = Button(L"GitHub · @DanielMarius", NativeAuthorGithubId);
     g_authorHuggingFace = Button(L"Hugging Face · @DanielMarius", NativeAuthorHuggingFaceId);
-    g_winManagerReleaseLink = Button(L"Maya Win-Manager v0.0.3 ↗", NativeWinManagerReleaseId);
+    g_winManagerReleaseLink = Button(L"Latest Maya Win-Manager release ↗", NativeWinManagerReleaseId);
     g_mayaProjectCredit = CreateWindowW(L"STATIC",
         L"Project Maya · Created and led by Peasant Smith · Co-maintained with @needmorevram",
         WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
@@ -7282,7 +8826,8 @@ void CreateUi()
         CreateWindowW(L"BUTTON", L"Allow Maya to call configured MCP tools", NativeMcpToolsCheckStyle, 0,
                       0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeMcpToolsControlId, g_inst, nullptr);
     g_mcpDetails = CreateWindowExW(0, L"EDIT", L"Checking MCP servers…",
-        WS_CHILD | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+        WS_CHILD | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+        0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     g_settingsSave = Button(L"Apply settings", 151);
     g_settingsStatus = CreateWindowW(L"STATIC", L"Context and port changes reload Maya.", WS_CHILD | WS_VISIBLE, 0, 0,
                                      1, 1, g_hwnd, nullptr, g_inst, nullptr);
@@ -7362,6 +8907,7 @@ void CreateUi()
     g_bold = MakeFont(11, true);
     g_brandFont = MakeFont(16, true);
     g_small = MakeFont(9);
+    g_sidebarModelFont = MakeFont(7);
     g_mono = MakeFont(10, false, L"Cascadia Mono");
     if (g_monitorRequests) SendMessageW(g_monitorRequests, WM_SETFONT, (WPARAM)g_font, TRUE);
     if (g_monitorRequestsHeading) SendMessageW(g_monitorRequestsHeading, WM_SETFONT, (WPARAM)g_small, TRUE);
@@ -7393,12 +8939,14 @@ void CreateUi()
           g_connectExampleLabel, g_connectExamples, g_connectExample, g_connectCopyExample,
           g_priceCached, g_priceOutput, g_pricePeak, g_priceSave, g_priceCancel, g_priceDefault,
           g_priceLabels[0], g_priceLabels[1], g_priceLabels[2], g_priceLabels[3], g_priceLabels[4],
-          g_brokerTabs[0], g_brokerTabs[1], g_brokerTabs[2], g_brokerState, g_brokerDetails, g_brokerEndpoint,
+          g_brokerTabs[0], g_brokerTabs[1], g_brokerTabs[2], g_brokerTabs[3], g_brokerState, g_brokerDetails, g_brokerEndpoint,
+          g_brokerStartModeLabel, g_brokerStartMode, g_brokerSwitch, g_brokerStartModeHint,
           g_brokerPreflight, g_brokerEnable, g_brokerDisable, g_brokerRefresh, g_brokerEndpointCopy, g_brokerKeyCopy,
           g_brokerAccountList, g_brokerAccountName, g_brokerToken, g_brokerAccountAdd, g_brokerAccountRemove,
-          g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerBrowse, g_brokerTree, g_brokerDownload, g_brokerRootPath,
+          g_brokerRepository, g_brokerRevision, g_brokerCategory, g_brokerMyRepos, g_brokerBrowse, g_brokerTree, g_brokerDownload, g_brokerRootPath,
           g_brokerRoots, g_brokerRootAdd, g_brokerRootRemove, g_brokerGallery, g_brokerGalleryDetails,
-          g_brokerGalleryRefresh, g_brokerGalleryOpen, g_brokerGalleryAttach})
+          g_brokerGalleryRefresh, g_brokerGalleryOpen, g_brokerGalleryAttach,
+          g_brokerPackageStatus, g_brokerPackageDetails, g_brokerComfyCheck, g_brokerComfyInstall})
         if (h)
             SendMessageW(h, WM_SETFONT, (WPARAM)(h == g_status || h == g_sharedDefaultsSummary ? g_small : g_font), TRUE);
     for (auto h : g_samplingLabels) SendMessageW(h, WM_SETFONT, (WPARAM)g_small, TRUE);
@@ -7419,6 +8967,7 @@ void CreateUi()
     SetPageControls();
     g_headerLayer = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | SS_OWNERDRAW,
                                   0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeHeaderLayerId, g_inst, nullptr);
+    InitButtonTooltips();
 }
 
 void DrawMonitorBanners(HDC dc, int x, int width, const Json &metrics, int scrollY)
@@ -7500,6 +9049,11 @@ void DrawNeonPanel(HDC dc, RECT r, COLORREF edge = C_CYAN, int radius = 16)
     SelectObject(dc, oldPen);
     DeleteObject(brush);
     DeleteObject(pen);
+}
+
+void DrawResponsiveNeonPanel(HDC dc, RECT r, COLORREF edge = C_CYAN, int radius = 16)
+{
+    DrawNeonPanel(dc, NativeResponsivePaintRect(r), edge, radius);
 }
 
 void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
@@ -7614,7 +9168,8 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
     const auto display = W(ModelDisplayName(title));
     DrawTextW(dc, display.c_str(), -1, &titleRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
-    const std::wstring badgeText = catalog ? L"CATALOG" : running ? L"RUNNING" : L"READY";
+    const std::wstring badgeText = catalog ? L"CATALOG" : running ? L"RUNNING"
+        : model && model->value("broker_external_profile", false) ? L"PROFILE" : L"READY";
     const COLORREF badgeColor = running ? C_GREEN_TEXT : catalog ? C_CYAN_TEXT : C_MUTED;
     RECT badge{card.right - 94, card.top + 9, card.right - 12, card.top + 30};
     HBRUSH badgeBrush = CreateSolidBrush(C_CARD2);
@@ -7743,10 +9298,13 @@ void DrawSavingsCards(const DRAWITEMSTRUCT &item)
 
 RECT PageScrollbarRect(const RECT &client, int scroll, int limit)
 {
-    RECT track{client.right - 10, 146, client.right - 4, client.bottom - 18};
+    const bool genericScrollPage = NativePageUsesGenericScroll();
+    const int viewportTop = NativePageScrollViewportTopForScale(genericScrollPage, g_lastLayoutScalePermille);
+    const int trackTop = NativePageScrollTrackTopForScale(genericScrollPage, g_lastLayoutScalePermille);
+    RECT track{client.right - 10, trackTop, client.right - 4, client.bottom - 18};
     if (limit <= 0 || track.bottom <= track.top) return {};
     const int trackHeight = track.bottom - track.top;
-    const int viewport = std::max(1, (int)client.bottom - 22);
+    const int viewport = NativePageViewportHeight((int)client.bottom, viewportTop);
     const int thumbHeight = std::clamp((int)((int64_t)trackHeight * viewport / (viewport + limit)), 44, trackHeight);
     const int thumbTravel = std::max(0, trackHeight - thumbHeight);
     const int thumbTop = track.top + (limit > 0 ? thumbTravel * std::clamp(scroll, 0, limit) / limit : 0);
@@ -7755,33 +9313,28 @@ RECT PageScrollbarRect(const RECT &client, int scroll, int limit)
 
 int CurrentPageScrollPosition() noexcept
 {
-    return g_page == MONITOR ? g_monitorScrollY : g_page == MODELS ? g_catalogScrollY : 0;
+    return g_page == MONITOR ? g_monitorScrollY : g_page == MODELS ? g_catalogScrollY :
+           NativePageUsesGenericScroll() ? g_otherPageScrollY : 0;
 }
 
 bool SetCurrentPageScrollPosition(int next)
 {
     if (!g_hwnd || g_pageScrollLimit <= 0) return false;
-    next = std::clamp(next, 0, g_pageScrollLimit);
-    int &scroll = g_page == MONITOR ? g_monitorScrollY : g_catalogScrollY;
+    next = NativePageScrollClamp(next, g_pageScrollLimit);
+    int &scroll = g_page == MONITOR ? g_monitorScrollY : g_page == MODELS ? g_catalogScrollY : g_otherPageScrollY;
     if (next == scroll) return false;
-    const int delta = scroll - next;
     scroll = next;
     RECT client{};
     GetClientRect(g_hwnd, &client);
-    RECT viewport{SidebarWidth(), std::min(128, (int)client.bottom),
+    const int viewportTop = NativePageScrollViewportTopForScale(
+        NativePageUsesGenericScroll(), g_lastLayoutScalePermille);
+    RECT viewport{SidebarWidth(), std::min(viewportTop, (int)client.bottom),
                   std::max(SidebarWidth(), (int)client.right - 12), (int)client.bottom};
-    RECT exposed = viewport;
-    if (viewport.bottom > viewport.top && viewport.right > viewport.left)
-    {
-        RECT update{};
-        ScrollWindowEx(g_hwnd, 0, delta, &viewport, &viewport, nullptr, &update,
-                       SW_SCROLLCHILDREN | SW_INVALIDATE);
-        if (!IntersectRect(&exposed, &update, &viewport))
-            exposed = viewport;
-    }
-    NativeLayoutTransition transition(&exposed);
+    // Layout already repositions page controls for the new offset. Copy-scrolling
+    // child windows first moves them twice and leaves stale pixels on long pages.
+    NativeLayoutTransition transition(&viewport);
     Layout();
-    RECT scrollbar{std::max(0, (int)client.right - 12), std::min(128, (int)client.bottom),
+    RECT scrollbar{std::max(0, (int)client.right - 12), std::min(viewportTop, (int)client.bottom),
                    (int)client.right, (int)client.bottom};
     InvalidateRect(g_hwnd, &scrollbar, FALSE);
     return true;
@@ -7790,7 +9343,10 @@ bool SetCurrentPageScrollPosition(int next)
 void DrawPageScrollbar(HDC dc, const RECT &client)
 {
     if (g_pageScrollLimit <= 0) return;
-    RECT track{client.right - 10, 146, client.right - 4, client.bottom - 18};
+    const bool genericScrollPage = NativePageUsesGenericScroll();
+    const int viewportTop = NativePageScrollViewportTopForScale(genericScrollPage, g_lastLayoutScalePermille);
+    const int trackTop = NativePageScrollTrackTopForScale(genericScrollPage, g_lastLayoutScalePermille);
+    RECT track{client.right - 10, trackTop, client.right - 4, client.bottom - 18};
     const auto thumb = PageScrollbarRect(client, CurrentPageScrollPosition(), g_pageScrollLimit);
     HBRUSH trackBrush = CreateSolidBrush(C_CARD3);
     HBRUSH thumbBrush = CreateSolidBrush(C_CYAN);
@@ -9034,13 +10590,13 @@ void UpdateMonitorView(const Json *previousMetrics = nullptr, const Json *previo
             Layout();
             GetClientRect(g_hwnd, &client);
             const auto updatedBounds = MonitorPageBoundsFor(pageX, std::max(0, (int)client.right - pageX - 28));
-            const auto region = MonitorPageLayoutRefreshRegionFor(bounds, updatedBounds, 128, client.bottom);
+            const auto region = MonitorPageLayoutRefreshRegionFor(bounds, updatedBounds, NativeLayoutReferenceTop, client.bottom);
             const RECT dirty{region.left, region.top, region.right, region.bottom};
             InvalidateRect(g_hwnd, &dirty, FALSE);
         }
         else if (previousMetrics && MonitorWarnings(*previousMetrics) != MonitorWarnings(g_metrics))
         {
-            const RECT dirty{bounds.left, 128 - g_monitorScrollY, bounds.left + bounds.width,
+            const RECT dirty{bounds.left, NativeLayoutReferenceTop - g_monitorScrollY, bounds.left + bounds.width,
                              monitorContentTop - g_monitorScrollY};
             InvalidateRect(g_hwnd, &dirty, FALSE);
         }
@@ -9140,9 +10696,11 @@ void RequestModelSwitchToFile(const std::string &file)
 bool SelectManagerProfileForModelSwitch(const Json &result)
 {
     const auto file = result.value("to", std::string());
-    if (file != "maya-ds4.json" && file != "maya-ds4-abliterated.json")
+    if (file.empty() || file.find_first_of("/\\") != std::string::npos)
         return false;
     const auto selected = W(file);
+    if (NativeProfileComboIndex(selected) < 0)
+        return false;
     if (g_profile != selected)
     {
         const auto previous = g_profile;
@@ -9153,7 +10711,7 @@ bool SelectManagerProfileForModelSwitch(const Json &result)
             return false;
         }
         if (g_profileBox)
-            SendMessageW(g_profileBox, CB_SETCURSEL, ChatProfileComboIndex(g_profile), 0);
+            SendMessageW(g_profileBox, CB_SETCURSEL, NativeProfileComboIndex(g_profile), 0);
         g_mcpData = Json::object();
         g_mcpLoadAttempted = false;
         g_api.reset();
@@ -9195,6 +10753,13 @@ void StartMayaUpdateFromPreflight(HWND owner, bool continueAfterCheck = false, b
     }
     if (g_updateFreshInstall)
     {
+        if (g_updateBootstrapInstall)
+        {
+            fs::path target;
+            if (!NativePickMayaInstallPath(owner, g_root, target)) return;
+            g_root = std::move(target);
+            SetText(g_status, L"Preparing Maya's upstream release in the selected folder...");
+        }
         BeginJob(J_UPDATE_START, L"install-maya");
         return;
     }
@@ -9237,10 +10802,12 @@ void ShowChatModelMenu(HWND owner, HWND anchor)
             const auto file = entry.value("file", std::string());
             modelFiles.push_back(file);
             const bool running = entry.value("running", false);
+            const bool brokerExternalProfile = entry.value("broker_external_profile", false);
             const bool enabled = !file.empty() && ModelSwitchEnabled(entry,
                 ModelSwitchBlockedByWork(),
                 g_modelSwitchRequestInFlight || g_switchRestartWatching);
-            std::wstring item = running ? L"Current: " : L"Switch to ";
+            std::wstring item = running ? L"Current: " : brokerExternalProfile ? L"Profile · stop Broker to load: "
+                                                                          : L"Switch to ";
             item += W(NativeChatModelButtonName(entry.value("model", std::string("model"))));
             const auto quant = entry.value("quant", std::string());
             if (!quant.empty()) item += L" · " + W(quant);
@@ -9294,6 +10861,40 @@ void ShowChatModelMenu(HWND owner, HWND anchor)
     }
 }
 
+NativeWindowRect NativeManagerWorkRect(NativeWindowRect work) noexcept
+{
+    // MayaNative runs DPI-unaware GDI-scaled. Windows virtualizes monitor geometry for
+    // that coordinate space; dividing GetMonitorInfo dimensions by the scale a second
+    // time incorrectly shrinks the legal resize area on high-DPI secondary displays.
+    return work;
+}
+
+void FitRestoredWindowToMonitor(HWND window, HMONITOR preferredMonitor)
+{
+    RECT rect{};
+    if (!GetWindowRect(window, &rect)) return;
+
+    MONITORINFO monitorInfo{};
+    monitorInfo.cbSize = sizeof(monitorInfo);
+    HMONITOR monitor = preferredMonitor;
+    bool monitorReady = monitor && GetMonitorInfoW(monitor, &monitorInfo);
+    if (!monitorReady)
+    {
+        monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+        if (!monitor || !GetMonitorInfoW(monitor, &monitorInfo)) return;
+    }
+
+    const auto work = NativeManagerWorkRect(
+        {monitorInfo.rcWork.left, monitorInfo.rcWork.top,
+         monitorInfo.rcWork.right, monitorInfo.rcWork.bottom});
+    const NativeWindowRect fitted = NativeClampWindowToWorkArea(
+        {rect.left, rect.top, rect.right, rect.bottom}, work);
+    if (fitted.left != rect.left || fitted.top != rect.top ||
+        fitted.right != rect.right || fitted.bottom != rect.bottom)
+        SetWindowPos(window, nullptr, fitted.left, fitted.top, fitted.right - fitted.left,
+                     fitted.bottom - fitted.top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     if (g_taskbarCreatedMessage && m == g_taskbarCreatedMessage)
@@ -9306,15 +10907,56 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         SetCursor(LoadCursorW(nullptr, IDC_HAND));
         return TRUE;
     }
-    if (m == WM_GETMINMAXINFO && g_compactMode)
+    if (m == WM_GETMINMAXINFO)
     {
-        RECT bounds{0, 0, NativeCompactClientWidth, NativeCompactClientHeight};
+        // Keep DefWindowProc's primary-relative maximize position. Windows applies the
+        // active monitor offset itself; only size limits need GDI-scaled conversion here.
+        const LRESULT defaultResult = DefWindowProcW(h, m, w, l);
+        const int minimumWidth = g_compactMode ? NativeCompactClientWidth : NativeManagerMinClientWidth;
+        const int minimumHeight = g_compactMode ? NativeCompactClientHeight : NativeManagerMinClientHeight;
+        RECT bounds{0, 0, minimumWidth, minimumHeight};
         AdjustWindowRectEx(&bounds, (DWORD)GetWindowLongPtrW(h, GWL_STYLE), GetMenu(h) != nullptr,
                            (DWORD)GetWindowLongPtrW(h, GWL_EXSTYLE));
         auto *size = (MINMAXINFO *)l;
-        size->ptMinTrackSize.x = bounds.right - bounds.left;
-        size->ptMinTrackSize.y = bounds.bottom - bounds.top;
-        return 0;
+        NativeWindowSize minimum{bounds.right - bounds.left, bounds.bottom - bounds.top};
+        MONITORINFO windowMonitorInfo{sizeof(windowMonitorInfo)};
+        const HMONITOR windowMonitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        bool haveWindowWork = windowMonitor && GetMonitorInfoW(windowMonitor, &windowMonitorInfo);
+        NativeWindowRect windowWork{};
+        if (haveWindowWork)
+            windowWork = NativeManagerWorkRect(
+                {windowMonitorInfo.rcWork.left, windowMonitorInfo.rcWork.top,
+                 windowMonitorInfo.rcWork.right, windowMonitorInfo.rcWork.bottom});
+
+        POINT cursor{};
+        RECT windowBounds{};
+        const bool cursorNearWindow = GetCursorPos(&cursor) && GetWindowRect(h, &windowBounds) &&
+            cursor.x >= windowBounds.left - 32 && cursor.x <= windowBounds.right + 32 &&
+            cursor.y >= windowBounds.top - 32 && cursor.y <= windowBounds.bottom + 32;
+        NativeWindowRect cursorWork{};
+        MONITORINFO cursorMonitorInfo{sizeof(cursorMonitorInfo)};
+        const HMONITOR cursorMonitor = cursorNearWindow
+            ? MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) : nullptr;
+        const bool haveCursorWork = cursorMonitor && GetMonitorInfoW(cursorMonitor, &cursorMonitorInfo);
+        if (haveCursorWork)
+            cursorWork = NativeManagerWorkRect(
+                {cursorMonitorInfo.rcWork.left, cursorMonitorInfo.rcWork.top,
+                 cursorMonitorInfo.rcWork.right, cursorMonitorInfo.rcWork.bottom});
+
+        const auto workRect = NativeManagerResizeWorkArea(haveCursorWork, cursorWork, windowWork);
+        if (haveWindowWork)
+        {
+            const auto maximumTrack = NativeMonitorMaximumTrackSize(workRect);
+            size->ptMaxSize.x = maximumTrack.width;
+            size->ptMaxSize.y = maximumTrack.height;
+            size->ptMaxTrackSize.x = maximumTrack.width;
+            size->ptMaxTrackSize.y = maximumTrack.height;
+            minimum = NativeClampMinimumWindowSize(minimum,
+                workRect);
+        }
+        size->ptMinTrackSize.x = minimum.width;
+        size->ptMinTrackSize.y = minimum.height;
+        return defaultResult;
     }
     if (m == WM_DROPFILES)
     {
@@ -9369,6 +11011,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     if (m == WM_SIZE)
     {
+        // Avoid moving a restored window during WM_SIZE; Windows sends these repeatedly
+        // while the user is dragging the frame. Clamp it after the drag ends instead.
         const UINT pollInterval = NativeStatusPollIntervalMs(w == SIZE_MINIMIZED);
         if (pollInterval != g_statusPollIntervalMs)
         {
@@ -9382,6 +11026,14 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             ShowWindow(h, SW_HIDE);
         return 0;
     }
+    if (m == WM_DISPLAYCHANGE)
+    {
+        if (!IsZoomed(h) && !IsIconic(h)) FitRestoredWindowToMonitor(h);
+        Layout();
+        return 0;
+    }
+    if (m == WM_EXITSIZEMOVE && !IsZoomed(h) && !IsIconic(h))
+        FitRestoredWindowToMonitor(h);
     if (m == NativeTrayMessageId)
     {
         const UINT event = LOWORD(l);
@@ -9412,7 +11064,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     if (m == WM_ACTIVATE)
         UpdateMetricsPollTimer(IsIconic(h) != FALSE, LOWORD(w) != WA_INACTIVE);
-    if ((g_page == MONITOR || g_page == MODELS) && g_pageScrollLimit > 0 &&
+    if (g_pageScrollLimit > 0 &&
         (m == WM_MOUSEWHEEL || (m == WM_VSCROLL && l == 0) ||
          (m == WM_KEYDOWN && (w == VK_NEXT || w == VK_PRIOR))))
     {
@@ -9442,7 +11094,9 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         RECT client{};
         GetClientRect(h, &client);
         const int x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l);
-        RECT track{client.right - 10, 146, client.right - 4, client.bottom - 18};
+        const int trackTop = NativePageScrollTrackTopForScale(
+            NativePageUsesGenericScroll(), g_lastLayoutScalePermille);
+        RECT track{client.right - 10, trackTop, client.right - 4, client.bottom - 18};
         if (PtInRect(&track, POINT{x, y}))
         {
             const auto thumb = PageScrollbarRect(client, CurrentPageScrollPosition(), g_pageScrollLimit);
@@ -9465,7 +11119,9 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         RECT client{};
         GetClientRect(h, &client);
         const RECT thumb = PageScrollbarRect(client, CurrentPageScrollPosition(), g_pageScrollLimit);
-        const int trackTop = 146, trackBottom = (int)client.bottom - 18;
+        const int trackTop = NativePageScrollTrackTopForScale(
+            NativePageUsesGenericScroll(), g_lastLayoutScalePermille);
+        const int trackBottom = (int)client.bottom - 18;
         const int travel = std::max(1, trackBottom - trackTop - ((int)thumb.bottom - (int)thumb.top));
         const int thumbTop = std::clamp(GET_Y_LPARAM(l) - g_pageScrollDragOffset,
                                         trackTop, trackTop + travel);
@@ -9492,6 +11148,25 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     if (m == WM_MOUSEMOVE)
     {
+        const POINT pointer{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        const HWND child = ChildWindowFromPointEx(h, pointer, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
+        wchar_t childClass[32]{};
+        const bool disabledButton = child && child != h && !IsWindowEnabled(child) &&
+            GetClassNameW(child, childClass, (int)std::size(childClass)) > 0 &&
+            _wcsicmp(childClass, L"Button") == 0;
+        if (disabledButton && g_hoverButton != child)
+        {
+            const HWND previous = g_hoverButton;
+            g_hoverButton = child;
+            RedrawOwnerDrawButton(previous);
+            RedrawOwnerDrawButton(child);
+        }
+        else if (!disabledButton && g_hoverButton && !IsWindowEnabled(g_hoverButton))
+        {
+            const HWND previous = g_hoverButton;
+            g_hoverButton = nullptr;
+            RedrawOwnerDrawButton(previous);
+        }
         if (!g_monitorMouseTracking)
         {
             TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, h, 0};
@@ -9538,6 +11213,13 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     if (m == WM_MOUSELEAVE)
     {
         g_monitorMouseTracking = false;
+        if (g_hoverButton && !IsWindowEnabled(g_hoverButton))
+        {
+            const HWND previous = g_hoverButton;
+            g_hoverButton = nullptr;
+            if (IsWindow(previous))
+                RedrawWindow(previous, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
+        }
         if (g_monitorGpuHover.row >= 0)
         {
             g_monitorGpuHover = {};
@@ -9658,102 +11340,148 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         FillRect(dc, &side, g_sideBrush);
         const int pageX = SidebarContentLeft();
         const int contentX = SidebarWidth() + 24;
-        const int bodyY = 128;
+        const int bodyY = NativePageUsesGenericScroll() ? NativePageGenericContentTop : NativeLayoutReferenceTop;
         const int bodyW = std::max(0, (int)r.right - SidebarWidth() - 48);
-        const int bodyH = std::max(0, (int)r.bottom - bodyY - 22);
+        const int bodyH = NativePageLogicalBodyHeight((int)r.bottom - bodyY - 22);
+        const int pageClipSave = SaveDC(dc);
+        if (pageClipSave)
+        {
+            // Paint page backgrounds inside the same pinned-header viewport used to clip child controls.
+            IntersectClipRect(dc, SidebarWidth(),
+                              NativePageScrollViewportTopForScale(
+                                  NativePageUsesGenericScroll(), g_lastLayoutScalePermille),
+                              r.right, r.bottom);
+            if (NativePageUsesGenericScroll() && g_otherPageScrollY > 0)
+            {
+                POINT origin{};
+                if (GetWindowOrgEx(dc, &origin))
+                    SetWindowOrgEx(dc, origin.x, origin.y + g_otherPageScrollY, nullptr);
+            }
+        }
         if (g_page == CHAT)
         {
             const auto chatColumn = NativeChatColumnFor(contentX, bodyW, 220, 768);
             const int composerTop = bodyY + bodyH - g_inputHeight - 52;
-            DrawNeonPanel(dc, {chatColumn.left - 4, bodyY + 34, chatColumn.left + chatColumn.width + 4,
-                               std::max(bodyY + 40, composerTop - 50)}, C_CARD_EDGE, 16);
-            DrawNeonPanel(dc, {chatColumn.left, composerTop - 42, chatColumn.left + chatColumn.width,
-                               bodyY + bodyH - 4}, C_CYAN, 16);
+            DrawResponsiveNeonPanel(dc, {chatColumn.left - 4, bodyY + 34, chatColumn.left + chatColumn.width + 4,
+                                         std::max(bodyY + 40, composerTop - 50)}, C_CARD_EDGE, 16);
+            DrawResponsiveNeonPanel(dc, {chatColumn.left, composerTop - 42, chatColumn.left + chatColumn.width,
+                                         bodyY + bodyH - 4}, C_CYAN, 16);
         }
         else if (g_page == SETTINGS)
         {
             const int leftWidth = std::max(1, bodyW * 54 / 100);
             const int mcpLeft = contentX + leftWidth + 14;
             const int mcpWidth = std::max(1, bodyW - leftWidth - 14);
-            DrawNeonPanel(dc, {contentX, bodyY, contentX + leftWidth, bodyY + 282}, C_CYAN, 16);
-            DrawNeonPanel(dc, {contentX, bodyY + 292, contentX + leftWidth, bodyY + 498}, C_CARD_EDGE, 16);
-            DrawNeonPanel(dc, {mcpLeft, bodyY + 292, mcpLeft + mcpWidth, bodyY + 494}, C_CYAN, 16);
-            DrawNeonPanel(dc, {contentX, bodyY + 500, contentX + bodyW, (int)r.bottom - 8}, C_CARD_EDGE, 16);
+            DrawResponsiveNeonPanel(dc, {contentX, bodyY, contentX + leftWidth, bodyY + 282}, C_CYAN, 16);
+            DrawResponsiveNeonPanel(dc, {contentX, bodyY + 292, contentX + leftWidth, bodyY + 498}, C_CARD_EDGE, 16);
+            DrawResponsiveNeonPanel(dc, {mcpLeft, bodyY + 292, mcpLeft + mcpWidth, bodyY + 494}, C_CYAN, 16);
+            DrawResponsiveNeonPanel(dc, {contentX, bodyY + 500, contentX + bodyW, bodyY + bodyH - 8}, C_CARD_EDGE, 16);
         }
         else if (g_page == CHAT_DEFAULTS)
         {
-            DrawNeonPanel(dc, {contentX, bodyY + 38, contentX + bodyW, bodyY + 136}, C_CARD_EDGE, 16);
+            DrawResponsiveNeonPanel(dc, {contentX, bodyY + 38, contentX + bodyW, bodyY + 136}, C_CARD_EDGE, 16);
             const int sampleGap = 24, sampleWidth = std::max(1, (bodyW - 2 * sampleGap) / 3);
+            const int samplingRowStep = bodyH < 650 ? 112 : 120;
             for (int i = 0; i < 9; ++i)
             {
                 const int col = i % 3, row = i / 3;
-                const int sx = contentX + col * (sampleWidth + sampleGap), sy = bodyY + 148 + row * 120;
-                DrawNeonPanel(dc, {sx, sy - 7, sx + sampleWidth, sy + 72}, C_CARD_EDGE, 12);
+                const int sx = contentX + col * (sampleWidth + sampleGap), sy = bodyY + 148 + row * samplingRowStep;
+                DrawResponsiveNeonPanel(dc, {sx, sy - 7, sx + sampleWidth, sy + 72}, C_CARD_EDGE, 12);
             }
-            DrawNeonPanel(dc, {contentX, bodyY + bodyH - 86, contentX + bodyW, bodyY + bodyH - 8}, C_CARD_EDGE, 14);
+            DrawResponsiveNeonPanel(dc, {contentX, bodyY + bodyH - 86, contentX + bodyW, bodyY + bodyH - 8}, C_CARD_EDGE, 14);
         }
         else if (g_page == CONNECT)
         {
+            const bool compactConnect = bodyH < 600;
             for (int i = 0; i < 3; ++i)
             {
-                const int cy = bodyY + 42 + i * 80;
-                DrawNeonPanel(dc, {contentX, cy - 8, contentX + bodyW, cy + 68}, C_CARD_EDGE, 14);
+                const int cy = bodyY + (compactConnect ? 30 : 42) +
+                               i * (compactConnect ? 72 : 80);
+                DrawResponsiveNeonPanel(dc, {contentX, cy - 8, contentX + bodyW, cy + 68}, C_CARD_EDGE, 14);
             }
-            DrawNeonPanel(dc, {contentX, bodyY + 280, contentX + bodyW, bodyY + 360}, C_CARD_EDGE, 14);
-            DrawNeonPanel(dc, {contentX, bodyY + 364, contentX + bodyW, bodyY + 440}, C_CYAN, 14);
-            DrawNeonPanel(dc, {contentX, bodyY + 448, contentX + bodyW, (int)r.bottom - 8}, C_CARD_EDGE, 14);
+            const int authY = bodyY + (compactConnect ? 256 : 286);
+            const int infoY = bodyY + (compactConnect ? 284 : 316);
+            DrawResponsiveNeonPanel(dc, {contentX, authY - 8, contentX + bodyW, infoY + 48}, C_CARD_EDGE, 14);
+            const int keyLabelY = bodyY + (compactConnect ? 342 : 374);
+            const int keyY = bodyY + (compactConnect ? 366 : 398);
+            DrawResponsiveNeonPanel(dc, {contentX, keyLabelY - 8, contentX + bodyW, keyY + 42}, C_CYAN, 14);
+            const int exampleLabelY = bodyY + (compactConnect ? 430 : 456);
+            const int exampleY = bodyY + (compactConnect ? 498 : 528);
+            const int exampleHeight = compactConnect ? std::max(48, bodyH - 485)
+                                                     : std::max(60, bodyH - 550);
+            DrawResponsiveNeonPanel(dc, {contentX, exampleLabelY - 8, contentX + bodyW,
+                                         exampleY + exampleHeight + 8}, C_CARD_EDGE, 14);
         }
         else if (g_page == ABOUT)
         {
             const bool wide = bodyW >= 760;
-            const int teamHeight = 86;
+            const bool compactAbout = bodyH < 650;
+            const int teamHeight = compactAbout ? 76 : 86;
             const int rowY = bodyY + teamHeight + 12;
-            const int rowHeight = std::min(320, std::max(272, bodyH - 548));
+            const int rowHeight = compactAbout ? 250 : std::min(320, std::max(272, bodyH - 548));
             const int factsWidth = wide ? bodyW * 57 / 100 : bodyW;
             const int authorX = wide ? contentX + factsWidth + 14 : contentX;
             const int authorY = wide ? rowY : rowY + rowHeight + 10;
             const int authorWidth = wide ? bodyW - factsWidth - 14 : bodyW;
-            const int authorHeight = wide ? rowHeight : 132;
-            DrawNeonPanel(dc, {contentX, bodyY, contentX + bodyW, bodyY + teamHeight}, C_CARD_EDGE, 16);
-            DrawNeonPanel(dc, {contentX, rowY, contentX + factsWidth, rowY + rowHeight}, C_CARD_EDGE, 16);
-            DrawNeonPanel(dc, {authorX, authorY, authorX + authorWidth, authorY + authorHeight}, C_CYAN, 16);
+            const int authorHeight = wide ? rowHeight : (compactAbout ? 250 : 210);
+            DrawResponsiveNeonPanel(dc, {contentX, bodyY, contentX + bodyW, bodyY + teamHeight}, C_CARD_EDGE, 16);
+            DrawResponsiveNeonPanel(dc, {contentX, rowY, contentX + factsWidth, rowY + rowHeight}, C_CARD_EDGE, 16);
+            DrawResponsiveNeonPanel(dc, {authorX, authorY, authorX + authorWidth, authorY + authorHeight}, C_CYAN, 16);
             const int rowsBottom = wide ? rowY + rowHeight : authorY + authorHeight;
             const int updateY = rowsBottom + 12;
         const int changelogHeight = g_aboutUpdateCardHeight;
-            DrawNeonPanel(dc, {contentX, updateY, contentX + bodyW, updateY + changelogHeight}, C_CARD_EDGE, 16);
-            if (g_aboutLogVisible)
-                DrawNeonPanel(dc, {contentX, updateY + changelogHeight + 72, contentX + bodyW, (int)r.bottom - 8}, C_CARD_EDGE, 16);
-        DrawNeonPanel(dc, {contentX, updateY + changelogHeight + 12,
-                           contentX + bodyW, updateY + changelogHeight + 60}, C_CYAN, 16);
+            DrawResponsiveNeonPanel(dc, {contentX, updateY, contentX + bodyW, updateY + changelogHeight}, C_CARD_EDGE, 16);
+            if (!compactAbout)
+            {
+                if (g_aboutLogVisible)
+                    DrawResponsiveNeonPanel(dc, {contentX, updateY + changelogHeight + 72, contentX + bodyW, bodyY + bodyH - 8}, C_CARD_EDGE, 16);
+                DrawResponsiveNeonPanel(dc, {contentX, updateY + changelogHeight + 12,
+                                             contentX + bodyW, updateY + changelogHeight + 60}, C_CYAN, 16);
+            }
         }
         else if (g_page == DATA)
         {
-            DrawNeonPanel(dc, {contentX, bodyY, contentX + bodyW, bodyY + 188}, C_CARD_EDGE, 16);
+            DrawResponsiveNeonPanel(dc, {contentX, bodyY, contentX + bodyW, bodyY + 188}, C_CARD_EDGE, 16);
         }
         else if (g_page == BROKER)
         {
-            for (int i = 0; i < 3; ++i)
-                DrawNeonPanel(dc, {contentX + i * (std::max(1, (bodyW - 20) / 3) + 10), bodyY,
-                                   contentX + i * (std::max(1, (bodyW - 20) / 3) + 10) + std::max(1, (bodyW - 20) / 3), bodyY + 38},
-                              g_brokerTab == i ? C_CYAN : C_CARD_EDGE, 12);
+            const int tabGap = 8, tabWidth = std::max(1, (bodyW - 3 * tabGap) / 4);
+            for (int i = 0; i < 4; ++i)
+                DrawResponsiveNeonPanel(dc, {contentX + i * (tabWidth + tabGap), bodyY,
+                                             contentX + i * (tabWidth + tabGap) + tabWidth, bodyY + 38},
+                                        g_brokerTab == i ? C_CYAN : C_CARD_EDGE, 12);
             const int panelY = bodyY + 46;
             if (g_brokerTab == 0)
-                DrawNeonPanel(dc, {contentX, panelY, contentX + bodyW, panelY + 288}, C_CYAN, 16);
+            {
+                const int panelHeight = bodyW < 1120 ? 368 : 326;
+                DrawResponsiveNeonPanel(dc, {contentX, panelY, contentX + bodyW, panelY + panelHeight}, C_CYAN, 16);
+            }
             else if (g_brokerTab == 1)
             {
                 const int rootsH = std::clamp(bodyH / 6, 116, 148);
                 const int rootsY = bodyY + bodyH - rootsH;
                 const int repoY = panelY + 144 + 12;
-                DrawNeonPanel(dc, {contentX, panelY, contentX + bodyW, panelY + 144}, C_CYAN, 16);
-                DrawNeonPanel(dc, {contentX, repoY, contentX + bodyW, rootsY - 8}, C_CARD_EDGE, 16);
-                DrawNeonPanel(dc, {contentX, rootsY, contentX + bodyW, bodyY + bodyH - 4}, C_CYAN, 16);
+                DrawResponsiveNeonPanel(dc, {contentX, panelY, contentX + bodyW, panelY + 144}, C_CYAN, 16);
+                DrawResponsiveNeonPanel(dc, {contentX, repoY, contentX + bodyW, rootsY - 8}, C_CARD_EDGE, 16);
+                DrawResponsiveNeonPanel(dc, {contentX, rootsY, contentX + bodyW, bodyY + bodyH - 4}, C_CYAN, 16);
             }
-            else
+            else if (g_brokerTab == 2)
             {
                 const int listW = std::max(210, bodyW * 36 / 100);
-                DrawNeonPanel(dc, {contentX, panelY, contentX + listW + 16, bodyY + bodyH - 4}, C_CARD_EDGE, 16);
-                DrawNeonPanel(dc, {contentX + listW + 20, panelY, contentX + bodyW, bodyY + bodyH - 4}, C_CYAN, 16);
-                RECT preview{contentX + listW + 34, panelY + 104, contentX + bodyW - 14, bodyY + bodyH - 54};
+                const int actionsW = std::max(1, bodyW - listW - 44);
+                const bool twoRows = actionsW < 660;
+                DrawResponsiveNeonPanel(dc, {contentX, panelY, contentX + listW + 16, bodyY + bodyH - 4}, C_CARD_EDGE, 16);
+                DrawResponsiveNeonPanel(dc, {contentX + listW + 20, panelY, contentX + bodyW, bodyY + bodyH - 4}, C_CYAN, 16);
+                int previewBottom = bodyY + bodyH - (twoRows ? 88 : 54);
+                RECT refreshRect{};
+                if (g_brokerGalleryRefresh && GetWindowRect(g_brokerGalleryRefresh, &refreshRect))
+                {
+                    POINT refreshTop{refreshRect.left, refreshRect.top};
+                    MapWindowPoints(HWND_DESKTOP, g_hwnd, &refreshTop, 1);
+                    previewBottom = std::min(previewBottom, static_cast<int>(refreshTop.y) - 12);
+                }
+                RECT preview = NativeResponsivePaintRect({contentX + listW + 34, panelY + 104,
+                             contentX + bodyW - 14, std::max(panelY + 105, previewBottom)});
                 SetBkMode(dc, TRANSPARENT);
                 if (g_brokerPreviewImage)
                 {
@@ -9762,10 +11490,16 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     const int ph = std::max(1, static_cast<int>(preview.bottom - preview.top));
                     const double scale = std::min((double)pw / iw, (double)ph / ih);
                     const int dw = std::max(1, (int)(iw * scale)), dh = std::max(1, (int)(ih * scale));
+                    const int graphicsOffsetX = buffer && dc == buffer ? dirty.left : 0;
+                    const int graphicsOffsetY = buffer && dc == buffer ? dirty.top : 0;
+                    const int graphicsLeft = preview.left - graphicsOffsetX;
+                    const int graphicsTop = preview.top - graphicsOffsetY;
                     Graphics graphics(dc);
+                    graphics.SetPageUnit(UnitPixel);
+                    graphics.SetClip(Rect(graphicsLeft, graphicsTop, pw, ph), CombineModeReplace);
                     graphics.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-                    graphics.DrawImage(g_brokerPreviewImage.get(), preview.left + (pw - dw) / 2,
-                                        preview.top + (ph - dh) / 2, dw, dh);
+                    graphics.DrawImage(g_brokerPreviewImage.get(), graphicsLeft + (pw - dw) / 2,
+                                        graphicsTop + (ph - dh) / 2, dw, dh);
                 }
                 else
                 {
@@ -9773,20 +11507,25 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     SelectObject(dc, g_small);
                     const auto selected = g_brokerSelectedArtifact >= 0 && g_brokerSelectedArtifact < (int)g_brokerArtifacts.size()
                         ? g_brokerArtifacts[g_brokerSelectedArtifact].value("mode", std::string()) : std::string();
-                    const wchar_t *message = selected == "video" ? L"Video preview opens in your Windows media player." :
+                    const wchar_t *message = selected == "video" ? L"Use Open selected artifact to play it in the Maya video player." :
                         L"Select an image artifact to preview it here.";
                     DrawTextW(dc, message, -1, &preview, DT_CENTER | DT_VCENTER | DT_WORDBREAK | DT_NOPREFIX);
                 }
+            }
+            else
+            {
+                DrawResponsiveNeonPanel(dc, {contentX, panelY, contentX + bodyW, bodyY + bodyH - 4}, C_CYAN, 16);
             }
         }
         if (g_page == SAVINGS)
         {
             const int pricingTop = bodyY + bodyH - 166;
-            DrawNeonPanel(dc, {contentX, pricingTop, contentX + bodyW, bodyY + bodyH - 8}, C_CARD_EDGE, 16);
+            DrawResponsiveNeonPanel(dc, {contentX, pricingTop, contentX + bodyW, bodyY + bodyH - 8}, C_CARD_EDGE, 16);
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, C_MUTED);
             SelectObject(dc, g_small);
-            RECT title{contentX + 16, pricingTop + 7, contentX + bodyW - 16, pricingTop + 24};
+            RECT title = NativeResponsivePaintRect({contentX + 16, pricingTop + 7,
+                                                    contentX + bodyW - 16, pricingTop + 24});
             DrawTextW(dc, L"MODEL PRICING · USD PER 1M TOKENS", -1, &title, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         }
         if (g_page == MONITOR)
@@ -9886,11 +11625,13 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (g_page == SETTINGS)
         {
             const int leftWidth = std::max(1, bodyW * 54 / 100);
-            RECT mcp{pageX + leftWidth + 28, bodyY + 298, r.right - 24, bodyY + 320};
+            RECT mcp = NativeResponsivePaintRect({pageX + leftWidth + 28, bodyY + 298,
+                                                  r.right - 24, bodyY + 320});
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, C_MUTED);
             DrawTextW(dc, L"MCP SERVERS AND TOOLS", -1, &mcp, DT_SINGLELINE);
         }
+        if (pageClipSave) RestoreDC(dc, pageClipSave);
         DrawPageScrollbar(dc, r);
         if (buffer)
         {
@@ -10227,7 +11968,11 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             return TRUE;
         }
-        bool nav = d->CtlID >= 101 && d->CtlID <= 110, sel = nav && d->CtlID == (int)g_page + 101;
+        const int navIndex = d->CtlID - 101;
+        const bool nav = d->CtlID >= 101 && d->CtlID <= 110;
+        const bool settingsChildPage = g_page == SAVINGS || g_page == CHAT_DEFAULTS ||
+                                       g_page == CONNECT || g_page == DATA;
+        const bool sel = nav && (navIndex == (int)g_page || (navIndex == SETTINGS && settingsChildPage));
         wchar_t label[256]{};
         GetWindowTextW(d->hwndItem, label, (int)std::size(label));
         const bool authorLink = d->CtlID == NativeAuthorGithubId || d->CtlID == NativeAuthorHuggingFaceId ||
@@ -10240,38 +11985,58 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         const bool composerButton = d->CtlID == 122 || d->CtlID == 123 || d->CtlID == 265 ||
                                     d->CtlID == NativeChatReasoningControlId || d->CtlID == 125;
         const bool pressed = (d->itemState & ODS_SELECTED) != 0;
-        const bool runningStart = d->CtlID == 111 && wcscmp(label, L"Running") == 0;
+        const bool runningStart = d->CtlID == 111 &&
+            (wcscmp(label, L"Running") == 0 || wcscmp(label, L"Broker Active") == 0);
         const bool primaryStart = d->CtlID == 111 && !runningStart;
         const bool stopAction = d->CtlID == 112;
         const bool restartAction = d->CtlID == 113;
         const bool updateAction = d->CtlID == 114;
+        const bool headerSwitchAction = d->CtlID == NativeBrokerSwitchId;
         const bool safePriceAction = d->CtlID == 160 || d->CtlID == 161;
-        const bool dangerAction = !safePriceAction && (stopAction || restartAction || d->CtlID == 125 ||
+        const bool dangerAction = !safePriceAction && !headerSwitchAction && (stopAction || d->CtlID == 125 ||
             (wcsstr(label, L"Save") != nullptr) || (wcsstr(label, L"Apply") != nullptr) ||
             (wcsstr(label, L"Reset") != nullptr) || (wcsstr(label, L"Delete") != nullptr) ||
             (wcsstr(label, L"Clear") != nullptr) || (wcsstr(label, L"Install") != nullptr) ||
             (wcsstr(label, L"Switch") != nullptr) || (wcsstr(label, L"switch") != nullptr));
         const bool compactAction = d->CtlID == NativeCompactToggleId;
         const bool sidebarToggle = d->CtlID == 263;
+        const bool settingsNav = d->CtlID == 104 && g_sidebarOpen;
         const bool modelSidebar = d->CtlID == NativeModelSidebarId;
-        const bool controllerAction = primaryStart || runningStart || stopAction || restartAction || updateAction || compactAction;
+        const bool controllerAction = primaryStart || runningStart || stopAction || restartAction || updateAction ||
+                                      compactAction || headerSwitchAction;
         const bool disabled = (d->itemState & ODS_DISABLED) != 0;
-        const bool hovered = g_hoverButton == d->hwndItem && !disabled;
+        const bool hovered = g_hoverButton == d->hwndItem;
         COLORREF fill = primaryStart ? C_PURPLE : runningStart ? C_CARD2 : authorLink ? C_CARD2
             : sel ? C_OPEN : d->itemState & ODS_SELECTED ? C_CARD2 : C_SIDE;
         if (composerButton && pressed) fill = C_OPEN;
         if (hovered)
-            fill = primaryStart ? RGB(158, 144, 255) : runningStart ? RGB(39, 67, 59)
-                 : dangerAction ? RGB(66, 38, 48) : RGB(70, 58, 28);
+            fill = disabled ? (runningStart ? RGB(39, 82, 64) : RGB(46, 57, 76))
+                : primaryStart ? RGB(192, 182, 255) : runningStart ? RGB(39, 82, 64)
+                : stopAction || dangerAction ? RGB(188, 42, 69)
+                : restartAction ? RGB(132, 101, 28)
+                : updateAction ? RGB(126, 40, 107)
+                : compactAction || headerSwitchAction ? RGB(16, 57, 84) : RGB(54, 151, 218);
         if (pressed && !disabled && !runningStart && !primaryStart)
-            fill = dangerAction ? RGB(79, 35, 45) : hovered ? RGB(82, 68, 31) : C_CARD2;
-        if (disabled && controllerAction && !runningStart) fill = C_SIDE;
+            fill = stopAction || dangerAction ? RGB(104, 35, 53)
+                : restartAction ? RGB(92, 72, 24)
+                : updateAction ? RGB(84, 31, 74)
+                : hovered ? RGB(16, 57, 84) : C_CARD2;
+        if (disabled && controllerAction && !runningStart)
+            fill = hovered ? RGB(46, 57, 76) : C_SIDE;
+        const COLORREF headerYellow = C_WARN;
+        const COLORREF headerMagenta = RGB(245, 80, 208);
         COLORREF outline = composerButton && pressed ? C_CYAN
             : runningStart ? C_GREEN : authorLink ? C_CYAN : modelSidebar ? C_CARD_EDGE : nav && sel ? C_CYAN
             : primaryStart ? C_PURPLE
-            : stopAction && !disabled ? C_RED : restartAction && !disabled ? C_CYAN
-            : updateAction || compactAction ? C_PURPLE : nav ? fill : C_LINE;
-        if (hovered && !runningStart) outline = dangerAction ? C_RED : C_WARN;
+            : stopAction ? C_RED : restartAction ? headerYellow
+            : updateAction ? headerMagenta : compactAction || headerSwitchAction ? C_CYAN : nav ? fill : C_LINE;
+        if (headerSwitchAction && g_brokerSwitchAnimationRunning)
+            outline = BrokerSwitchRainbowColor();
+        else if (hovered)
+            outline = stopAction ? C_RED : restartAction ? headerYellow : updateAction ? headerMagenta
+                : compactAction || headerSwitchAction ? C_CYAN
+                : disabled ? (runningStart ? C_GREEN : RGB(125, 149, 180))
+                : runningStart ? C_GREEN : dangerAction ? C_RED : RGB(190, 242, 255);
         HBRUSH surface = nav || (d->CtlID == 263 && g_sidebarOpen) || d->CtlID == NativeSavingsSidebarId ||
                          d->CtlID == NativeModelSidebarId || d->CtlID == NativeSupportSidebarId ? g_sideBrush
                          : d->CtlID == 175 || controllerAction ? g_cardBrush : g_bgBrush;
@@ -10295,7 +12060,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         else if (!disabled && pressed) OffsetRect(&face, 0, 1);
         HBRUSH b = CreateSolidBrush(fill);
         HBRUSH ob = (HBRUSH)SelectObject(d->hDC, b);
-        HPEN p = CreatePen(PS_SOLID, runningStart || hovered ? 2 : 1, outline);
+        HPEN p = CreatePen(PS_SOLID, hovered ? 3 : runningStart ? 2 : 1, outline);
         HPEN op = (HPEN)SelectObject(d->hDC, p);
         RoundRect(d->hDC, face.left, face.top, face.right, face.bottom, 10, 10);
         SelectObject(d->hDC, ob);
@@ -10307,7 +12072,10 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             const int index = d->CtlID - 101;
             SetBkMode(d->hDC, TRANSPARENT);
             SetTextColor(d->hDC, sel ? C_CYAN_TEXT : C_MUTED);
-            SelectObject(d->hDC, g_sidebarIconFont ? g_sidebarIconFont : g_bold);
+            const int itemHeight = d->rcItem.bottom - d->rcItem.top;
+            const HFONT navFont = itemHeight < 28 && g_sidebarIconCompactFont
+                ? g_sidebarIconCompactFont : g_sidebarIconFont ? g_sidebarIconFont : g_bold;
+            SelectObject(d->hDC, navFont);
             DrawTextW(d->hDC, SidebarNavGlyphs[index], -1, &d->rcItem,
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             if (d->itemState & ODS_FOCUS) DrawFocusRect(d->hDC, &d->rcItem);
@@ -10328,21 +12096,47 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             if (g_deepseekIcon)
             {
-                const int iconSize = g_sidebarOpen ? 32 : 28;
-                const int x = g_sidebarOpen ? d->rcItem.left + 10 : d->rcItem.left + (d->rcItem.right - d->rcItem.left - iconSize) / 2;
+                const int iconSize = g_sidebarOpen ? 26 : 28;
+                const int x = g_sidebarOpen ? d->rcItem.left + 7 : d->rcItem.left + (d->rcItem.right - d->rcItem.left - iconSize) / 2;
                 const int y = d->rcItem.top + (d->rcItem.bottom - d->rcItem.top - iconSize) / 2;
                 DrawIconEx(d->hDC, x, y, g_deepseekIcon, iconSize, iconSize, 0, nullptr, DI_NORMAL);
             }
             if (g_sidebarOpen)
             {
                 RECT modelText = d->rcItem;
-                modelText.left += 50;
-                modelText.right -= 8;
+                // Center the label in the card while leaving a narrow rail for its icon.
+                modelText.left += 36;
+                modelText.right -= 36;
+                modelText.top += 2;
+                modelText.bottom -= 2;
                 SetBkMode(d->hDC, TRANSPARENT);
                 SetTextColor(d->hDC, C_TEXT);
-                SelectObject(d->hDC, g_bold);
-                DrawTextW(d->hDC, label, -1, &modelText,
-                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+                HFONT labelFont = g_bold ? g_bold : g_small;
+                const auto previousFont = SelectObject(d->hDC, labelFont);
+                auto wrappedLabel = NativeSidebarModelLabel(d->hDC, label,
+                    modelText.right - modelText.left);
+                const UINT measureFlags = DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
+                auto measuredHeight = [&]() {
+                    RECT measured{0, 0, modelText.right - modelText.left, 0};
+                    DrawTextW(d->hDC, wrappedLabel.c_str(), -1, &measured, measureFlags);
+                    return measured.bottom - measured.top;
+                };
+                int textHeight = measuredHeight();
+                const int availableHeight = modelText.bottom - modelText.top;
+                if (textHeight > availableHeight &&
+                    g_sidebarModelFont && g_sidebarModelFont != labelFont)
+                {
+                    SelectObject(d->hDC, g_sidebarModelFont);
+                    labelFont = g_sidebarModelFont;
+                    wrappedLabel = NativeSidebarModelLabel(d->hDC, label,
+                        modelText.right - modelText.left);
+                    textHeight = measuredHeight();
+                }
+                modelText.top += std::max(0, (availableHeight - textHeight) / 2);
+                modelText.bottom = modelText.top + std::min(availableHeight, textHeight);
+                DrawTextW(d->hDC, wrappedLabel.c_str(), -1, &modelText,
+                          DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL);
+                if (previousFont) SelectObject(d->hDC, previousFont);
             }
             if (d->itemState & ODS_FOCUS) DrawFocusRect(d->hDC, &d->rcItem);
             return TRUE;
@@ -10354,11 +12148,14 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (supportHeart) wcscpy_s(label, L"♥");
         else if (d->CtlID == 108 && g_updateAvailable) wcscpy_s(label, L"About and updates");
         SetBkMode(d->hDC, TRANSPARENT);
-        SetTextColor(d->hDC, hovered ? (dangerAction ? C_RED_TEXT : C_WARN)
+        SetTextColor(d->hDC, hovered && !disabled ? (stopAction || dangerAction ? C_RED_TEXT
+            : restartAction ? C_WARN : updateAction ? RGB(255, 140, 225) : C_CYAN_TEXT)
             : authorLink ? C_CYAN_TEXT : composerButton && pressed ? C_CYAN_TEXT
             : disabled && controllerAction && !runningStart ? C_MUTED
             : runningStart ? C_GREEN_TEXT : primaryStart ? C_TEXT : stopAction ? C_RED_TEXT
-            : restartAction ? C_CYAN_TEXT : supportHeart || sel || updateAction || compactAction ? C_PURPLE_TEXT : C_SOFT);
+            : restartAction ? C_WARN : updateAction ? RGB(255, 140, 225)
+            : compactAction || headerSwitchAction ? C_CYAN_TEXT
+            : supportHeart || sel ? C_PURPLE_TEXT : C_SOFT);
         SelectObject(d->hDC, supportHeart || runningStart || controllerAction || composerButton || hovered ? g_bold : g_font);
         RECT r = d->rcItem;
         if (pressed && !disabled) OffsetRect(&r, 0, 1);
@@ -10381,7 +12178,12 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             DrawTextW(d->hDC, githubBadge ? L"GH" : L"HF", -1, &badge,
                       DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
-        if (!supportHeart) r.left += authorLink ? 42 : runningStart ? 30 : 16;
+        if (!supportHeart)
+        {
+            if (authorLink) r.left += 42;
+            else if (runningStart) { r.left += 30; r.right -= 8; }
+            else if (!controllerAction) r.left += 16;
+        }
         if (runningStart)
         {
             const int y = (d->rcItem.top + d->rcItem.bottom) / 2;
@@ -10397,7 +12199,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             DeleteObject(dotPen);
         }
         if (modelSelector || reasoningSelector) r.right -= 22;
-        const UINT textFormat = supportHeart ? DT_CENTER | DT_VCENTER | DT_SINGLELINE
+        if (settingsNav) r.right -= 24;
+        const UINT textFormat = supportHeart || controllerAction ? DT_CENTER | DT_VCENTER | DT_SINGLELINE
                                : supportMessage ? DT_LEFT | DT_VCENTER | DT_WORDBREAK
                                                 : DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
         DrawTextW(d->hDC, label, -1, &r, textFormat);
@@ -10412,6 +12215,30 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 MoveToEx(d->hDC, x - 3, y - 1, nullptr);
                 LineTo(d->hDC, x, y + 2);
                 LineTo(d->hDC, x + 3, y - 1);
+                SelectObject(d->hDC, previous);
+                DeleteObject(arrow);
+            }
+        }
+        if (settingsNav)
+        {
+            HPEN arrow = CreatePen(PS_SOLID, 2, hovered ? C_CYAN_TEXT : C_MUTED);
+            if (arrow)
+            {
+                HGDIOBJ previous = SelectObject(d->hDC, arrow);
+                const int x = d->rcItem.right - 17;
+                const int y = (d->rcItem.top + d->rcItem.bottom) / 2;
+                if (g_settingsMenuExpanded)
+                {
+                    MoveToEx(d->hDC, x - 3, y - 1, nullptr);
+                    LineTo(d->hDC, x, y + 2);
+                    LineTo(d->hDC, x + 3, y - 1);
+                }
+                else
+                {
+                    MoveToEx(d->hDC, x - 1, y - 3, nullptr);
+                    LineTo(d->hDC, x + 2, y);
+                    LineTo(d->hDC, x - 1, y + 3);
+                }
                 SelectObject(d->hDC, previous);
                 DeleteObject(arrow);
             }
@@ -10437,6 +12264,16 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     if (m == WM_TIMER)
     {
         StartQueuedModelRefreshWhenIdle();
+        if (w == NativeBrokerSwitchAnimationTimerId)
+        {
+            if (!BrokerModeSwitchTransitionActive())
+            {
+                KillTimer(h, NativeBrokerSwitchAnimationTimerId);
+                g_brokerSwitchAnimationRunning = false;
+            }
+            if (g_brokerSwitch) InvalidateRect(g_brokerSwitch, nullptr, FALSE);
+            return 0;
+        }
         if (w == NativeRestartTimerId)
         {
             if (g_busy != J_RESTART || !g_restartStartedAt)
@@ -10453,7 +12290,15 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (w == 1)
         {
-            if (g_busy == J_NONE)
+            if (g_brokerModeSwitchDeferred && g_busy == J_NONE &&
+                g_modelSettingsRequestInFlight == J_NONE)
+            {
+                g_brokerModeSwitchDeferred = false;
+                BeginLiveModeSwitch();
+            }
+            if (g_busy == J_NONE && !NativeBrokerModeSwitchBlocksBackgroundStatusPoll(
+                    g_brokerSwitchPendingAfterMetrics, g_brokerModeSwitchDeferred,
+                    g_brokerSwitchPendingAfterStatus, g_brokerModeSwitchOperation))
                 LoadStatusData();
         }
         if (w == 2 && g_busy == J_NONE)
@@ -10548,14 +12393,11 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             const auto *link = (ENLINK *)l;
             if (link->msg == WM_LBUTTONUP)
-                for (const auto &[range, key] : g_thoughtLinks)
-                    if (ThoughtLinkHit(range.cpMin, range.cpMax, link->chrg.cpMin, link->chrg.cpMax))
+                for (const auto &thoughtLink : g_thoughtLinks)
+                    if (ThoughtLinkHit(thoughtLink.range.cpMin, thoughtLink.range.cpMax,
+                                       link->chrg.cpMin, link->chrg.cpMax))
                     {
-                        const bool autoExpand = g_liveThought.active && g_liveThought.key == key && g_showThinking;
-                        const bool wasExpanded = ThoughtIsExpanded(g_expandedThoughts, g_collapsedThoughts, key,
-                                                                   autoExpand);
-                        ToggleThoughtExpansion(g_expandedThoughts, g_collapsedThoughts, key, wasExpanded);
-                        RenderChat();
+                        ApplyThoughtLinkAction(thoughtLink, true);
                         return 1;
                     }
             if (link->msg == WM_LBUTTONUP)
@@ -10629,6 +12471,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 SetText(g_status, StatusText());
                 UpdateGreeting();
             }
+            CompletePendingBrokerSwitchAfterMetrics(false);
             return 0;
         }
         const auto previousConnection = g_apiConnection;
@@ -10641,6 +12484,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 SetText(g_status, StatusText());
                 UpdateGreeting();
             }
+            CompletePendingBrokerSwitchAfterMetrics(false);
             return 0;
         }
         const auto previousRows = MonitorGpuRows(g_metrics).size();
@@ -10666,6 +12510,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             SetText(g_status, StatusText());
             UpdateGreeting();
         }
+        CompletePendingBrokerSwitchAfterMetrics(true);
         return 0;
     }
     if (m == WM_COMMAND && LOWORD(w) == NativeChatAblationControlId && HIWORD(w) == BN_CLICKED && g_page == CHAT)
@@ -10738,11 +12583,17 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 : id == NativeMayaCreatorHuggingFaceId ? NativeMayaCreatorHuggingFaceUrl
                 : id == NativeMayaComaintainerGithubId ? NativeMayaComaintainerGithubUrl
                 : g_mayaReleaseUrl.c_str();
-            if (*url && (INT_PTR)ShellExecuteW(h, L"open", url, nullptr, nullptr, SW_SHOWNORMAL) <= 32)
-                SetText(g_status, id == NativeMayaVersionReleaseId
-                    ? L"Could not open the installed Maya release page."
-                    : id == NativeWinManagerReleaseId ? L"Could not open the latest Maya Win-Manager release."
-                                                      : L"Could not open that profile.");
+            if (*url)
+            {
+                const auto opened = (INT_PTR)ShellExecuteW(h, L"open", url, nullptr, nullptr, SW_SHOWNORMAL);
+                if (opened <= 32)
+                    SetText(g_status, id == NativeMayaVersionReleaseId
+                        ? L"Could not open the installed Maya release page."
+                        : id == NativeWinManagerReleaseId ? L"Could not open the latest Maya Win-Manager release."
+                                                          : L"Could not open that profile.");
+                else if (id == NativeWinManagerReleaseId)
+                    SetText(g_status, L"Opened the latest Maya Win-Manager release in your browser.");
+            }
             return 0;
         }
         const bool hasSelectedChat = g_chat >= 0 && g_chat < (int)g_chats.size();
@@ -10931,17 +12782,62 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (id >= 101 && id <= 110 && HIWORD(w) == BN_CLICKED)
         {
-            ShowPage((Page)(id - 101));
+            const Page target = (Page)(id - 101);
+            if (target == SETTINGS && IsSettingsPage(g_page))
+            {
+                if (NativeSettingsMenuClickNavigatesHome(g_page == SETTINGS))
+                {
+                    ShowPage(SETTINGS);
+                    return 0;
+                }
+                g_settingsMenuExpanded = NativeSettingsMenuExpandedAfterClick(
+                    g_page == SETTINGS, g_settingsMenuExpanded);
+                RECT client{};
+                GetClientRect(h, &client);
+                RECT dirty{0, NativeLayoutReferenceTop - 8,
+                           std::min(SidebarWidth(), (int)client.right), (int)client.bottom};
+                NativeLayoutTransition transition(&dirty);
+                Layout();
+                return 0;
+            }
+            ShowPage(target);
             if (g_page == BROKER && !g_brokerSnapshotLoaded && g_busy == J_NONE)
                 BeginBrokerRequest(Json{{"operation", "snapshot"}});
             return 0;
         }
         if (g_page == BROKER && HIWORD(w) == BN_CLICKED)
         {
-            if (id == NativeBrokerEngineTabId || id == NativeBrokerHubTabId || id == NativeBrokerGalleryTabId)
+            if (id == NativeBrokerEngineTabId || id == NativeBrokerHubTabId ||
+                id == NativeBrokerGalleryTabId || id == NativeBrokerPackagesTabId)
             {
-                g_brokerTab = id == NativeBrokerEngineTabId ? 0 : id == NativeBrokerHubTabId ? 1 : 2;
+                g_brokerTab = id == NativeBrokerEngineTabId ? 0 : id == NativeBrokerHubTabId ? 1 :
+                    id == NativeBrokerGalleryTabId ? 2 : 3;
                 SetPageControls(); Layout(); InvalidateRect(h, nullptr, FALSE);
+                return 0;
+            }
+            if (id == NativeBrokerComfyCheckId)
+            {
+                g_comfyPackageData = Json::object();
+                SetText(g_brokerPackageStatus, L"Checking Windows version, x64, detected hardware, and available disk space…");
+                SetText(g_brokerPackageDetails, L"This check does not install or start ComfyUI, Broker, or Maya.");
+                SetPageControls();
+                BeginJob(J_COMFY_PACKAGE, L"comfy-check", false);
+                return 0;
+            }
+            if (id == NativeBrokerComfyInstallId)
+            {
+                if (!g_comfyPackageData.value("ready", false))
+                {
+                    SetText(g_brokerPackageStatus, L"Run a passing prerequisite check before installing Comfy Desktop.");
+                    return 0;
+                }
+                if (MessageBoxW(h,
+                    L"Download the official Comfy Desktop installer, verify its Windows signature and publisher, then open its setup wizard? Comfy Desktop detects the available hardware and offers the matching local setup choices. A dedicated GPU is recommended, not required. Model storage is additional.",
+                    L"Install optional Comfy Desktop", MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES)
+                {
+                    SetText(g_brokerPackageStatus, L"Downloading and verifying the official Comfy Desktop installer…");
+                    BeginJob(J_COMFY_PACKAGE, L"comfy-install", false);
+                }
                 return 0;
             }
             if (id == NativeBrokerPreflightId)
@@ -11009,6 +12905,24 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     BeginBrokerRequest(Json{{"operation", "account-remove"}, {"id", accountId}});
                 return 0;
             }
+            if (id == NativeBrokerRepositoriesId)
+            {
+                const int selected = (int)SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0);
+                if (selected < 0 || selected >= (int)g_brokerAccounts.size() ||
+                    g_brokerAccounts[selected].value("id", std::string()) == "@public")
+                {
+                    SetText(g_brokerState, L"Select a saved Hugging Face account to list its model repositories.");
+                    return 0;
+                }
+                g_brokerRepositories.clear();
+                g_brokerFiles.clear();
+                g_brokerTreeShowsRepositories = true;
+                SetWindowTextW(g_brokerRepository, L"");
+                SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);
+                BeginBrokerRequest(Json{{"operation", "repositories"},
+                    {"id", g_brokerAccounts[selected].value("id", std::string())}});
+                return 0;
+            }
             if (id == NativeBrokerTreeId)
             {
                 const int selected = (int)SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0);
@@ -11017,7 +12931,33 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     SetText(g_brokerState, L"Select a Hugging Face account first.");
                     return 0;
                 }
-                const auto repository = ControlText(g_brokerRepository);
+                auto repository = ControlText(g_brokerRepository);
+                if (g_brokerTreeShowsRepositories)
+                {
+                    const int selectedRepository = (int)SendMessageW(g_brokerTree, LB_GETCURSEL, 0, 0);
+                    if (selectedRepository < 0 || selectedRepository >= (int)g_brokerRepositories.size())
+                    {
+                        SetText(g_brokerState, L"Select one of your model repositories first.");
+                        return 0;
+                    }
+                    const auto selectedRepositoryId = g_brokerRepositories[selectedRepository].value("id", std::string());
+                    if (repository.empty() || repository == selectedRepositoryId)
+                    {
+                        repository = selectedRepositoryId;
+                        SetWindowTextW(g_brokerRepository, W(repository).c_str());
+                    }
+                    else
+                    {
+                        g_brokerRepositories.clear();
+                        SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);
+                    }
+                    g_brokerTreeShowsRepositories = false;
+                }
+                if (repository.empty())
+                {
+                    SetText(g_brokerState, L"Enter a model repository ID or select one from My models.");
+                    return 0;
+                }
                 auto revision = ControlText(g_brokerRevision);
                 if (revision.empty()) revision = "main";
                 BeginBrokerRequest(Json{{"operation", "tree"},
@@ -11027,6 +12967,11 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             if (id == NativeBrokerDownloadId)
             {
+                if (g_brokerTreeShowsRepositories)
+                {
+                    SetText(g_brokerState, L"Choose a model repository and browse its files before downloading.");
+                    return 0;
+                }
                 const int selected = (int)SendMessageW(g_brokerTree, LB_GETCURSEL, 0, 0);
                 const int accountIndex = (int)SendMessageW(g_brokerAccountList, LB_GETCURSEL, 0, 0);
                 if (selected < 0 || selected >= (int)g_brokerFiles.size() || accountIndex < 0 || accountIndex >= (int)g_brokerAccounts.size()) return 0;
@@ -11040,8 +12985,15 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     return 0;
                 }
                 const auto &category = BrokerAssetCategories[categoryIndex];
-                std::wstring prompt = L"Download and SHA-256 verify this file into Broker assets\\" + W(category.directory) + L"?\r\n\r\n" + W(path) +
+                if (!maya_broker::HubAssetFileSupported(category.directory, path))
+                {
+                    SetText(g_brokerState,
+                        L"That file extension is unsupported for this role. Tokenizers accept .json; model roles accept .gguf, .safetensors, .sft, .ckpt, .pt, .pth or .bin.");
+                    return 0;
+                }
+                std::wstring prompt = L"Download this file into Broker assets\\" + W(category.directory) + L"?\r\n\r\n" + W(path) +
                     L"\r\nSize: " + std::to_wstring(size / (1024 * 1024)) + L" MiB\r\nIt will not be loaded automatically.";
+                prompt += L"\r\n\r\nThe Broker checks the downloaded bytes against Hugging Face's published digest when available. If no content digest is published, it checks the advertised file size only.";
                 if (MessageBoxW(h, prompt.c_str(), L"Download Hugging Face model file", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES)
                     BeginBrokerRequest(Json{{"operation", "download"},
                         {"id", g_brokerAccounts[accountIndex].value("id", std::string())},
@@ -11083,8 +13035,14 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (id == NativeBrokerGalleryOpenId)
             {
                 if (g_brokerPreviewPath.empty()) return 0;
-                if ((INT_PTR)ShellExecuteW(h, L"open", g_brokerPreviewPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL) <= 32)
-                    SetText(g_brokerState, L"Windows could not open the selected artifact.");
+                const fs::path artifact(g_brokerPreviewPath);
+                const auto kind = MayaAttachmentType(artifact);
+                const bool opened = OpenAttachmentFile(h, artifact);
+                SetText(g_brokerState, opened
+                    ? (kind == MayaAttachmentKind::IMAGE ? L"Image preview opened."
+                       : kind == MayaAttachmentKind::VIDEO ? L"Video player opened."
+                       : L"Artifact opened with its Windows default app.")
+                    : L"Windows could not open the selected artifact.");
                 return 0;
             }
             if (id == NativeBrokerGalleryAttachId)
@@ -11093,6 +13051,17 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 return 0;
             }
         }
+        if (id == NativeBrokerSwitchId && HIWORD(w) == BN_CLICKED)
+        {
+            BeginLiveModeSwitch();
+            return 0;
+        }
+        if (id == NativeBrokerStartModeCtrlId && HIWORD(w) == CBN_SELCHANGE)
+        {
+            SaveBrokerStartMode();
+            SetLifecycleButtons(g_online);
+            return 0;
+        }
         if (g_page == BROKER && id == NativeBrokerCategoryCtrlId && HIWORD(w) == CBN_SELCHANGE)
         {
             SetPageControls();
@@ -11100,7 +13069,15 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (g_page == BROKER && HIWORD(w) == LBN_SELCHANGE)
         {
-            if (id == NativeBrokerGalleryCtrlId)
+            if (id == NativeBrokerAccountListCtrlId)
+            {
+                g_brokerRepositories.clear();
+                g_brokerFiles.clear();
+                g_brokerTreeShowsRepositories = false;
+                SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);
+                SetText(g_brokerState, L"Selected Hugging Face account changed. Load its model repositories or browse a repository ID.");
+            }
+            else if (id == NativeBrokerGalleryCtrlId)
                 SelectBrokerArtifact((int)SendMessageW(g_brokerGallery, LB_GETCURSEL, 0, 0));
             SetPageControls();
             return 0;
@@ -11145,18 +13122,20 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             if (MayaBrokerProcessPresent())
             {
-                SendMessageW(g_profileBox, CB_SETCURSEL, ChatProfileComboIndex(g_profile), 0);
+                SendMessageW(g_profileBox, CB_SETCURSEL, NativeProfileComboIndex(g_profile), 0);
                 SetLifecycleButtons(g_online);
                 SetText(g_status, L"Maya Broker owns the active profile. Disable Broker before changing profiles.");
                 return 0;
             }
             const auto previous = g_profile;
-            g_profile =
-                SendMessageW(g_profileBox, CB_GETCURSEL, 0, 0) == 0 ? L"maya-ds4.json" : L"maya-ds4-abliterated.json";
+            const LRESULT selectedProfile = SendMessageW(g_profileBox, CB_GETCURSEL, 0, 0);
+            if (selectedProfile < 0 || static_cast<size_t>(selectedProfile) >= g_profileOptions.size())
+                return 0;
+            g_profile = g_profileOptions[static_cast<size_t>(selectedProfile)];
             if (!SaveChatPreferences(g_defaultSystem, g_showThinking))
             {
                 g_profile = previous;
-                SendMessageW(g_profileBox, CB_SETCURSEL, ChatProfileComboIndex(g_profile), 0);
+                SendMessageW(g_profileBox, CB_SETCURSEL, NativeProfileComboIndex(g_profile), 0);
                 SetText(g_status, L"Profile selection was not saved; the previous profile remains selected.");
                 return 0;
             }
@@ -11174,7 +13153,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (id == 111)
         {
-            BeginJob(J_START, L"start");
+            BeginStartWithSelectedMode(h, false);
             return 0;
         }
         if (id == 112)
@@ -11184,9 +13163,16 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (id == 113)
         {
-            if (MessageBoxW(h, L"Restart Maya now? This interrupts its current generation.", L"Restart Maya",
-                            MB_YESNO | MB_ICONWARNING) == IDYES)
-                BeginJob(J_RESTART, L"restart");
+            const bool startWithBroker = g_brokerStartWithBroker;
+            const wchar_t *message = startWithBroker
+                ? L"Restart Maya as Maya + Broker now? This interrupts its current generation. Broker preflight will refuse to hand off if a request is still active."
+                : L"Restart Maya now? This interrupts its current generation.";
+            const wchar_t *title = startWithBroker ? L"Restart Maya + Broker" : L"Restart Maya";
+            if (MessageBoxW(h, message, title, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES)
+            {
+                if (startWithBroker) BeginBrokerRequest(Json{{"operation", "enable"}});
+                else BeginJob(J_RESTART, L"restart");
+            }
             return 0;
         }
         if (id == 114)
@@ -12292,6 +14278,20 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             return 0;
         }
     }
+    if (m == WM_CHAT_CANCEL_FAILED)
+    {
+        std::string failedId;
+        {
+            std::lock_guard<std::mutex> lock(g_jobIdMutex);
+            failedId = std::move(g_chatCancelFailureId);
+            g_chatCancelFailureId.clear();
+            if (failedId.empty() || g_jobId != failedId)
+                return 0;
+        }
+        if (g_busy == J_CHAT)
+            SetText(g_status, L"Maya did not confirm stop; the response is still running. Press Escape to retry.");
+        return 0;
+    }
     if (m == WM_DONE)
     {
         std::unique_ptr<Done> d((Done *)l);
@@ -12300,6 +14300,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             g_mcpPollInFlight = false;
             if (g_busy == J_MCP) g_busy = J_NONE;
             UpdateChatActionButtons();
+            SetLifecycleButtons(g_online, g_busy != J_NONE);
             if (d->error.empty())
             {
                 g_mcpData = d->value;
@@ -12331,14 +14332,25 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (d->job == J_BROKER)
         {
+            SetLifecycleButtons(g_online, g_busy != J_NONE);
             const auto operation = g_brokerOperation;
+            const bool modeSwitch = g_brokerModeSwitchOperation &&
+                (operation == "enable" || operation == "switch-to-maya" ||
+                 (operation == "disable" && !g_brokerModeSwitchTargetBroker));
             const auto responseError = d->error.empty() && d->value.contains("error") && d->value["error"].is_string()
                 ? d->value["error"].get<std::string>() : d->error;
             if (!responseError.empty())
             {
+                const bool switchStatusFailure = g_brokerSwitchPendingAfterStatus && operation == "status";
+                g_brokerSwitchPendingAfterStatus = false;
                 SetText(g_brokerState, L"Broker operation failed.");
                 SetText(g_brokerDetails, W(responseError));
-                SetText(g_status, L"Broker: " + W(responseError));
+                SetText(g_status, switchStatusFailure
+                    ? L"Mode switch cancelled: Broker status could not be verified. No runtime was changed."
+                    : modeSwitch ? L"Runtime switch failed: " + W(responseError)
+                                 : L"Broker: " + W(responseError));
+                g_brokerModeSwitchOperation = false;
+                SetLifecycleButtons(g_online);
             }
             else if (operation == "snapshot")
             {
@@ -12349,6 +14361,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             {
                 g_brokerData = d->value;
                 UpdateBrokerStatusDisplay();
+                CompletePendingBrokerSwitchAfterStatus(true);
             }
             else if (operation == "access-key")
             {
@@ -12380,15 +14393,65 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     ? L"Preflight passed. Maya was not changed." : L"Preflight is blocked. Maya was not changed.");
                 SetText(g_brokerDetails, report);
             }
-            else if (operation == "enable" || operation == "disable")
+            else if (operation == "enable" || operation == "disable" || operation == "switch-to-maya")
             {
-                if (d->value.contains("broker") && d->value["broker"].is_object()) g_brokerData = d->value["broker"];
-                else if (operation == "disable") g_brokerData = d->value;
-                if (d->value.contains("state") && d->value["state"].is_string()) g_brokerData["state"] = d->value["state"];
-                g_brokerData["status"] = d->value.value("status", std::string(operation == "enable" ? "Broker enable completed." : "Broker disable completed."));
-                UpdateBrokerStatusDisplay();
-                if (operation == "enable" && d->value.value("ok", false))
-                    BeginBrokerRequest(Json{{"operation", "snapshot"}});
+                const Json broker = d->value.value("broker", Json::object());
+                const bool mayaOnlySwitch = modeSwitch && !g_brokerModeSwitchTargetBroker;
+                const bool mayaOnlyReady = !mayaOnlySwitch ||
+                    (d->value.value("maya_running", false) &&
+                     (operation != "disable" || d->value.value("maya_restored", false)));
+                const bool ready = operation == "enable"
+                    ? d->value.value("ok", false) && broker.is_object() &&
+                        broker.value("state", std::string()) == "ready"
+                    : d->value.value("state", std::string()) == "disabled" &&
+                        !d->value.value("broker_enabled", true) &&
+                        mayaOnlyReady;
+                const auto operationStatus = d->value.value("status", std::string(
+                    operation == "enable" ? "Broker startup was not confirmed." :
+                    operation == "switch-to-maya" ? "Maya did not become healthy after Broker released its API." :
+                    "Maya restoration was not confirmed."));
+                if (!ready)
+                {
+                    g_brokerData["state"] = d->value.value("state", std::string("unknown"));
+                    g_brokerData["status"] = operationStatus;
+                    UpdateBrokerStatusDisplay();
+                    SetText(g_brokerState, operation == "enable"
+                        ? L"Broker did not reach its ready state."
+                        : operation == "switch-to-maya"
+                            ? L"Maya-only mode was not confirmed."
+                            : L"Broker did not confirm Maya restoration.");
+                    SetText(g_brokerDetails, W(operationStatus));
+                    SetText(g_status, L"Runtime switch not confirmed: " + W(operationStatus));
+                    g_brokerModeSwitchOperation = false;
+                    SetLifecycleButtons(g_online);
+                }
+                else
+                {
+                    if (broker.is_object() && !broker.empty()) g_brokerData = broker;
+                    else if (operation == "disable") g_brokerData = d->value;
+                    if (d->value.contains("state") && d->value["state"].is_string())
+                        g_brokerData["state"] = d->value["state"];
+                    g_brokerData["status"] = operationStatus;
+                    UpdateBrokerStatusDisplay();
+                    if (g_brokerModeSwitchOperation)
+                    {
+                        g_brokerModeSwitchOperation = false;
+                        SetLifecycleButtons(g_online);
+                        if (g_brokerStartMode)
+                        {
+                            SendMessageW(g_brokerStartMode, CB_SETCURSEL,
+                                         g_brokerModeSwitchTargetBroker ? 1 : 0, 0);
+                            if (!SaveBrokerStartMode())
+                                SetText(g_status, L"Runtime switched, but the next-start mode could not be saved.");
+                            else
+                                SetText(g_status, g_brokerModeSwitchTargetBroker
+                                    ? L"Switched to Maya + Broker; startup mode saved."
+                                    : L"Switched to Maya only; startup mode saved.");
+                        }
+                    }
+                    if (operation == "enable" && !modeSwitch)
+                        BeginBrokerRequest(Json{{"operation", "snapshot"}});
+                }
             }
             else if (operation == "accounts" || operation == "account-add" || operation == "account-remove")
             {
@@ -12396,10 +14459,37 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     : d->value.value("removed", false) ? "Hugging Face account removed from Windows Credential Manager."
                     : "Hugging Face accounts loaded."));
                 if (operation == "account-add" || operation == "account-remove")
+                {
+                    g_brokerRepositories.clear();
+                    g_brokerFiles.clear();
+                    g_brokerTreeShowsRepositories = false;
+                    SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);
                     BeginBrokerRequest(Json{{"operation", "snapshot"}});
+                }
+            }
+            else if (operation == "repositories")
+            {
+                const auto repositories = d->value.value("repositories", Json::array());
+                g_brokerRepositories = repositories.is_array() ? repositories.get<std::vector<Json>>() : std::vector<Json>{};
+                g_brokerFiles.clear();
+                g_brokerTreeShowsRepositories = true;
+                SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);
+                const size_t visible = std::min<size_t>(g_brokerRepositories.size(), 5000);
+                for (size_t i = 0; i < visible; ++i)
+                {
+                    const auto &repository = g_brokerRepositories[i];
+                    const auto label = W(repository.value("id", std::string())) + L"  [" +
+                        W(repository.value("visibility", std::string("visibility unknown"))) + L"]";
+                    SendMessageW(g_brokerTree, LB_ADDSTRING, 0, (LPARAM)label.c_str());
+                }
+                SetText(g_brokerState, g_brokerRepositories.empty()
+                    ? L"No model repositories were returned for this Hugging Face account."
+                    : L"Model repositories loaded: " + std::to_wstring(g_brokerRepositories.size()) +
+                      L". Select one, then click Browse repository files. The list shows up to 5,000 entries.");
             }
             else if (operation == "tree")
             {
+                g_brokerTreeShowsRepositories = false;
                 const auto files = d->value.value("files", Json::array());
                 g_brokerFiles = files.is_array() ? files.get<std::vector<Json>>() : std::vector<Json>{};
                 SendMessageW(g_brokerTree, LB_RESETCONTENT, 0, 0);
@@ -12419,7 +14509,11 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 const auto file = d->value.value("path", std::string());
                 SetText(g_brokerState, W(d->value.value("status", std::string("Download complete."))) + L"  ·  " + W(file));
                 const auto category = d->value.value("category", std::string());
-                SetText(g_brokerDetails, L"Downloaded files are SHA-256 verified and stored under Broker\\assets\\" + W(category) + L". They are not loaded automatically.");
+                const auto integrity = d->value.value("integrity", Json::object());
+                const auto method = BrokerHubIntegrityDescription(integrity);
+                const auto subject = d->value.value("status", std::string()) == "already_present"
+                    ? std::wstring(L"Existing asset matched ") : std::wstring(L"Downloaded asset matched ");
+                SetText(g_brokerDetails, subject + method + L". Stored under Broker\\assets\\" + W(category) + L". The file is not loaded automatically.");
                 BeginBrokerRequest(Json{{"operation", "snapshot"}});
             }
             else if (operation == "media-roots-save")
@@ -12447,6 +14541,56 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 }
                 SelectBrokerArtifact(g_brokerArtifacts.empty() ? -1 : 0);
                 SetText(g_brokerState, L"Media gallery refreshed: " + std::to_wstring(g_brokerArtifacts.size()) + L" artifacts.");
+            }
+            if (responseError.empty() && g_busy == J_NONE && !modeSwitch)
+                SetText(g_status, StatusText());
+            // Update again after the transition flag is cleared. The earlier refresh at
+            // the start of this handler correctly disabled the button during the job,
+            // but left it disabled after a successful handoff and prevented switching back.
+            SetLifecycleButtons(g_online, g_busy != J_NONE);
+            SetPageControls();
+            if (g_page == BROKER) Layout();
+            InvalidateRect(h, nullptr, FALSE);
+            return 0;
+        }
+        if (d->job == J_COMFY_PACKAGE)
+        {
+            if (!d->error.empty())
+            {
+                const auto message = L"Comfy Desktop package action failed: " + W(d->error);
+                SetText(g_brokerPackageStatus, message);
+                SetText(g_brokerPackageDetails, W(d->error));
+                SetText(g_status, message);
+            }
+            else
+            {
+                const auto operation = d->value.value("operation", std::string());
+                if (operation == "comfy-check")
+                {
+                    g_comfyPackageData = d->value;
+                    const bool ready = d->value.value("ready", false);
+                    std::wstring details = W(d->value.value("gpu_summary", std::string("GPU information unavailable.")));
+                    const auto freeBytes = d->value.value("available_bytes", uint64_t(0));
+                    if (freeBytes)
+                        details += L"\r\nFree space on the installer staging drive: " +
+                            std::to_wstring(freeBytes / (1024ULL * 1024ULL * 1024ULL)) + L" GiB.";
+                    details += L"\r\nComfy Desktop needs at least 4.85 GB for each local build. Its setup lets you choose the build location; model files need extra space. A dedicated GPU is recommended but not required.";
+                    const auto blocker = d->value.value("blocker", std::string());
+                    if (!blocker.empty()) details += L"\r\n" + W(blocker);
+                    SetText(g_brokerPackageStatus, ready
+                        ? L"Preflight passed. The official Comfy Desktop installer can be downloaded."
+                        : L"Preflight blocked. Review the hardware or disk requirement below.");
+                    SetText(g_brokerPackageDetails, details);
+                    SetText(g_status, ready ? L"Comfy Desktop prerequisites passed." : W(blocker));
+                }
+                else if (operation == "comfy-install")
+                {
+                    const auto status = d->value.value("status", std::string("The official installer was opened."));
+                    const auto path = d->value.value("installer_path", std::string());
+                    SetText(g_brokerPackageStatus, W(status));
+                    if (!path.empty()) SetText(g_brokerPackageDetails, L"Verified installer: " + W(path));
+                    SetText(g_status, W(status));
+                }
             }
             SetPageControls();
             if (g_page == BROKER) Layout();
@@ -12671,7 +14815,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     }()))
                 {
                     g_autoStartMayaAttempted = true;
-                    BeginJob(J_START);
+                    BeginStartWithSelectedMode(nullptr, true);
                 }
             }
             if (d->job == J_UPDATE_CHECK && g_updateRecovering)
@@ -12737,7 +14881,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     }
                     chat->messages.push_back(g_answer);
                     if (!AppendLog(*chat, g_answer))
-                        SetText(g_status, L"The failed answer could not be saved to chat history.");
+                        SetText(g_status, ChatHistoryWriteFailure(L"The failed answer could not be saved to chat history."));
                     RefreshChatList();
                 }
                 g_resumingPendingJob = false;
@@ -12748,6 +14892,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             if (d->job == J_LOAD || d->job == J_UNLOAD)
                 BeginJob(J_MODELS, nullptr, true);
+            if (d->job == J_REFRESH) CompletePendingBrokerSwitchAfterMetrics(false);
             UpdateSupportLinkVisibility();
             return 0;
         }
@@ -12968,6 +15113,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     SetText(g_status, StatusText());
                     UpdateGreeting();
                 }
+                CompletePendingBrokerSwitchAfterMetrics(false);
                 break;
             }
             const auto previousRows = MonitorGpuRows(g_metrics).size();
@@ -12988,6 +15134,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 }
             }
             if (g_page == MONITOR) UpdateMonitorView(&previousMetrics);
+            CompletePendingBrokerSwitchAfterMetrics(true);
             if (MonitorAllRequestsIncomplete(g_metrics, g_allRequests))
                 BeginJob(J_REFRESH);
             break;
@@ -13446,6 +15593,10 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                                               std::to_wstring(toolCount) +
                                               (budget.value("supported", false) ? L". Thinking budget supported."
                                                                                 : L". Thinking budget unsupported."));
+            wchar_t statusText[32]{};
+            if (g_busy == J_NONE && g_status && GetWindowTextW(g_status, statusText, (int)std::size(statusText)) &&
+                wcscmp(statusText, L"Working…") == 0)
+                SetText(g_status, StatusText());
             break;
         }
         case J_SHARED_SAVE:
@@ -13522,9 +15673,9 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                         {
                             chat->messages.pop_back();
                             g_pendingChatRetryAt = GetTickCount64() + 30000;
-                            SetText(g_status, L"Could not save the answer; Maya still holds it and the Manager will retry.");
+                            SetText(g_status, ChatHistoryWriteFailure(L"Could not save the answer; Maya still holds it and the Manager will retry."));
                         }
-                        else SetText(g_status, L"Answer finished, but its transcript could not be saved.");
+                        else SetText(g_status, ChatHistoryWriteFailure(L"Answer finished, but its transcript could not be saved."));
                     }
                     else if (!chat->pendingJob.empty() && chat->pendingJob == g_answer.jobId)
                     {
@@ -13623,13 +15774,14 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                         : L"Maya's previous update failed: " + W(failure));
                 break;
             }
-            if (d->value.is_object() && d->value.value("mode", std::string()) == "fresh")
+            if (MayaFreshInstallMode(d->value))
             {
                 g_updateStartAfterCheck = false;
                 g_updateAutoStartAfterCheck = false;
                 g_updateCheckResult = d->value;
                 g_updateChecked = true;
                 g_updateFreshInstall = true;
+                g_updateBootstrapInstall = d->value.value("mode", std::string()) == "bootstrap";
                 g_updateCanInstall = MayaUpdateCanStart(d->value);
                 g_updateInstallVisible = true;
                 g_updateSummaryText = MayaUpdateCardText(d->value);
@@ -13649,6 +15801,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             g_updateCheckResult = d->value;
             g_updateChecked = true;
             g_updateFreshInstall = false;
+            g_updateBootstrapInstall = false;
             g_updateCanInstall = MayaUpdateCanStart(d->value);
             g_updateInstallVisible = u.value("newer", false);
             SetUpdateAvailable(MayaUpdateBadgeVisible(u.value("newer", false), g_updateWatching));
@@ -13664,21 +15817,16 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     releaseBody = latest[key].get<std::string>();
                     break;
                 }
-            if (latestVersion == "1.1.73")
-            {
-                g_latestReleaseNotesText =
-                    "Latest release · v1.1.73\r\n"
-                    "• Inkling 2 Mini now supports 8 GB NVIDIA cards, V100 and RTX 20 GPUs, plus AMD on Linux.\r\n"
-                    "• Optional drafting measures whether the official drafter is faster on this PC; accepted answers stay identical.\r\n"
-                    "• The looped-layer gate step is faster.\r\n"
-                    "• DeepSeek now preserves the configured VRAM reserve for the whole run.\r\n"
-                    "• Hy4-Flash uses safe host-memory transfers when two-GPU direct copies are unsafe.";
-            }
-            else if (!latestVersion.empty() && !releaseBody.empty())
+            if (!latestVersion.empty() && !releaseBody.empty())
             {
                 if (releaseBody.size() > 2800) releaseBody.resize(2800);
                 g_latestReleaseNotesText = "Latest release · v" + latestVersion + "\r\n" + releaseBody +
                     "\r\n\r\nUse Full release notes for the complete official changelog.";
+            }
+            else if (!latestVersion.empty())
+            {
+                g_latestReleaseNotesText = "Latest release · v" + latestVersion +
+                    "\r\nThe official release page has the current notes. Use Full release notes to open it.";
             }
             SetText(g_updateSummary, W(g_updateSummaryText));
             SetText(g_releaseNotes, W(g_latestReleaseNotesText));
@@ -13713,7 +15861,45 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             g_updateSummaryText = JsonText(d->value, "status").empty() ? "Update started." : U(JsonText(d->value, "status"));
             SetText(g_updateSummary, W(g_updateSummaryText));
             if (g_page == ABOUT) Layout();
-            if (d->value.value("managed_complete", false))
+            if (d->value.value("bootstrap_install_started", false))
+            {
+                const auto installedWorker = g_root / L"WinManager" / L"MayaManagerWorker.exe";
+                if (fs::is_regular_file(installedWorker)) g_worker = installedWorker;
+                g_updateFreshInstall = false;
+                g_updateBootstrapInstall = false;
+                g_updateChecked = false;
+                g_updateCanInstall = false;
+                g_updateInstallVisible = false;
+                g_updateSummaryText = "Maya setup is open. Complete its model and context prompts; the Manager will check the selected installation after it is ready.";
+                SetText(g_updateSummary, W(g_updateSummaryText));
+                SetText(g_status, W(g_updateSummaryText));
+                if (g_page == ABOUT) Layout();
+            }
+            else if (d->value.value("bootstrap_install_completed", false))
+            {
+                const auto installedWorker = g_root / L"WinManager" / L"MayaManagerWorker.exe";
+                if (fs::is_regular_file(installedWorker)) g_worker = installedWorker;
+                const auto installedProfile = JsonText(d->value, "profile");
+                if (!installedProfile.empty())
+                {
+                    NativeRefreshProfileCombo(installedProfile);
+                    SaveChatPreferences(g_defaultSystem, g_showThinking);
+                }
+                g_updateFreshInstall = false;
+                g_updateBootstrapInstall = false;
+                g_updateChecked = false;
+                g_updateTarget.clear();
+                g_updateWatching = false;
+                g_updateDown = false;
+                g_online = false;
+                g_updateSummaryText = "Project Maya was installed. Maya is starting; the Manager is checking its model and API health.";
+                SetText(g_updateSummary, W(g_updateSummaryText));
+                SetLifecycleButtons(false);
+                SetText(g_status, W(g_updateSummaryText));
+                if (g_page == ABOUT) Layout();
+                BeginJob(J_STATUS);
+            }
+            else if (d->value.value("managed_complete", false))
             {
                 g_updateWatching = false;
                 g_updateDown = false;
@@ -13778,6 +15964,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         KillTimer(h, 8);
         KillTimer(h, 9);
         KillTimer(h, 11);
+        KillTimer(h, NativeBrokerSwitchAnimationTimerId);
         KillTimer(h, NativeRestartTimerId);
         if (g_trayIconAdded)
         {
@@ -13828,9 +16015,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     wchar_t local[32768]{};
     DWORD localLen = GetEnvironmentVariableW(L"LOCALAPPDATA", local, 32768);
     g_userData = localLen && localLen < 32768 ? local : L".";
-    g_chatDir = g_userData + L"\\MayaXS\\WinManager\\chats";
-    fs::create_directories(g_chatDir);
-    INITCOMMONCONTROLSEX cc{sizeof(cc), ICC_STANDARD_CLASSES | ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS};
+    const fs::path legacyChatDir = fs::path(g_userData) / L"MayaXS" / L"WinManager" / L"chats";
+    const fs::path lowIntegrityChatDir = NativeLowIntegrityChatDataPath(g_userData);
+    std::wstring chatDataMigrationError;
+    if (!MigrateNativeChatDataToLowIntegrity(legacyChatDir, lowIntegrityChatDir, chatDataMigrationError))
+    {
+        MessageBoxW(nullptr,
+            (chatDataMigrationError + L"\r\n\r\nThe original chat files remain at:\r\n" +
+             legacyChatDir.wstring()).c_str(),
+            L"Maya Win-Manager chat storage", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    g_chatDir = lowIntegrityChatDir.wstring();
+    INITCOMMONCONTROLSEX cc{sizeof(cc), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES |
+                                ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS};
     InitCommonControlsEx(&cc);
     LoadLibraryW(L"Msftedit.dll");
     g_bgBrush = CreateSolidBrush(C_BG);
@@ -13856,18 +16054,44 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     g_sidebarIconFont = CreateFontW(20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                                     DEFAULT_PITCH | FF_DONTCARE, L"Segoe MDL2 Assets");
-    auto h = CreateWindowExW(0, wc.lpszClassName, L"Maya | Local AI", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-                             1440, 960, nullptr, nullptr, inst, nullptr);
+    g_sidebarIconCompactFont = CreateFontW(12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                           DEFAULT_PITCH | FF_DONTCARE, L"Segoe MDL2 Assets");
+    int initialX = CW_USEDEFAULT, initialY = CW_USEDEFAULT;
+    int initialWidth = 1440, initialHeight = 960;
+    POINT cursor{};
+    const bool cursorReady = GetCursorPos(&cursor) != FALSE;
+    const HMONITOR initialMonitor = MonitorFromPoint(cursor, cursorReady ? MONITOR_DEFAULTTONEAREST : MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO initialMonitorInfo{sizeof(initialMonitorInfo)};
+    if (initialMonitor && GetMonitorInfoW(initialMonitor, &initialMonitorInfo))
+    {
+        const auto initialWork = NativeManagerWorkRect(
+            {initialMonitorInfo.rcWork.left, initialMonitorInfo.rcWork.top,
+             initialMonitorInfo.rcWork.right, initialMonitorInfo.rcWork.bottom});
+        const auto initial = NativeInitialWindowRect(
+            initialWork,
+            {initialWidth, initialHeight});
+        initialX = initial.left;
+        initialY = initial.top;
+        initialWidth = initial.right - initial.left;
+        initialHeight = initial.bottom - initial.top;
+    }
+    auto h = CreateWindowExW(0, wc.lpszClassName, L"Maya | Local AI", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                             initialX, initialY, initialWidth, initialHeight,
+                             nullptr, nullptr, inst, nullptr);
     if (!h)
     {
         if (g_mayaIconLarge) DestroyIcon(g_mayaIconLarge);
         if (g_mayaIconSmall) DestroyIcon(g_mayaIconSmall);
         if (g_deepseekIcon) DestroyIcon(g_deepseekIcon);
         if (g_sidebarIconFont) DeleteObject(g_sidebarIconFont);
+        if (g_sidebarIconCompactFont) DeleteObject(g_sidebarIconCompactFont);
+        if (g_sidebarModelFont) DeleteObject(g_sidebarModelFont);
         return 1;
     }
     SetWindowTheme(h, L"DarkMode_Explorer", nullptr);
-    ShowWindow(h, SW_SHOWMAXIMIZED);
+    FitRestoredWindowToMonitor(h, initialMonitor);
+    ShowWindow(h, show == SW_SHOWMAXIMIZED ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     UpdateWindow(h);
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0)
@@ -13889,12 +16113,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    if (g_buttonTooltip && IsWindow(g_buttonTooltip)) DestroyWindow(g_buttonTooltip);
     if (g_navTooltip && IsWindow(g_navTooltip)) DestroyWindow(g_navTooltip);
+    g_brokerPreviewImage.reset();
     if (g_gdiplusToken) GdiplusShutdown(g_gdiplusToken);
     if (g_mayaIconLarge) DestroyIcon(g_mayaIconLarge);
     if (g_mayaIconSmall) DestroyIcon(g_mayaIconSmall);
     if (g_deepseekIcon) DestroyIcon(g_deepseekIcon);
     if (g_sidebarIconFont) DeleteObject(g_sidebarIconFont);
+    if (g_sidebarIconCompactFont) DeleteObject(g_sidebarIconCompactFont);
+    if (g_sidebarModelFont) DeleteObject(g_sidebarModelFont);
     CoUninitialize();
     return 0;
 }

@@ -6,8 +6,10 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
+#include "hf_account_policy.h"
 
 namespace maya_broker {
 
@@ -21,7 +23,7 @@ struct HfAccount {
 class SecretText {
 public:
     SecretText() = default;
-    explicit SecretText(std::wstring value) : value_(std::move(value)) {}
+    explicit SecretText(std::wstring value) : value_(std::move(value)) { Wipe(value); }
     SecretText(const SecretText&) = delete;
     SecretText& operator=(const SecretText&) = delete;
     SecretText(SecretText&& other) noexcept : value_(std::move(other.value_)) { other.Clear(); }
@@ -33,12 +35,20 @@ public:
 
     const std::wstring& Get() const noexcept { return value_; }
     bool Empty() const noexcept { return value_.empty(); }
+    void Reserve(size_t capacity) { value_.reserve(capacity); }
+    void Append(std::wstring_view value) {
+        if (!value.empty()) value_.append(value.data(), value.size());
+    }
     void Clear() noexcept {
-        if (!value_.empty()) SecureZeroMemory(value_.data(), value_.size() * sizeof(wchar_t));
-        value_.clear();
+        Wipe(value_);
     }
 
 private:
+    static void Wipe(std::wstring& value) noexcept {
+        if (!value.empty()) SecureZeroMemory(value.data(), value.size() * sizeof(wchar_t));
+        value.clear();
+    }
+
     std::wstring value_;
 };
 
@@ -52,7 +62,7 @@ public:
         DWORD count = 0;
         if (!CredEnumerateW(L"MayaXS.WinManager.Broker.HF.*", 0, &count, &entries)) {
             const DWORD error = GetLastError();
-            if (error == ERROR_NOT_FOUND) return {};
+            if (error == ERROR_NOT_FOUND) return {{HfPublicAccountId, HfPublicAccountLabel}};
             throw std::runtime_error("Windows Credential Manager could not list Hugging Face accounts.");
         }
         std::vector<HfAccount> result;
@@ -71,6 +81,7 @@ public:
             throw;
         }
         WipeAndFree(entries, count);
+        result.push_back({HfPublicAccountId, HfPublicAccountLabel});
         std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
         return result;
     }
@@ -96,6 +107,7 @@ public:
     }
 
     SecretText Read(const std::wstring& id) const {
+        if (id == HfPublicAccountId) return SecretText{};
         if (!ValidId(id)) throw std::runtime_error("Invalid Hugging Face account alias.");
         PCREDENTIALW credential = nullptr;
         const auto target = Target(id);
@@ -124,11 +136,7 @@ public:
 
 private:
     static bool ValidId(const std::wstring& id) noexcept {
-        return !id.empty() && id.size() <= 48 &&
-            std::all_of(id.begin(), id.end(), [](wchar_t c) {
-                return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
-                       (c >= L'0' && c <= L'9') || c == L'-' || c == L'_';
-            });
+        return IsValidHfAccountAlias(id);
     }
 
     static void Validate(const std::wstring& id, const std::wstring& label, const std::wstring& token) {

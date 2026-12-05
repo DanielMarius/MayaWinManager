@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../src/config.h"
+#include "hf_accounts.h"
 #include <winhttp.h>
 #include <string_view>
 
@@ -91,8 +92,10 @@ private:
         HINTERNET request = connection ? WinHttpOpenRequest(connection, method, path, nullptr,
             WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0) : nullptr;
         ApiReply reply;
-        std::wstring headers = L"Accept: application/json\r\n";
-        if (std::wstring_view(method) == L"POST") headers += L"Content-Type: application/json\r\n";
+        SecretText headers;
+        headers.Reserve(128 + config_.apiKey.size());
+        headers.Append(L"Accept: application/json\r\n");
+        if (std::wstring_view(method) == L"POST") headers.Append(L"Content-Type: application/json\r\n");
         if (!config_.apiKey.empty()) {
             if (config_.apiKey.find_first_of(L"\r\n") != std::wstring::npos) {
                 if (request) WinHttpCloseHandle(request);
@@ -100,14 +103,18 @@ private:
                 WinHttpCloseHandle(session);
                 throw std::runtime_error("The selected Maya profile has an invalid API-key header.");
             }
-            headers += L"Authorization: Bearer " + config_.apiKey + L"\r\n";
+            headers.Append(L"Authorization: Bearer ");
+            headers.Append(config_.apiKey);
+            headers.Append(L"\r\n");
         }
         const DWORD bodySize = static_cast<DWORD>(body.size());
-        const BOOL sent = request && WinHttpAddRequestHeaders(request, headers.c_str(),
-            static_cast<DWORD>(headers.size()), WINHTTP_ADDREQ_FLAG_ADD) &&
-            WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-                body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
-                bodySize, bodySize, 0) && WinHttpReceiveResponse(request, nullptr);
+        const BOOL addedHeaders = request && WinHttpAddRequestHeaders(request, headers.Get().c_str(),
+            static_cast<DWORD>(headers.Get().size()), WINHTTP_ADDREQ_FLAG_ADD);
+        const BOOL requestSent = addedHeaders && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+            body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
+            bodySize, bodySize, 0);
+        headers.Clear();
+        const BOOL sent = requestSent && WinHttpReceiveResponse(request, nullptr);
         std::string response;
         if (sent) {
             DWORD size = sizeof(reply.status);

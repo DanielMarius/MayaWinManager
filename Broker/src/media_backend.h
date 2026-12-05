@@ -2,6 +2,7 @@
 
 #include "media_artifacts.h"
 #include "media_tool.h"
+#include "broker_policy.h"
 #include "maya_control.h"
 #include "maya_proxy.h"
 #include <filesystem>
@@ -15,6 +16,11 @@ namespace fs = std::filesystem;
 class McpRequestCancelled : public std::runtime_error {
 public:
     McpRequestCancelled() : std::runtime_error("The MCP media request was cancelled.") {}
+};
+
+class MediaRecoveryError : public std::runtime_error {
+public:
+    explicit MediaRecoveryError(const char* message) : std::runtime_error(message) {}
 };
 
 inline bool McpCancelled(const std::function<bool()>& isCancelled) noexcept {
@@ -35,7 +41,7 @@ public:
 
     void Start(const fs::path& executable, const fs::path& workingDirectory,
                const fs::path& gallery, const std::vector<fs::path>& modelRoots,
-               const std::function<bool()>& isCancelled = {}) {
+               const std::function<bool()>& isCancelled = {}, bool offloadToCpu = false) {
         ThrowIfMcpCancelled(isCancelled);
         if (process_) throw std::runtime_error("The Broker media server is already running.");
         if (!fs::is_regular_file(executable) || IsReparse(executable))
@@ -57,6 +63,7 @@ public:
         std::wstring command = Quote(executable.wstring()) + L" --listen-ip 127.0.0.1 --listen-port " +
             std::to_wstring(port) + L" --output-dir " + Quote(gallery.wstring()) +
             L" --max-pending-jobs 1 --completed-ttl-seconds 60 --weight-residency-ttl 0 --no-media-view";
+        if (offloadToCpu) command += L" --offload-to-cpu";
         for (const auto& root : canonicalRoots) command += L" --model-dir " + Quote(root.wstring());
 
         STARTUPINFOW startup{};
@@ -327,10 +334,11 @@ inline MediaRunResult RunMediaGeneration(const fs::path& managerRoot,
                                          unsigned short mayaPort,
                                          const std::vector<fs::path>& modelRoots,
                                          const MediaRequest& request,
-                                         const std::function<bool()>& isCancelled = {}) {
+                                         const std::function<bool()>& isCancelled = {},
+                                         const std::function<void(State)>& reportState = {}) {
     ThrowIfMcpCancelled(isCancelled);
     const auto brokerRoot = managerRoot / L"Broker";
-    const auto serverExecutable = brokerRoot / L"bin" / L"sd-server.exe";
+    const auto serverExecutable = managerRoot / L"builds" / L"Broker" / L"bin" / L"sd-server.exe";
     if (!fs::is_regular_file(serverExecutable))
         throw std::runtime_error("The native media runtime has not been built yet. Maya was left loaded.");
     for (const auto& root : modelRoots)
@@ -348,28 +356,54 @@ inline MediaRunResult RunMediaGeneration(const fs::path& managerRoot,
     const bool mayaWasLoaded = !health["unloaded"].get<bool>();
     OwnedMediaServer media;
     bool mediaStopped = true;
+    bool mayaUnloadAttempted = false;
+    bool mayaUnloadPhaseEntered = false;
     try {
         ThrowIfMcpCancelled(isCancelled);
-        if (mayaWasLoaded) maya.Unload();
+        mayaUnloadPhaseEntered = true;
+        if (reportState) reportState(State::unloading_maya);
+        if (mayaWasLoaded) {
+            mayaUnloadAttempted = true;
+            maya.Unload();
+        }
         ThrowIfMcpCancelled(isCancelled);
         std::error_code galleryError;
         fs::create_directories(brokerRoot / L"gallery", galleryError);
         if (galleryError) throw std::runtime_error("The Broker gallery folder could not be prepared.");
-        media.Start(serverExecutable, brokerRoot, brokerRoot / L"gallery", modelRoots, isCancelled);
+        if (reportState) reportState(State::starting_media);
+        media.Start(serverExecutable, brokerRoot, brokerRoot / L"gallery", modelRoots, isCancelled,
+                    MediaShouldOffloadWeightsToCpu(request));
+        if (reportState) reportState(State::media_running);
         ThrowIfMcpCancelled(isCancelled);
         const auto completed = media.Generate(request, isCancelled);
+        if (reportState) reportState(State::stopping_media);
         if (!media.Stop()) {
             mediaStopped = false;
             throw std::runtime_error("The media server did not exit; Maya remains unloaded to protect VRAM.");
         }
         const auto metadata = MediaArtifactStore(brokerRoot / L"gallery").Save(request.mode, request.payload, completed);
+        if (reportState) reportState(State::restoring_maya);
         if (mayaWasLoaded) maya.Load();
         return {metadata, {}};
     } catch (...) {
-        if (media.Process()) mediaStopped = media.Stop();
-        if (mediaStopped && mayaWasLoaded) {
-            try { maya.Load(); }
-            catch (...) { throw std::runtime_error("Media generation failed and Maya could not be reloaded; Broker has kept the API gated."); }
+        if (media.Process()) {
+            if (reportState) reportState(State::stopping_media);
+            mediaStopped = media.Stop();
+        }
+        if (!mediaStopped)
+            throw MediaRecoveryError("The media server did not stop; Broker has kept the API gated because Maya's previous model state cannot be safely restored.");
+        if (mediaStopped && mayaUnloadPhaseEntered) {
+            if (reportState) reportState(State::restoring_maya);
+            if (BrokerShouldRestoreLoadedMaya(mayaWasLoaded, mayaUnloadAttempted, mediaStopped)) {
+                try {
+                    const auto restoreHealth = maya.Health();
+                    if (!restoreHealth.contains("unloaded") || !restoreHealth["unloaded"].is_boolean())
+                        throw std::runtime_error("Maya did not confirm its model state during restoration.");
+                    if (restoreHealth["unloaded"].get<bool>()) maya.Load();
+                } catch (...) {
+                    throw MediaRecoveryError("Media generation failed and Maya's model state could not be verified or restored; Broker has kept the API gated.");
+                }
+            }
         }
         throw;
     }
@@ -380,10 +414,11 @@ inline Json RunMediaCatalog(const fs::path& managerRoot,
                             const fs::path& profile,
                             unsigned short mayaPort,
                             const std::vector<fs::path>& modelRoots,
-                            const std::function<bool()>& isCancelled = {}) {
+                            const std::function<bool()>& isCancelled = {},
+                            const std::function<void(State)>& reportState = {}) {
     ThrowIfMcpCancelled(isCancelled);
     const auto brokerRoot = managerRoot / L"Broker";
-    const auto serverExecutable = brokerRoot / L"bin" / L"sd-server.exe";
+    const auto serverExecutable = managerRoot / L"builds" / L"Broker" / L"bin" / L"sd-server.exe";
     if (!fs::is_regular_file(serverExecutable))
         throw std::runtime_error("The native media runtime has not been built yet. Maya was left unchanged.");
 
@@ -400,24 +435,49 @@ inline Json RunMediaCatalog(const fs::path& managerRoot,
 
     OwnedMediaServer media;
     bool mediaStopped = true;
+    bool mayaUnloadAttempted = false;
+    bool mayaUnloadPhaseEntered = false;
     try {
         ThrowIfMcpCancelled(isCancelled);
-        if (mayaWasLoaded) maya.Unload();
+        mayaUnloadPhaseEntered = true;
+        if (reportState) reportState(State::unloading_maya);
+        if (mayaWasLoaded) {
+            mayaUnloadAttempted = true;
+            maya.Unload();
+        }
         ThrowIfMcpCancelled(isCancelled);
+        if (reportState) reportState(State::starting_media);
         media.Start(serverExecutable, brokerRoot, brokerRoot / L"gallery", modelRoots, isCancelled);
+        if (reportState) reportState(State::media_running);
         auto catalog = media.Catalog(isCancelled);
         ThrowIfMcpCancelled(isCancelled);
+        if (reportState) reportState(State::stopping_media);
         if (!media.Stop()) {
             mediaStopped = false;
             throw std::runtime_error("The media server did not exit; Maya remains unloaded to protect VRAM.");
         }
+        if (reportState) reportState(State::restoring_maya);
         if (mayaWasLoaded) maya.Load();
         return catalog;
     } catch (...) {
-        if (media.Process()) mediaStopped = media.Stop();
-        if (mediaStopped && mayaWasLoaded) {
-            try { maya.Load(); }
-            catch (...) { throw std::runtime_error("The media catalog failed and Maya could not be reloaded; Broker has kept the API gated."); }
+        if (media.Process()) {
+            if (reportState) reportState(State::stopping_media);
+            mediaStopped = media.Stop();
+        }
+        if (!mediaStopped)
+            throw MediaRecoveryError("The media server did not stop; Broker has kept the API gated because Maya's previous model state cannot be safely restored.");
+        if (mediaStopped && mayaUnloadPhaseEntered) {
+            if (reportState) reportState(State::restoring_maya);
+            if (BrokerShouldRestoreLoadedMaya(mayaWasLoaded, mayaUnloadAttempted, mediaStopped)) {
+                try {
+                    const auto restoreHealth = maya.Health();
+                    if (!restoreHealth.contains("unloaded") || !restoreHealth["unloaded"].is_boolean())
+                        throw std::runtime_error("Maya did not confirm its model state during restoration.");
+                    if (restoreHealth["unloaded"].get<bool>()) maya.Load();
+                } catch (...) {
+                    throw MediaRecoveryError("The media catalog failed and Maya's model state could not be verified or restored; Broker has kept the API gated.");
+                }
+            }
         }
         throw;
     }

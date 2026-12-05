@@ -52,7 +52,8 @@ struct Configuration {
     std::wstring apiKey;
     bool apiKeyOverride=false;
     unsigned short port=8082;
-    explicit Configuration(const std::filesystem::path& root,const std::filesystem::path& profile=L"maya-ds4.json") {
+    explicit Configuration(const std::filesystem::path& root,const std::filesystem::path& profile=L"maya-ds4.json",
+                           bool readCredentialOverride=true) {
         auto config=profile.is_absolute()?profile:root/profile;
         auto name=config.filename().wstring();
         if(name!=L"maya-ds4.json" && name!=L"maya-ds4-abliterated.json") throw std::runtime_error("Unknown Maya profile.");
@@ -62,8 +63,10 @@ struct Configuration {
         model=Wide(data.value("model_name",std::string("Maya")));
         auto key=data.value("api_key",std::string());
         auto separator=key.find(','); if(separator!=std::string::npos) key.resize(separator);
-        apiKey=ReadMayaApiKeyOverride();
-        apiKeyOverride=!apiKey.empty();
+        if(readCredentialOverride) {
+            apiKey=ReadMayaApiKeyOverride();
+            apiKeyOverride=!apiKey.empty();
+        }
         if(apiKey.empty()) apiKey=Wide(key);
         int p=data.value("port",8082);
         if(p<1 || p>65535) throw std::runtime_error("The configured port must be between 1 and 65535.");

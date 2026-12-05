@@ -1,9 +1,12 @@
 #pragma once
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <iomanip>
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 
 inline bool NativeThoughtIsStreaming(bool streaming, bool currentChat, std::size_t messageIndex,
@@ -46,10 +49,37 @@ inline bool ToggleThoughtExpansion(std::set<std::string> &expanded, std::set<std
     return expanded.insert(key).second;
 }
 
+inline void SetThoughtExpansion(std::set<std::string> &expanded, std::set<std::string> &collapsed,
+                                const std::string &key, bool shouldExpand)
+{
+    expanded.erase(key);
+    collapsed.erase(key);
+    if (shouldExpand) expanded.insert(key);
+    else collapsed.insert(key);
+}
+
 inline void ShiftThoughtRangeAfterInsert(long &start, long &end, long at, long count)
 {
     if (start >= at) start += count;
     if (end >= at) end += count;
+}
+
+inline long ShiftThoughtPositionAfterReplace(long position, long oldStart, long oldEnd,
+                                             long replacementLength) noexcept
+{
+    if (position <= oldStart) return position;
+    const long oldLength = std::max(0L, oldEnd - oldStart);
+    const long newLength = std::max(0L, replacementLength);
+    if (position >= oldEnd) return position + newLength - oldLength;
+    return oldStart + std::min(position - oldStart, newLength);
+}
+
+inline void ShiftThoughtRangeAfterReplace(long &start, long &end, long oldStart, long oldEnd,
+                                          long replacementLength) noexcept
+{
+    start = ShiftThoughtPositionAfterReplace(start, oldStart, oldEnd, replacementLength);
+    end = ShiftThoughtPositionAfterReplace(end, oldStart, oldEnd, replacementLength);
+    if (end < start) end = start;
 }
 
 inline bool ThoughtLinkHit(long linkMin, long linkMax, long clickMin, long clickMax)
@@ -57,4 +87,21 @@ inline bool ThoughtLinkHit(long linkMin, long linkMax, long clickMin, long click
     if (clickMin > clickMax) std::swap(clickMin, clickMax);
     return clickMin == clickMax ? clickMin >= linkMin && clickMin < linkMax
                                 : clickMin < linkMax && clickMax > linkMin;
+}
+
+inline bool ThoughtLinkRequestsCollapse(bool expanded) noexcept
+{
+    return expanded;
+}
+
+inline bool ThoughtLinkEventIsDuplicate(bool previousValid, std::uint32_t previousMessageTime,
+                                        std::string_view previousKey, std::uint32_t messageTime,
+                                        std::string_view key) noexcept
+{
+    return previousValid && previousMessageTime == messageTime && previousKey == key;
+}
+
+inline long NativeThoughtInsertedLength(long insertionStart, long insertionEnd) noexcept
+{
+    return std::max(0L, insertionEnd - insertionStart);
 }

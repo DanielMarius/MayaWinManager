@@ -348,7 +348,8 @@ int main(int argc, char **argv)
 
     try
     {
-        Configuration config(fs::path(argv[1]), L"maya-ds4.json");
+        Configuration config(fs::path(argv[1]), L"maya-ds4.json", false);
+        assert(config.apiKey.empty());
         config.host = L"127.0.0.1";
         config.port = port;
         config.apiKey = L"fixture-key";

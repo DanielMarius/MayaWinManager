@@ -30,14 +30,18 @@ inline McpHttpReply PostMcpRequest(unsigned short port, const std::wstring& acce
     HINTERNET request = connection ? WinHttpOpenRequest(connection, L"POST", L"/broker/mcp", nullptr,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0) : nullptr;
     McpHttpReply reply;
-    std::wstring headers = L"Accept: application/json\r\nContent-Type: application/json\r\nAuthorization: Bearer " +
-                           accessKey + L"\r\n";
-    const BOOL sent = request && WinHttpAddRequestHeaders(request, headers.c_str(),
-        static_cast<DWORD>(headers.size()), WINHTTP_ADDREQ_FLAG_ADD) &&
-        WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-            body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
-            static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0) &&
-        WinHttpReceiveResponse(request, nullptr);
+    SecretText headers;
+    headers.Reserve(128 + accessKey.size());
+    headers.Append(L"Accept: application/json\r\nContent-Type: application/json\r\nAuthorization: Bearer ");
+    headers.Append(accessKey);
+    headers.Append(L"\r\n");
+    const BOOL addedHeaders = request && WinHttpAddRequestHeaders(request, headers.Get().c_str(),
+        static_cast<DWORD>(headers.Get().size()), WINHTTP_ADDREQ_FLAG_ADD);
+    const BOOL requestSent = addedHeaders && WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+        body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
+        static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0);
+    headers.Clear();
+    const BOOL sent = requestSent && WinHttpReceiveResponse(request, nullptr);
     if (sent) {
         DWORD size = sizeof(reply.status);
         WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
@@ -96,10 +100,10 @@ inline void SendMcpCancellation(unsigned short port, const std::wstring& key, co
     }
 }
 
-inline int RunMcpStdio(unsigned short port) {
-    if (!port) return 2;
+// The keyed entry lets protocol tests use a synthetic secret; production reads the key from Credential Manager.
+inline int RunMcpStdioWithKey(unsigned short port, const std::wstring& accessKey) {
+    if (!port || accessKey.empty()) return 2;
     try {
-        auto key = BrokerAccessKeyStore().Ensure();
         std::string line;
         constexpr size_t maximumRequest = 32 * 1024 * 1024;
         constexpr size_t maximumPendingRequests = 4;
@@ -116,7 +120,7 @@ inline int RunMcpStdio(unsigned short port) {
                 for (const auto& request : requests)
                     if (request->worker.joinable()) request->worker.join();
             }
-        } shutdown{port, key.Get(), pending};
+        } shutdown{port, accessKey, pending};
         const auto reapFinished = [&pending] {
             auto current = pending.begin();
             while (current != pending.end()) {
@@ -143,7 +147,7 @@ inline int RunMcpStdio(unsigned short port) {
                 // MCP cancellation notifications must reach the Broker while a
                 // tools/call HTTP request is still waiting in another thread.
                 try {
-                    const auto reply = PostMcpRequest(port, key.Get(), line);
+                    const auto reply = PostMcpRequest(port, accessKey, line);
                     if (reply.status < 200 || reply.status >= 300)
                         std::cerr << "Maya Broker rejected an MCP notification (HTTP " << reply.status << ").\n";
                 } catch (const std::exception& e) {
@@ -167,7 +171,7 @@ inline int RunMcpStdio(unsigned short port) {
                 continue;
             }
             try {
-                request->worker = std::thread([request, port, accessKey = key.Get(), parsed, requestLine] {
+                request->worker = std::thread([request, port, accessKey, parsed, requestLine] {
                     Json response;
                     try {
                         const auto reply = PostMcpRequest(port, accessKey, requestLine);
@@ -195,6 +199,17 @@ inline int RunMcpStdio(unsigned short port) {
             }
         }
         return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "Maya Broker MCP bridge error: " << e.what() << '\n';
+        return 2;
+    }
+}
+
+inline int RunMcpStdio(unsigned short port) {
+    if (!port) return 2;
+    try {
+        auto accessKey = BrokerAccessKeyStore().Ensure();
+        return RunMcpStdioWithKey(port, accessKey.Get());
     } catch (const std::exception& e) {
         std::cerr << "Maya Broker MCP bridge error: " << e.what() << '\n';
         return 2;

@@ -4,7 +4,7 @@
 inline bool ModelSwitchEnabled(const Json &model, bool blockedByWork, bool inFlight)
 {
     return model.is_object() && model.value("ok", false) && !model.value("running", false) &&
-           !blockedByWork && !inFlight;
+           !model.value("broker_external_profile", false) && !blockedByWork && !inFlight;
 }
 
 inline bool ModelSwitchRestarts(const Json &response)

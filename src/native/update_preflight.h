@@ -15,6 +15,43 @@ inline bool MayaUpdateCanFastForward(std::string_view currentHead, std::string_v
     return !currentHead.empty() && currentHead == mergeBase;
 }
 
+inline bool MayaUpdateOnlyVersionConflict(std::string_view output) noexcept
+{
+    constexpr std::string_view conflict = "CONFLICT ";
+    constexpr std::string_view inPath = "Merge conflict in ";
+    bool found = false;
+    size_t position = 0;
+    while (position < output.size())
+    {
+        const auto end = output.find('\n', position);
+        auto line = output.substr(position, end == std::string_view::npos ? output.size() - position : end - position);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (line.find(conflict) != std::string_view::npos)
+        {
+            const auto pathStart = line.find(inPath);
+            if (pathStart == std::string_view::npos) return false;
+            auto path = line.substr(pathStart + inPath.size());
+            while (!path.empty() && (path.back() == ' ' || path.back() == '\r')) path.remove_suffix(1);
+            if (path != "VERSION") return false;
+            found = true;
+        }
+        if (end == std::string_view::npos) break;
+        position = end + 1;
+    }
+    return found;
+}
+
+inline bool MayaUpdateManagerFallbackForBlocker(std::string_view blocker) noexcept
+{
+    if (blocker.find("changed by hand") != std::string_view::npos)
+        return true;
+    if (blocker.find("Local tracked changes conflict with Maya ") != std::string_view::npos)
+        return true;
+    return blocker.find("not started by") != std::string_view::npos &&
+           blocker.find("setup.sh") != std::string_view::npos &&
+           blocker.find("START-MAYA.bat") != std::string_view::npos;
+}
+
 inline bool MayaUpdateRecheckedTagMatches(const Json &check, const std::string &requestedTag)
 {
     if (requestedTag.empty() || !check.is_object() || !check.contains("latest") || !check["latest"].is_object() ||
@@ -76,9 +113,21 @@ inline bool MayaInstalledModelConfigName(std::wstring name)
            (name.size() < shared.size() || name.compare(name.size() - shared.size(), shared.size(), shared) != 0);
 }
 
+inline bool MayaFreshInstallMode(const Json &result)
+{
+    if (!result.is_object() || !result.contains("mode") || !result["mode"].is_string()) return false;
+    const auto mode = result["mode"].get<std::string>();
+    return mode == "fresh" || mode == "bootstrap";
+}
+
 inline bool MayaHasInstalledModelConfig(const std::filesystem::path &root)
 {
     std::error_code error;
+    if (!std::filesystem::exists(root, error))
+    {
+        if (error) throw std::filesystem::filesystem_error("Cannot inspect Maya model configs", root, error);
+        return false;
+    }
     std::filesystem::directory_iterator entry(root, error), end;
     if (error) throw std::filesystem::filesystem_error("Cannot inspect Maya model configs", root, error);
     while (entry != end)
@@ -144,6 +193,8 @@ inline std::string MayaUpdatePreflightText(const Json &result)
     if (boolean(update, "preserve_tracked_changes"))
         out += std::to_string(preservedCount(update)) +
                " locally changed files will be backed up and reapplied.\n";
+    if (boolean(update, "normalized_version"))
+        out += "The local VERSION value will follow the Maya release; its previous file is backed up.\n";
     if (!ready)
     {
         const auto byHand = MayaBoundedUtf8(text(update, "by_hand"), 1000);
@@ -163,8 +214,7 @@ inline std::string MayaUpdatePreflightText(const Json &result)
 
 inline bool MayaFreshInstallCanStart(const Json &result)
 {
-    return result.is_object() && result.contains("mode") && result["mode"].is_string() &&
-           result["mode"].get<std::string>() == "fresh" &&
+    return MayaFreshInstallMode(result) &&
            result.contains("installed") && result["installed"].is_boolean() && !result["installed"].get<bool>() &&
            result.contains("ready") && result["ready"].is_boolean() && result["ready"].get<bool>() &&
            result.contains("dependency_ok") && result["dependency_ok"].is_boolean() &&
@@ -173,8 +223,7 @@ inline bool MayaFreshInstallCanStart(const Json &result)
 
 inline bool MayaUpdateCanStart(const Json &result)
 {
-    if (result.is_object() && result.contains("mode") && result["mode"].is_string() &&
-        result["mode"].get<std::string>() == "fresh")
+    if (MayaFreshInstallMode(result))
         return MayaFreshInstallCanStart(result);
     if (!result.is_object() || !result.contains("ready") || !result["ready"].is_boolean() ||
         !result["ready"].get<bool>() || !result.contains("dependency_ok") ||
@@ -192,9 +241,16 @@ inline bool MayaUpdateCanStart(const Json &result)
 
 inline std::string MayaFreshInstallPreflightText(const Json &result)
 {
-    std::string out = "Maya is not installed yet.\n";
-    out += MayaFreshInstallCanStart(result) ? "Fresh-install preflight passed.\n"
-                                            : "Fresh-install preflight is blocked.\n";
+    const bool bootstrap = result.is_object() && result.contains("mode") && result["mode"].is_string() &&
+                           result["mode"].get<std::string>() == "bootstrap";
+    std::string out = bootstrap ? "No Project Maya checkout is installed yet.\n"
+                                : "Maya is not installed yet.\n";
+    out += MayaFreshInstallCanStart(result)
+        ? bootstrap ? "Upstream source and hardware/dependency preflight passed.\n"
+                    : "Fresh-install preflight passed.\n"
+        : "Fresh-install preflight is blocked.\n";
+    if (bootstrap)
+        out += "The installer will fetch the latest Project Maya release, recheck the selected destination, and open Maya's setup.\n";
     if (result.is_object() && result.contains("dependency_report") && result["dependency_report"].is_string())
     {
         auto report = MayaBoundedUtf8(result["dependency_report"].get<std::string>(), 6000);
@@ -219,8 +275,7 @@ inline std::string MayaUpdateSummaryText(const Json &result)
 
 inline std::string MayaUpdateCardText(const Json &result)
 {
-    if (result.is_object() && result.contains("mode") && result["mode"].is_string() &&
-        result["mode"].get<std::string>() == "fresh")
+    if (MayaFreshInstallMode(result))
         return MayaFreshInstallCanStart(result) ? "Maya is not installed. Setup checks passed; ready to install."
                                                 : "Maya is not installed. Setup is blocked; review the prerequisites.";
     if (!result.is_object() || !result.contains("update") || !result["update"].is_object())

@@ -46,6 +46,7 @@ inline std::string ModelDetailsStartScript(const Json &model)
 inline std::string ModelStatusLabel(const Json &model, bool loaded)
 {
     if (!model.is_object()) return "unknown";
+    if (model.value("broker_external_profile", false)) return "available in Maya after Broker handoff";
     if (model.value("running", false)) return loaded ? "running" : "unloaded";
     if (model.value("ok", true)) return "installed";
     const auto missing = ModelDetailsValue(model, "missing", "");
@@ -54,7 +55,8 @@ inline std::string ModelStatusLabel(const Json &model, bool loaded)
 
 inline bool ModelSettingsButtonEnabled(const Json &model)
 {
-    return model.is_object() && model.value("ok", false);
+    return model.is_object() && model.value("ok", false) &&
+           !model.value("broker_external_profile", false);
 }
 
 inline std::string ModelBackendLabel(const Json &model)

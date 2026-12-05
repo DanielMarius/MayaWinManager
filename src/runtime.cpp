@@ -84,7 +84,12 @@ struct Held {
 };
 HANDLE Verify(const Process& p) {
     HANDLE h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|PROCESS_TERMINATE|SYNCHRONIZE,FALSE,p.id);
-    if (!h) throw std::runtime_error("A Maya process changed or cannot be accessed. Nothing was stopped; retry.");
+    if (!h) {
+        const DWORD error = GetLastError();
+        if (error == ERROR_ACCESS_DENIED)
+            throw std::runtime_error("Windows denied this Manager access to a Maya process. Run Maya and Broker under the same non-elevated user token before enabling Broker; no Maya state was changed.");
+        throw std::runtime_error("A Maya process changed or cannot be accessed. Nothing was stopped; retry.");
+    }
     FILETIME created{},exit{},kernel{},user{}; wchar_t exe[32768]{}; DWORD length=32768;
     bool valid=GetProcessTimes(h,&created,&exit,&kernel,&user) && QueryFullProcessImageNameW(h,0,exe,&length);
     ULARGE_INTEGER time{}; time.LowPart=created.dwLowDateTime; time.HighPart=created.dwHighDateTime;
@@ -143,6 +148,22 @@ std::vector<Process> MayaRuntime::Owned() {
         }
     } while(changed);
     return owned;
+}
+void MayaRuntime::CheckStopAccess() {
+    const auto owned = Owned();
+    if (owned.size() > MAXIMUM_WAIT_OBJECTS)
+        throw std::runtime_error("Unexpected Maya process count; Broker did not change Maya.");
+    std::vector<std::unique_ptr<Held>> handles;
+    handles.reserve(owned.size());
+    for (const auto& process : owned) {
+        auto held = std::make_unique<Held>();
+        held->process = process;
+        held->handle = Verify(process);
+        handles.push_back(std::move(held));
+    }
+}
+bool MayaRuntime::PortAvailable() const {
+    return !PortBusy(port);
 }
 bool MayaRuntime::Ready() {
     if (!port) return false;

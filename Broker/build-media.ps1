@@ -9,13 +9,21 @@ $ErrorActionPreference = 'Stop'
 $brokerRoot = $PSScriptRoot
 $managerRoot = Split-Path -Parent $brokerRoot
 $mayaRoot = Split-Path -Parent $managerRoot
-$cacheRoot = Join-Path $brokerRoot 'build-cache'
+$cacheRoot = Join-Path $managerRoot 'builds\Broker\build-cache'
 $sourceRoot = Join-Path $cacheRoot 'stable-diffusion.cpp'
-$buildRoot = Join-Path $cacheRoot 'stable-diffusion-cuda'
-$outputRoot = Join-Path $brokerRoot 'bin'
+$buildTempRoot = Join-Path $cacheRoot 'msbuild-temp'
+$buildRoot = $null
+$outputRoot = Join-Path $managerRoot 'builds\Broker\bin'
 $outputExe = Join-Path $outputRoot 'sd-server.exe'
 $manifestPath = Join-Path $outputRoot 'sd-server.build.json'
 $upstream = 'https://github.com/leejet/stable-diffusion.cpp.git'
+
+function Get-FileSha256([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') }
+    finally { $algorithm.Dispose(); $stream.Dispose() }
+}
 
 function Invoke-Native([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory) {
     $previous = $ErrorActionPreference
@@ -39,12 +47,20 @@ if (!$cmake) {
 }
 if (!$cmake) { throw 'CMake was not found. Install the Visual Studio C++ CMake tools, then retry Broker activation.' }
 
-$nvcc = Get-Command nvcc.exe -ErrorAction SilentlyContinue
-if (!$nvcc -and $env:CUDA_PATH) {
+$nvcc = $null
+if ($env:CUDA_PATH) {
     $candidate = Join-Path $env:CUDA_PATH 'bin\nvcc.exe'
     if (Test-Path -LiteralPath $candidate -PathType Leaf) { $nvcc = @{ Source = $candidate } }
 }
+if (!$nvcc) { $nvcc = Get-Command nvcc.exe -ErrorAction SilentlyContinue }
 if (!$nvcc) { throw 'CUDA Toolkit nvcc was not found. Install a CUDA Toolkit compatible with the installed NVIDIA driver.' }
+$cudaRoot = Split-Path -Parent (Split-Path -Parent $nvcc.Source)
+$cudaVersionOutput = & $nvcc.Source --version 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) { throw 'Could not determine the selected CUDA Toolkit version.' }
+$cudaVersionMatch = [regex]::Match($cudaVersionOutput, 'release\s+(\d+\.\d+)')
+if (!$cudaVersionMatch.Success) { throw 'The selected CUDA Toolkit did not report a recognizable version.' }
+$cudaVersion = $cudaVersionMatch.Groups[1].Value
+$buildRoot = Join-Path $cacheRoot ("stable-diffusion-cuda-$cudaVersion")
 $vswhere = Join-Path $VisualStudioInstance 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
 if (!(Test-Path -LiteralPath $vswhere -PathType Leaf) -and !(Test-Path -LiteralPath (Join-Path $VisualStudioInstance 'VC\Auxiliary\Build\vcvars64.bat') -PathType Leaf)) {
     throw 'The Visual Studio 2022 x64 C++ build tools were not found.'
@@ -54,17 +70,21 @@ $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($brokerRoot))
 $freeGiB = [math]::Floor($drive.AvailableFreeSpace / 1GB)
 if ($freeGiB -lt 50) { throw "Broker build needs at least 50 GiB free on $($drive.Name); only $freeGiB GiB is available." }
 if ($PreflightOnly) {
-    Write-Output "PREFLIGHT PASS | Git, CMake, CUDA nvcc and Visual Studio x64 tools found | $freeGiB GiB free on $($drive.Name) | pinned stable-diffusion.cpp $SourceRevision | CUDA SM 89 | server frontend disabled"
+    Write-Output "PREFLIGHT PASS | Git, CMake, CUDA $cudaVersion nvcc and Visual Studio x64 tools found | $freeGiB GiB free on $($drive.Name) | pinned stable-diffusion.cpp $SourceRevision | CUDA SM 89 | server frontend disabled"
     exit 0
 }
 
-New-Item -ItemType Directory -Path $cacheRoot,$outputRoot -Force | Out-Null
+New-Item -ItemType Directory -Path $cacheRoot,$outputRoot,$buildTempRoot -Force | Out-Null
+# MSBuild cannot create its response/batch files in this host's default TEMP directory.
+# Scope the workaround to this PowerShell process and its build children only.
+$env:TEMP = $buildTempRoot
+$env:TMP = $buildTempRoot
 if ((Test-Path -LiteralPath $outputExe -PathType Leaf) -and
     (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
     try {
         $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
         $outputInfo = Get-Item -LiteralPath $outputExe
-        $outputHash = (Get-FileHash -LiteralPath $outputExe -Algorithm SHA256).Hash
+        $outputHash = Get-FileSha256 $outputExe
         if ($manifest.schema -eq 1 -and
             $manifest.source_revision -eq $SourceRevision -and
             $manifest.architecture -eq 'x64' -and
@@ -76,7 +96,7 @@ if ((Test-Path -LiteralPath $outputExe -PathType Leaf) -and
             exit 0
         }
     } catch {
-        Write-Output 'Existing media runtime manifest could not be verified; rebuilding the pinned version.'
+        Write-Output ('Existing media runtime manifest could not be verified; rebuilding the pinned version. Details: ' + $_.Exception.Message)
     }
 }
 if (!(Test-Path -LiteralPath $sourceRoot -PathType Container)) {
@@ -89,18 +109,30 @@ $remote = (& $git -C $sourceRoot remote get-url origin 2>$null).Trim()
 if ($LASTEXITCODE -ne 0 -or $remote -ne $upstream) { throw 'The media source cache has an unexpected Git origin; no files were changed.' }
 $dirty = & $git -C $sourceRoot status --porcelain --untracked-files=normal
 if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the media source checkout.' }
-if ($dirty) { throw "The media source checkout has local edits. It was left unchanged: $sourceRoot" }
+$checkoutItems = @(Get-ChildItem -LiteralPath $sourceRoot -Force | Where-Object { $_.Name -ne '.git' })
+$unpopulatedClone = $dirty -and $checkoutItems.Count -eq 0 -and
+    @($dirty | Where-Object { -not $_.StartsWith('D  ') }).Count -eq 0
+if ($dirty -and -not $unpopulatedClone) {
+    throw "The media source checkout has local edits. It was left unchanged: $sourceRoot"
+}
+if ($unpopulatedClone) {
+    Write-Output 'Found a clean, newly cloned --no-checkout source cache; checking out the pinned revision.'
+}
 
 Invoke-Native $git @('-C',$sourceRoot,'fetch','--filter=blob:none','origin',$SourceRevision) $sourceRoot
 Invoke-Native $git @('-C',$sourceRoot,'checkout','--detach',$SourceRevision) $sourceRoot
 Invoke-Native $git @('-C',$sourceRoot,'submodule','update','--init','--recursive') $sourceRoot
 $actual = (& $git -C $sourceRoot rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $actual -ne $SourceRevision) { throw 'The checked-out media source does not match the pinned revision.' }
+$dirty = & $git -C $sourceRoot status --porcelain --untracked-files=normal
+if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'The pinned media source checkout is not clean after checkout and submodule initialization.' }
 
 $cmakeArgs = @(
     '-S', $sourceRoot, '-B', $buildRoot, '-G', 'Visual Studio 17 2022', '-A', 'x64', '-T', 'host=x64',
     '-DSD_BUILD_EXAMPLES=ON', '-DSD_CUDA=ON', '-DSD_SERVER_BUILD_FRONTEND=OFF',
-    '-DCMAKE_CUDA_ARCHITECTURES=89', "-DSD_MSVC_MP_COUNT=$ParallelBuilds", '-DCMAKE_BUILD_TYPE=Release'
+    '-DSD_WEBP=ON', '-DSD_WEBM=ON',
+    '-DCMAKE_CUDA_ARCHITECTURES=89', "-DCMAKE_CUDA_COMPILER=$($nvcc.Source)", "-DCUDAToolkit_ROOT=$cudaRoot",
+    "-DSD_MSVC_MP_COUNT=$ParallelBuilds", '-DCMAKE_BUILD_TYPE=Release'
 )
 Invoke-Native $cmake.Source $cmakeArgs $sourceRoot
 Invoke-Native $cmake.Source @('--build',$buildRoot,'--config','Release','--target','sd-server','--parallel',[string]$ParallelBuilds) $sourceRoot
@@ -120,7 +152,7 @@ if (Test-Path -LiteralPath $outputExe -PathType Leaf) {
     $backup = Join-Path $backupRoot ('sd-server-' + $stamp + '.exe')
     if (Test-Path -LiteralPath $backup) { throw "Backup already exists: $backup" }
     [IO.File]::Copy($outputExe,$backup,$false)
-    if ((Get-FileHash -LiteralPath $outputExe -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash) {
+    if ((Get-FileSha256 $outputExe) -ne (Get-FileSha256 $backup)) {
         throw 'The existing media server backup did not verify; the active binary was not replaced.'
     }
     Write-Output "Verified previous media server backup: $backup"
@@ -128,14 +160,14 @@ if (Test-Path -LiteralPath $outputExe -PathType Leaf) {
 
 $tempExe = Join-Path $outputRoot ('sd-server-' + [guid]::NewGuid().ToString('N') + '.tmp')
 [IO.File]::Copy($built,$tempExe,$false)
-if ((Get-FileHash -LiteralPath $built -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $tempExe -Algorithm SHA256).Hash) {
+if ((Get-FileSha256 $built) -ne (Get-FileSha256 $tempExe)) {
     throw 'The newly built media server failed its copy verification.'
 }
 if (Test-Path -LiteralPath $outputExe -PathType Leaf) { [IO.File]::Replace($tempExe,$outputExe,$null) }
 else { [IO.File]::Move($tempExe,$outputExe) }
 
 $info = Get-Item -LiteralPath $outputExe
-$outputHash = (Get-FileHash -LiteralPath $outputExe -Algorithm SHA256).Hash
+$outputHash = Get-FileSha256 $outputExe
 $manifest = [ordered]@{
     schema = 1
     source_revision = $actual
@@ -154,7 +186,7 @@ if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
     $backup = Join-Path $backupRoot ('sd-server-manifest-' + $stamp + '.json')
     if (Test-Path -LiteralPath $backup) { throw "Backup already exists: $backup" }
     [IO.File]::Copy($manifestPath,$backup,$false)
-    if ((Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $backup -Algorithm SHA256).Hash) {
+    if ((Get-FileSha256 $manifestPath) -ne (Get-FileSha256 $backup)) {
         throw 'The existing media runtime manifest backup did not verify.'
     }
     [IO.File]::Replace($manifestTemp,$manifestPath,$null)
