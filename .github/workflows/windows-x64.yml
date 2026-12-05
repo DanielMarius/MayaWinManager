@@ -5,6 +5,17 @@ on:
     branches:
       - dev
       - main
+    paths:
+      - '.github/workflows/windows-x64.yml'
+      - 'build.ps1'
+      - 'src/**'
+      - 'Broker/build.ps1'
+      - 'Broker/build-media.ps1'
+      - 'Broker/src/**'
+      - 'Broker/tests/**'
+      - 'installer/**'
+      - 'VERSION'
+      - 'LICENSE'
 
 permissions:
   contents: read

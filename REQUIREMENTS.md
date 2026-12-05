@@ -41,7 +41,7 @@ The upstream launcher creates `.venv` beside the Maya checkout, installs its Pyt
 
 ## Install location and elevation
 
-- The first-install dialog must offer a folder picker and default to `%ProgramFiles%\Maya-XS`.
+- The first-install dialog must offer a folder picker and default the Maya root to %ProgramFiles%\Maya; Win-Manager belongs in MayaWinManager under that root.
 - Maya's official setup writes its private `.venv`, build files, configuration, and logs inside the checkout. A Program Files destination therefore needs an explicit, per-user writable-folder setup before Maya setup runs.
 - Win-Manager itself remains non-elevated. If the selected destination needs elevation, request it only for the small install helper that prepares that folder; show this in preflight. Never start Maya elevated.
 - If the writable-path check or the required helper is unavailable, stop before cloning/building and explain the blocker. Keep the existing Maya install and model directory untouched.
@@ -50,7 +50,7 @@ The upstream launcher creates `.venv` beside the Maya checkout, installs its Pyt
 ## Release and package requirements
 
 - Every tagged release has a `CHANGELOG.md` entry that says what changed and how the feature is used. Entries are written from verified code and release history; unreleased work stays explicitly marked as pending.
-- A v0.0.4 package contains the signed x64 Manager and Worker, embedded icons, license, README, changelog, dependency requirements, Manager source, Broker source, and Broker build scripts. MayaBroker.exe is built on the user's PC when needed; generated Broker binaries and runtimes are not bundled. The archive must not include build scratch, user settings, API keys, Hugging Face tokens, model weights, gallery artifacts, or a duplicate Maya engine checkout.
+- The v0.0.4 hosted ZIP and installer contain the x64 Manager, Worker, Broker, embedded icons, license, README, changelog, dependency requirements, Manager source, Broker source, and Broker build scripts; they are unsigned for Authenticode and uploaded as temporary workflow artifacts, not published as GitHub Releases. The local package-release.ps1 accepts only root Manager and Worker binaries with a valid local Maya Win-Manager Local Publisher Authenticode signature and matching version. A self-signed local certificate is not a trusted public publisher. MayaBroker.exe is built on the user's PC when needed; generated Broker runtimes are not bundled. Packages must not include build scratch, user settings, API keys, Hugging Face tokens, model weights, gallery artifacts, or a duplicate Maya engine checkout.
 - GitHub and Gitea `dev` and `main` branches, the release tag, package checksums, and in-app release links must agree on the same published version.
 
 ## Official references

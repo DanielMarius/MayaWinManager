@@ -112,7 +112,7 @@ fs::path FindMayaRoot(fs::path candidate)
         if (parent.empty() || parent == candidate) break;
         candidate = parent;
     }
-    if (managerDirectory.filename() == L"WinManager" &&
+    if (NativeMayaManagerDirectoryName(managerDirectory) &&
         fs::is_regular_file(managerDirectory / L"MayaNative.exe") &&
         fs::is_regular_file(managerDirectory / L"MayaManagerWorker.exe"))
         return managerDirectory.parent_path();
@@ -436,7 +436,7 @@ struct NativeLiveThoughtState
 };
 NativeLiveThoughtState g_liveThought;
 std::vector<NativeMessageRange> g_userMessageRanges, g_assistantMessageRanges;
-fs::path g_root, g_worker;
+fs::path g_root, g_managerRoot, g_worker;
 std::unique_ptr<MayaHttp> g_api;
 HWND g_headerLayer{}, g_nav[10]{}, g_sidebarToggle{}, g_navTooltip{}, g_buttonTooltip{}, g_savedLine{}, g_profileBox{}, g_start{}, g_stop{}, g_restart{}, g_update{}, g_compactToggle{}, g_status{}, g_detail{}, g_chatList{},
     g_modelSidebar{}, g_supportSidebar{}, g_supportAbout{},
@@ -3398,7 +3398,7 @@ void AppendToolSummary(const Chat &chat, size_t messageIndex, size_t toolIndex, 
         const auto artifactName = NativeMcpMediaArtifactFilename(tool);
         if (!artifactName.empty())
         {
-            const fs::path artifact = g_root / L"WinManager" / L"Broker" / L"gallery" / W(artifactName);
+            const fs::path artifact = g_managerRoot / L"Broker" / L"gallery" / W(artifactName);
             std::error_code error;
             if (fs::is_regular_file(artifact, error) && !error)
             {
@@ -5497,7 +5497,7 @@ void SelectBrokerArtifact(int index)
     if (file.empty() || file.find_first_of("/\\:") != std::string::npos)
         return;
     g_brokerSelectedArtifact = index;
-    g_brokerPreviewPath = (g_root / L"WinManager" / L"Broker" / L"gallery" / W(file)).wstring();
+    g_brokerPreviewPath = (g_managerRoot / L"Broker" / L"gallery" / W(file)).wstring();
     std::wstring details = W(item.value("mode", std::string("media"))) + L"  ·  " + W(item.value("mime_type", std::string())) +
         L"\r\n" + W(file) + L"  ·  " + std::to_wstring(item.value("size_bytes", uint64_t(0)) / 1024) + L" KiB";
     if (item.contains("created_utc") && item["created_utc"].is_string()) details += L"\r\nCreated: " + W(item["created_utc"].get<std::string>());
@@ -15863,7 +15863,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (g_page == ABOUT) Layout();
             if (d->value.value("bootstrap_install_started", false))
             {
-                const auto installedWorker = g_root / L"WinManager" / L"MayaManagerWorker.exe";
+                const auto installedWorker = NativeMayaManagerDirectory(g_root) / L"MayaManagerWorker.exe";
                 if (fs::is_regular_file(installedWorker)) g_worker = installedWorker;
                 g_updateFreshInstall = false;
                 g_updateBootstrapInstall = false;
@@ -15877,7 +15877,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             else if (d->value.value("bootstrap_install_completed", false))
             {
-                const auto installedWorker = g_root / L"WinManager" / L"MayaManagerWorker.exe";
+                const auto installedWorker = NativeMayaManagerDirectory(g_root) / L"MayaManagerWorker.exe";
                 if (fs::is_regular_file(installedWorker)) g_worker = installedWorker;
                 const auto installedProfile = JsonText(d->value, "profile");
                 if (!installedProfile.empty())
@@ -16002,9 +16002,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     wchar_t exe[32768]{};
     GetModuleFileNameW(nullptr, exe, 32768);
     auto dir = fs::path(exe).parent_path();
+    g_managerRoot = dir;
     g_root = FindMayaRoot(dir);
     if (g_root.empty()) {
-        MessageBoxW(nullptr, L"Could not find the Maya-XS folder. Keep WinManager under the folder containing maya.py and serve\\web.",
+        MessageBoxW(nullptr, L"Could not find the Maya folder. Keep Maya Win-Manager directly inside its selected Maya folder.",
                     L"Maya Win-Manager", MB_OK | MB_ICONERROR);
         return 1;
     }

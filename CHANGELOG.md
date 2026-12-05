@@ -7,13 +7,14 @@ Each section describes the user-facing changes in a tagged release and how to us
 ### Added
 
 - GitHub Actions Windows x64 build for the Manager, Worker, and Broker, with unsigned portable ZIP and installer artifacts for later trusted signing.
-- The build pipeline runs on pushes to `dev` and `main`; generated CI builds remain workflow artifacts and are not committed to either source branch.
+- The build pipeline runs on dev and main only when build, source, installer, version, license, or workflow files change. Documentation-only commits do not trigger it. Generated CI builds remain workflow artifacts and are not committed to either source branch or published automatically as GitHub Releases.
 - Added three native Manager regression fixtures to GitHub Actions for settings flow, Chat streaming/model catalog behavior, and monitor geometry.
-- Added a reusable offline Broker smoke runner. Ten offline Broker targets run in CI; the hosted Windows run also tests a synthetic Credential Manager save/list/read/delete round-trip. Compiler output stays under ignored `builds/Broker/tests/`.
+- Added a reusable offline Broker smoke runner. Eleven offline Broker targets run in CI, including a synthetic Credential Manager save/list/read/delete round-trip. Compiler output stays under ignored builds/Broker/tests/.
 - A single ignored `builds/` root for generated Manager, Broker, media-build cache, and verification outputs; Broker startup and test paths now use `builds/Broker/MayaBroker.exe`.
 
 - Added a runtime selector for Maya-only or Maya + Broker operation, with guarded state checks and a visible transition state.
-- Added a fresh Maya install flow that fetches current Project Maya source, offers a destination folder, defaults to `%ProgramFiles%\Maya-XS`, runs Maya's own checks, and hands setup to its upstream launcher.
+- Added a fresh Maya install flow that fetches current Project Maya source, offers a destination folder, defaults to %ProgramFiles%\Maya, keeps Win-Manager under MayaWinManager, runs Maya's own checks, and hands setup to its upstream launcher.
+- Added a read-only fresh-install hardware summary for CPU architecture and logical processors, physical RAM, install-volume free space, and Windows display-adapter names. Adapter names do not establish VRAM or compute capability; Maya's --check remains the install gate.
 - Added optional Comfy Desktop installation from Broker > Packages. Preflight checks Windows 10+, x64, staging space, and reports detected display hardware. A dedicated GPU is recommended but CPU-only use is allowed. The official installer is opened only after its Authenticode chain and publisher are verified; the native Broker does not require Comfy Desktop.
 - Added image and video opening in Chat, artifact gallery preview/open controls, and gallery-to-Chat attachment support.
 - Added discovery of installed model profiles so regular and abliterated profiles appear together.
@@ -48,7 +49,8 @@ Each section describes the user-facing changes in a tagged release and how to us
 
 - Built and verified the x64 candidate; PE checks found no browser-runtime imports.
 - Built a separate native Broker candidate; its x64 PE checks passed and the live Broker was not replaced.
-- All 10 Broker C++ offline smoke tests passed, covering HF account/asset policy and integrity, loopback HTTP/SSE proxy, MCP cancellation, and Broker/UI policy. Five focused Manager tests passed for Comfy preflight, multi-monitor geometry, settings/update flow, Chat syntax highlighting, and runtime ownership. No Maya or media workload was used.
+- The final candidate validation passed all 11 Broker offline smoke targets and all three native Manager regression fixtures. The Broker checks cover HF account/asset policy and integrity, authenticated API redirect validation, loopback HTTP/SSE proxy, MCP cancellation, gallery metadata, and Broker/UI policy. An isolated Worker fixture reported host hardware and accepted a synthetic Maya --check; it did not install or run Project Maya. No Maya or media workload was used.
+- The authenticated HF check listed 275 repositories and read a 36-file tree at a pinned revision, then downloaded only an 806-byte tokenizer configuration file. Its Hub Git SHA-1 matched, and the download manifest contained no token field; no model weights were downloaded or loaded.
 - Verified Hide thoughts in the live Chat: it collapses only the selected block, leaves other disclosures collapsed, and preserves later tool/media messages.
 - Updated and tested the Comfy preflight against the official Windows requirements. The current official installer download is Authenticode-valid and signed by Drip Artificial Inc; it was not run.
 - Verified the first-install package boundary: only the Manager/Worker, documentation, Manager source, Broker source, and Broker build scripts are copied into a new Maya checkout; local Broker runtime, assets, profiles, and generated binaries are excluded.

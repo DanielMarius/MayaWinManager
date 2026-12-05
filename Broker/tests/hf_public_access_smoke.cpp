@@ -1,4 +1,4 @@
-#include "../src/hf_accounts.h"
+#include "../src/hf_catalog.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -40,7 +40,29 @@ int main() {
         catch (const std::runtime_error&) { caseVariantRejected = true; }
         Require(caseVariantRejected, "A non-reserved alias variant was treated as the tokenless public entry.");
 
-        std::cout << "HF public-access smoke passed: one tokenless public entry, empty token, and reserved alias write/delete rejection.\n";
+        Require(maya_broker::HfApiRedirectPath(L"/api/models/owner/model/tree/main?recursive=true") ==
+                    "/api/models/owner/model/tree/main?recursive=true",
+                "A same-host API path redirect was rejected.");
+        Require(maya_broker::HfApiRedirectPath(L"https://huggingface.co/api/models/owner/model/tree/main") ==
+                    "/api/models/owner/model/tree/main",
+                "A canonical HTTPS Hugging Face API redirect was rejected.");
+        auto redirectRejected = [](const std::wstring& target) {
+            try { (void)maya_broker::HfApiRedirectPath(target); }
+            catch (const std::runtime_error&) { return true; }
+            return false;
+        };
+        Require(redirectRejected(L"//attacker.example/api/models/owner/model/tree/main"),
+                "A scheme-relative API redirect was accepted.");
+        Require(redirectRejected(L"https://attacker.example/api/models/owner/model/tree/main"),
+                "A cross-origin API redirect was accepted.");
+        Require(redirectRejected(L"http://huggingface.co/api/models/owner/model/tree/main"),
+                "An insecure HTTP API redirect was accepted.");
+        Require(redirectRejected(L"https://huggingface.co/api/users/owner"),
+                "A redirect outside the model API was accepted.");
+        Require(redirectRejected(L"https://huggingface.co/api/models/owner/model/tree/main#fragment"),
+                "An API redirect with a fragment was accepted.");
+
+        std::cout << "HF access smoke passed: tokenless public account rules and same-origin-only API redirects.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -1,4 +1,5 @@
 #include "settings_flow.h"
+#include "maya_install_policy.h"
 #include "settings_layout.h"
 #include "windows_startup_policy.h"
 #include "list_refresh.h"
@@ -158,6 +159,20 @@ template <class Fn> void MustThrow(Fn fn, const char *part)
 
 int main()
 {
+    assert(NativeMayaInstallPathEndsWithProductFolder(std::filesystem::path(L"C:\\Program Files\\Maya")));
+    assert(NativeMayaInstallPathEndsWithProductFolder(std::filesystem::path(L"D:\\AI\\Maya-XS")));
+    assert(!NativeMayaInstallPathEndsWithProductFolder(std::filesystem::path(L"D:\\AI\\MayaManager")));
+    assert(NativeMayaInstallTargetFromParent(std::filesystem::path(L"C:\\Program Files")) ==
+           std::filesystem::path(L"C:\\Program Files\\Maya"));
+    assert(NativeMayaInstallTargetFromParent(std::filesystem::path(L"D:\\AI\\Maya")) ==
+           std::filesystem::path(L"D:\\AI\\Maya"));
+    assert(NativeMayaManagerDirectoryName(std::filesystem::path(L"MayaWinManager")));
+    assert(NativeMayaManagerDirectoryName(std::filesystem::path(L"WinManager")));
+    assert(!NativeMayaManagerDirectoryName(std::filesystem::path(L"Manager")));
+    const auto mayaRoot = std::filesystem::path(L"C:\\Program Files\\Maya");
+    assert(NativeMayaManagerDirectory(mayaRoot, false, false) == mayaRoot / L"MayaWinManager");
+    assert(NativeMayaManagerDirectory(mayaRoot, false, true) == mayaRoot / L"WinManager");
+    assert(NativeMayaManagerDirectory(mayaRoot, true, true) == mayaRoot / L"MayaWinManager");
     const auto settingsRows = NativeSettingsTopRowsAt(200);
     assert(settingsRows.headingY + settingsRows.headingHeight <= settingsRows.themeBoxY);
     assert(settingsRows.themeBoxY + 34 <= settingsRows.schemeBoxY);

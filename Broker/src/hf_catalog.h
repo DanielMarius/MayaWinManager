@@ -34,6 +34,34 @@ struct HubResponse {
     std::wstring redirect;
 };
 
+inline std::string HfApiRedirectPath(const std::wstring& location) {
+    if (location.empty() || location.size() > 4096 ||
+        std::any_of(location.begin(), location.end(), [](wchar_t c) {
+            return c == L'\\' || c == L'\r' || c == L'\n' || c < 0x20;
+        }))
+        throw std::runtime_error("Hugging Face returned an invalid API redirect target.");
+    std::wstring path;
+    if (location.front() == L'/') {
+        if (location.size() < 2 || location[1] == L'/')
+            throw std::runtime_error("Hugging Face API redirect target is not a same-host path.");
+        path = location;
+    } else {
+        URL_COMPONENTS components{};
+        components.dwStructSize = sizeof(components);
+        components.dwSchemeLength = components.dwHostNameLength = -1;
+        components.dwUrlPathLength = components.dwExtraInfoLength = -1;
+        if (!WinHttpCrackUrl(location.c_str(), 0, 0, &components) || components.nScheme != INTERNET_SCHEME_HTTPS ||
+            components.nPort != INTERNET_DEFAULT_HTTPS_PORT ||
+            components.dwHostNameLength != 14 || _wcsnicmp(components.lpszHostName, L"huggingface.co", 14) != 0)
+            throw std::runtime_error("Hugging Face API redirect left its HTTPS API host.");
+        path.assign(components.lpszUrlPath, components.dwUrlPathLength);
+        if (components.dwExtraInfoLength) path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
+    }
+    if (path.rfind(L"/api/models/", 0) != 0 || path.find(L'#') != std::wstring::npos)
+        throw std::runtime_error("Hugging Face API redirect target is outside the model API.");
+    return Utf8(path);
+}
+
 class HfCatalogClient {
 public:
     Json ListModelRepositories(const std::wstring& accountId) const {
@@ -215,40 +243,12 @@ private:
             const bool redirected = response.status == 301 || response.status == 302 || response.status == 303 ||
                                     response.status == 307 || response.status == 308;
             if (!redirected) return response;
-            if (!token.empty())
-                throw std::runtime_error("A Hugging Face API redirect was refused to keep the account token private.");
             if (redirect == 4) throw std::runtime_error("Hugging Face public API redirects exceeded the Broker limit.");
-            nextPath = PublicRedirectPath(response.redirect);
+            // GetOnce always targets huggingface.co. Follow only a validated same-host model-API path,
+            // so an authenticated request can never forward its bearer token to another origin.
+            nextPath = HfApiRedirectPath(response.redirect);
         }
         throw std::runtime_error("Hugging Face public API redirect handling failed.");
-    }
-
-    static std::string PublicRedirectPath(const std::wstring& location) {
-        if (location.empty() || location.size() > 4096 ||
-            std::any_of(location.begin(), location.end(), [](wchar_t c) {
-                return c == L'\\' || c == L'\r' || c == L'\n' || c < 0x20;
-            }))
-            throw std::runtime_error("Hugging Face returned an invalid public redirect target.");
-        std::wstring path;
-        if (location.front() == L'/') {
-            if (location.size() < 2 || location[1] == L'/')
-                throw std::runtime_error("Hugging Face public redirect target is not a same-host path.");
-            path = location;
-        } else {
-            URL_COMPONENTS components{};
-            components.dwStructSize = sizeof(components);
-            components.dwSchemeLength = components.dwHostNameLength = -1;
-            components.dwUrlPathLength = components.dwExtraInfoLength = -1;
-            if (!WinHttpCrackUrl(location.c_str(), 0, 0, &components) || components.nScheme != INTERNET_SCHEME_HTTPS ||
-                components.nPort != INTERNET_DEFAULT_HTTPS_PORT ||
-                components.dwHostNameLength != 14 || _wcsnicmp(components.lpszHostName, L"huggingface.co", 14) != 0)
-                throw std::runtime_error("Hugging Face public redirect left its HTTPS API host.");
-            path.assign(components.lpszUrlPath, components.dwUrlPathLength);
-            if (components.dwExtraInfoLength) path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
-        }
-        if (path.rfind(L"/api/models/", 0) != 0 || path.find(L'#') != std::wstring::npos)
-            throw std::runtime_error("Hugging Face public redirect target is outside the model API.");
-        return Utf8(path);
     }
 
     static HubResponse GetOnce(const std::string& path, const std::wstring& token) {
