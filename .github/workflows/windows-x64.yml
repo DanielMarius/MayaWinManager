@@ -48,12 +48,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
           Set-Location -LiteralPath $repo
-          if ($env:GITHUB_REF_NAME -eq 'dev') {
-            & .\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -BuildRoot 'builds\ci\manager' -CandidateOnly
-          } else {
-            New-Item -ItemType Directory -Path (Join-Path (Split-Path -Parent $repo) '_codex-backups') -Force | Out-Null
-            & .\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -KeepBuildScratch
-          }
+          & .\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -BuildRoot 'builds\ci\manager' -CandidateOnly
 
       - name: Build Broker
         shell: pwsh
@@ -61,11 +56,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
           Set-Location -LiteralPath $repo
-          if ($env:GITHUB_REF_NAME -eq 'dev') {
-            & .\Broker\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -OutputRoot 'builds\ci\broker' -CandidateOnly
-          } else {
-            & .\Broker\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}'
-          }
+          & .\Broker\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -OutputRoot 'builds\ci\broker' -CandidateOnly
 
       - name: Run offline Broker smoke checks
         if: hashFiles('Maya-XS/WinManager/Broker/tests/run-offline-smokes.ps1') != ''
@@ -94,13 +85,11 @@ jobs:
           Set-Location -LiteralPath $repo
           $version = (Get-Content -LiteralPath 'VERSION' -Raw).Trim()
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION: $version" }
+          $manager = Get-ChildItem -LiteralPath 'builds\ci\manager' -Directory -Filter '.build-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
+          $broker = Get-ChildItem -LiteralPath 'builds\ci\broker' -Directory -Filter 'candidate-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
           if ($env:GITHUB_REF_NAME -eq 'dev') {
-            $manager = Get-ChildItem -LiteralPath 'builds\ci\manager' -Directory -Filter '.build-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
-            $broker = Get-ChildItem -LiteralPath 'builds\ci\broker' -Directory -Filter 'candidate-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
             $dist = Join-Path $repo 'builds\ci\dist'
           } else {
-            $manager = Get-ChildItem -LiteralPath $repo -Directory -Filter '.build-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
-            $broker = Get-Item -LiteralPath 'Broker\build'
             $dist = Join-Path $env:RUNNER_TEMP 'MayaWinManager-dist'
           }
           if (!$manager -or !$broker) { throw 'A compiled candidate directory is missing.' }
