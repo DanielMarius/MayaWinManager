@@ -245,7 +245,21 @@ std::string MayaHostHardwareReport(const std::filesystem::path& root) {
     auto formatGiB=[=](ULONGLONG bytes) {
         return std::to_string(bytes/gib)+"."+std::to_string((bytes%gib)/(gib/10))+" GiB";
     };
+    auto registryString=[](const wchar_t* key,const wchar_t* name) {
+        std::array<wchar_t,256> value{};
+        DWORD bytes=static_cast<DWORD>(sizeof(value));
+        if(RegGetValueW(HKEY_LOCAL_MACHINE,key,name,RRF_RT_REG_SZ,nullptr,value.data(),&bytes)!=ERROR_SUCCESS)
+            return std::wstring();
+        return std::wstring(value.data());
+    };
     std::string report="\r\nHost hardware snapshot (read-only)\r\n";
+    const auto windowsName=registryString(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",L"ProductName");
+    const auto windowsRelease=registryString(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",L"DisplayVersion");
+    const auto windowsBuild=registryString(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",L"CurrentBuildNumber");
+    report+="Windows: "+(windowsName.empty()?std::string("version unavailable"):Utf8(windowsName));
+    if(!windowsRelease.empty()) report+=" "+Utf8(windowsRelease);
+    if(!windowsBuild.empty()) report+=" (build "+Utf8(windowsBuild)+")";
+    report+="\r\n";
     SYSTEM_INFO system{}; GetNativeSystemInfo(&system);
     const char* architecture="unknown";
     if(system.wProcessorArchitecture==PROCESSOR_ARCHITECTURE_AMD64) architecture="x64";
@@ -253,7 +267,9 @@ std::string MayaHostHardwareReport(const std::filesystem::path& root) {
 #ifdef PROCESSOR_ARCHITECTURE_ARM64
     else if(system.wProcessorArchitecture==PROCESSOR_ARCHITECTURE_ARM64) architecture="ARM64";
 #endif
-    report+="CPU: "+std::string(architecture)+", "+std::to_string(system.dwNumberOfProcessors)+" logical processors\r\n";
+    const auto cpuModel=registryString(L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",L"ProcessorNameString");
+    report+="CPU: "+(cpuModel.empty()?std::string("model unavailable"):Utf8(cpuModel))+" ("+
+        architecture+std::string(", ")+std::to_string(system.dwNumberOfProcessors)+" logical processors)\r\n";
 
     MEMORYSTATUSEX memory{}; memory.dwLength=sizeof(memory);
     if(GlobalMemoryStatusEx(&memory))

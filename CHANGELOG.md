@@ -7,6 +7,8 @@ Each section describes the user-facing changes in a tagged release and how to us
 ### Added
 
 - Fresh-install hardware preflight now reports DXGI-enumerated hardware GPU adapters with dedicated VRAM and shared-memory capacity. It clearly distinguishes capacity from free VRAM and leaves CUDA compatibility to Maya's dependency check.
+- The preflight also identifies the Windows release/build and CPU model from local registry data.
+- The Windows installer now asks for the Maya root (default `C:\Program Files\Maya`) and installs the Manager under `MayaWinManager`, preserving the existing root when upgrading from the previous installer layout.
 
 ## [0.0.4] - 2026-12-05
 

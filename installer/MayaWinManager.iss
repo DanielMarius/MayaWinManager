@@ -21,10 +21,11 @@ AppVersion={#AppVersion}
 AppPublisher=DanielMarius
 AppPublisherURL=https://github.com/DanielMarius/MayaWinManager
 AppSupportURL=https://github.com/DanielMarius/MayaWinManager/issues
-DefaultDirName={autopf}\Maya\MayaWinManager
+DefaultDirName={code:GetDefaultMayaRoot}
+UsePreviousAppDir=no
 DefaultGroupName=Maya Win-Manager
 UninstallDisplayName=Maya Win-Manager
-UninstallDisplayIcon={app}\MayaNative.exe
+UninstallDisplayIcon={app}\MayaWinManager\MayaNative.exe
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=admin
@@ -40,27 +41,49 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 
+[Messages]
+SelectDirDesc=Select the Maya root folder. Win-Manager and Broker will be installed in its MayaWinManager subfolder.
+
 [Files]
-Source: "{#ManagerBuildDir}\MayaNative.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#ManagerBuildDir}\MayaManagerWorker.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#BrokerBuildDir}\MayaBroker.exe"; DestDir: "{app}\builds\Broker"; Flags: ignoreversion
-Source: "{#RepoRoot}\VERSION"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#RepoRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#RepoRoot}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ManagerBuildDir}\MayaNative.exe"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
+Source: "{#ManagerBuildDir}\MayaManagerWorker.exe"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
+Source: "{#BrokerBuildDir}\MayaBroker.exe"; DestDir: "{app}\MayaWinManager\builds\Broker"; Flags: ignoreversion
+Source: "{#RepoRoot}\VERSION"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
+Source: "{#RepoRoot}\LICENSE"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
+Source: "{#RepoRoot}\README.md"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 #if FileExists(RepoRoot + "\CHANGELOG.md")
-Source: "{#RepoRoot}\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#RepoRoot}\CHANGELOG.md"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 #endif
 #if FileExists(RepoRoot + "\REQUIREMENTS.md")
-Source: "{#RepoRoot}\REQUIREMENTS.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#RepoRoot}\REQUIREMENTS.md"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 #endif
-Source: "{#RepoRoot}\build.ps1"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#RepoRoot}\src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#RepoRoot}\Broker\build.ps1"; DestDir: "{app}\Broker"; Flags: ignoreversion
-Source: "{#RepoRoot}\Broker\build-media.ps1"; DestDir: "{app}\Broker"; Flags: ignoreversion
-Source: "{#RepoRoot}\Broker\src\*"; DestDir: "{app}\Broker\src"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#RepoRoot}\build.ps1"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
+Source: "{#RepoRoot}\src\*"; DestDir: "{app}\MayaWinManager\src"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#RepoRoot}\Broker\build.ps1"; DestDir: "{app}\MayaWinManager\Broker"; Flags: ignoreversion
+Source: "{#RepoRoot}\Broker\build-media.ps1"; DestDir: "{app}\MayaWinManager\Broker"; Flags: ignoreversion
+Source: "{#RepoRoot}\Broker\src\*"; DestDir: "{app}\MayaWinManager\Broker\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Maya Win-Manager"; Filename: "{app}\MayaNative.exe"; WorkingDir: "{app}"
+Name: "{group}\Maya Win-Manager"; Filename: "{app}\MayaWinManager\MayaNative.exe"; WorkingDir: "{app}\MayaWinManager"
 
 [Run]
-Filename: "{app}\MayaNative.exe"; Description: "Launch Maya Win-Manager"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent runasoriginaluser
+Filename: "{app}\MayaWinManager\MayaNative.exe"; Description: "Launch Maya Win-Manager"; WorkingDir: "{app}\MayaWinManager"; Flags: postinstall nowait skipifsilent runasoriginaluser
+
+[Code]
+function GetDefaultMayaRoot(Param: String): String;
+var
+  PreviousAppPath: String;
+  UninstallKey: String;
+begin
+  Result := ExpandConstant('{autopf}\Maya');
+  UninstallKey := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{C551D8B8-77AF-48E8-8B42-FB46C7738B0A}_is1';
+  if RegQueryStringValue(HKLM64, UninstallKey, 'Inno Setup: App Path', PreviousAppPath) then
+  begin
+    PreviousAppPath := RemoveBackslash(PreviousAppPath);
+    if (CompareText(ExtractFileName(PreviousAppPath), 'MayaWinManager') = 0) or
+       (CompareText(ExtractFileName(PreviousAppPath), 'WinManager') = 0) then
+      PreviousAppPath := ExtractFileDir(PreviousAppPath);
+    if PreviousAppPath <> '' then
+      Result := PreviousAppPath;
+  end;
+end;

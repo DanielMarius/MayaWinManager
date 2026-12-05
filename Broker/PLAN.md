@@ -1453,7 +1453,8 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 
 ### v0.0.5 progress
 
-- [x] Fresh-install preflight now enumerates hardware GPU adapters through DXGI and reports dedicated VRAM and shared-memory capacity. An isolated Worker fixture verifies the wording and its limits: these are total capacities, not currently free VRAM, and do not establish CUDA compatibility. Maya's dependency check remains authoritative.
+- [x] Fresh-install preflight reports Windows release/build, CPU model and logical processor count, RAM, free install-volume space, and DXGI GPU memory capacities. The isolated Worker fixture verifies these fields and the capacity limits; CUDA/model compatibility still comes from Maya's own `--check`.
+- [ ] Installer is being updated to make the destination represent the Maya root, keep `MayaWinManager` as the child directory, default to `{autopf}\Maya`, and retain the prior root across upgrades. Hosted installer compilation and layout verification are pending.
 
 ### Install layout and Maya selection
 
