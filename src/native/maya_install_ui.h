@@ -12,11 +12,11 @@ inline std::filesystem::path NativeDefaultMayaInstallPath()
     PWSTR programFiles = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, nullptr, &programFiles)) && programFiles)
     {
-        std::filesystem::path root = std::filesystem::path(programFiles) / L"Maya-XS";
+        std::filesystem::path root = std::filesystem::path(programFiles) / L"Maya";
         CoTaskMemFree(programFiles);
         return root;
     }
-    return std::filesystem::path(L"C:\\Program Files\\Maya-XS");
+    return std::filesystem::path(L"C:\\Program Files\\Maya");
 }
 
 inline bool NativePickMayaInstallPath(HWND owner, const std::filesystem::path &current,
@@ -32,7 +32,7 @@ inline bool NativePickMayaInstallPath(HWND owner, const std::filesystem::path &c
     if (SUCCEEDED(result))
         result = dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
     if (SUCCEEDED(result))
-        result = dialog->SetTitle(L"Choose the parent folder for Maya-XS. A Maya-XS subfolder will be created.");
+        result = dialog->SetTitle(L"Choose the parent folder for Maya. A Maya subfolder will be created.");
 
     std::filesystem::path initial = current.empty() ? NativeDefaultMayaInstallPath().parent_path()
                                                      : current.parent_path();

@@ -23,6 +23,16 @@ extern "C" HINSTANCE WINAPI MayaWorkerInstallLaunchTestShellExecute(HWND, LPCWST
 #else
 #define MAYA_WORKER_INSTALL_SHELL_EXECUTE ShellExecuteW
 #endif
+std::filesystem::path WorkerManagerDirectory() {
+    std::wstring module(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
+    if (!length || length >= module.size())
+        throw std::runtime_error("Could not locate Maya Manager's Worker directory.");
+    module.resize(length);
+    const auto directory = std::filesystem::path(module).parent_path();
+    if (directory.empty()) throw std::runtime_error("Maya Manager's Worker directory is invalid.");
+    return directory;
+}
 Json JsonEndpoint(const Configuration& config, const wchar_t *path) {
     HINTERNET session=WinHttpOpen(L"Maya Control",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0);
     if(!session) return {};
@@ -204,6 +214,55 @@ bool RunCheck(const std::filesystem::path& root,const std::filesystem::path& pyt
     if(timeout) output="Dependency check timed out after 2 minutes.\n"+output;
     return !timeout && exitCode==0 && output.find("This PC can run Maya.")!=std::string::npos;
 }
+std::string MayaHostHardwareReport(const std::filesystem::path& root) {
+    constexpr ULONGLONG gib=1024ULL*1024ULL*1024ULL;
+    auto formatGiB=[=](ULONGLONG bytes) {
+        return std::to_string(bytes/gib)+"."+std::to_string((bytes%gib)/(gib/10))+" GiB";
+    };
+    std::string report="\r\nHost hardware snapshot (read-only)\r\n";
+    SYSTEM_INFO system{}; GetNativeSystemInfo(&system);
+    const char* architecture="unknown";
+    if(system.wProcessorArchitecture==PROCESSOR_ARCHITECTURE_AMD64) architecture="x64";
+    else if(system.wProcessorArchitecture==PROCESSOR_ARCHITECTURE_INTEL) architecture="x86";
+#ifdef PROCESSOR_ARCHITECTURE_ARM64
+    else if(system.wProcessorArchitecture==PROCESSOR_ARCHITECTURE_ARM64) architecture="ARM64";
+#endif
+    report+="CPU: "+std::string(architecture)+", "+std::to_string(system.dwNumberOfProcessors)+" logical processors\r\n";
+
+    MEMORYSTATUSEX memory{}; memory.dwLength=sizeof(memory);
+    if(GlobalMemoryStatusEx(&memory))
+        report+="Physical memory: "+formatGiB(memory.ullTotalPhys)+" total, "+formatGiB(memory.ullAvailPhys)+" available\r\n";
+    else report+="Physical memory: Windows could not report it\r\n";
+
+    auto volume=root.root_path();
+    if(volume.empty()) volume=std::filesystem::current_path().root_path();
+    ULARGE_INTEGER available{},total{},free{};
+    if(!volume.empty() && GetDiskFreeSpaceExW(volume.c_str(),&available,&total,&free))
+        report+="Install volume: "+formatGiB(available.QuadPart)+" available\r\n";
+    else report+="Install volume: free space could not be read\r\n";
+
+    std::vector<std::string> adapters;
+    for(DWORD index=0;index<16;++index) {
+        DISPLAY_DEVICEW device{}; device.cb=sizeof(device);
+        if(!EnumDisplayDevicesW(nullptr,index,&device,0)) break;
+        if(device.StateFlags&DISPLAY_DEVICE_MIRRORING_DRIVER) continue;
+        auto name=Utf8(device.DeviceString);
+        if(!name.empty() && std::find(adapters.begin(),adapters.end(),name)==adapters.end()) adapters.push_back(std::move(name));
+    }
+    report+="Windows display adapters: ";
+    if(adapters.empty()) report+="not reported\r\n";
+    else {
+        const auto shown=std::min<size_t>(adapters.size(),6);
+        for(size_t i=0;i<shown;++i) {
+            if(i) report+="; ";
+            report+=adapters[i];
+        }
+        if(adapters.size()>shown) report+="; and "+std::to_string(adapters.size()-shown)+" more";
+        report+="\r\n";
+    }
+    report+="Adapter names do not report GPU compute capability or VRAM; Maya's own dependency check remains the install gate.\r\n";
+    return report;
+}
 std::string FreshCheck(const std::filesystem::path& root) {
     auto validPython=[](const std::filesystem::path& path,const std::wstring& prefix) {
         std::wstring args=prefix+L" -c \"import sys,venv,ensurepip; sys.exit(0 if sys.version_info >= (3,10) and sys.maxsize > 2**32 else 1)\"";
@@ -230,7 +289,7 @@ std::string FreshCheck(const std::filesystem::path& root) {
             free(local);
         }
     }
-    std::string report="Fresh install preflight\r\n";
+    std::string report="Fresh install preflight\r\n"+MayaHostHardwareReport(root);
     if(python.empty()) return report+"\r\nSystem Python 3.10+ x64 with venv and ensurepip was not found.\r\nInstall Python, then check again. Maya setup will create its private .venv.";
     std::string check; bool ready=RunCheck(root,python,prefix,check);
     report+="\r\nSystem Python: "+Utf8(python.wstring())+"\r\n";
@@ -320,7 +379,7 @@ std::pair<DWORD,std::string> RunPowerShellFile(const std::filesystem::path& scri
 
 Json BrokerPreflight(const std::filesystem::path& mayaRoot,const std::filesystem::path& profile,
     const Configuration& config) {
-    const auto managerRoot=mayaRoot/L"WinManager";
+    const auto managerRoot=WorkerManagerDirectory();
     Json report={{"ready",false},{"maya_api_address",Utf8(config.Address())},
         {"checks",Json::array()},{"scope","read-only local checks and Maya status; no processes or configuration were changed"}};
     auto add=[&](const std::string& name,bool passed,const std::string& detail){
@@ -370,7 +429,7 @@ void StartBrokerDetached(const std::filesystem::path& exe,const std::filesystem:
 
 Json BrokerAction(const std::filesystem::path& mayaRoot,const std::filesystem::path& profile,
     Json& request,const Configuration& config) {
-    const auto managerRoot=mayaRoot/L"WinManager";
+    const auto managerRoot=WorkerManagerDirectory();
     const std::string operation=request.value("operation",std::string());
     const auto managerText=Quote(managerRoot.wstring());
     const auto mayaText=Quote(mayaRoot.wstring());
@@ -1130,7 +1189,7 @@ Json StartBrokerAfterMayaUpdate(const std::filesystem::path &root,
                                 const Configuration &config,
                                 std::string &recoveryNote)
 {
-    const auto managerRoot = root / L"WinManager";
+    const auto managerRoot = WorkerManagerDirectory();
     const auto brokerPath = managerRoot / L"builds" / L"Broker" / L"MayaBroker.exe";
     Json enableRequest{{"operation", "enable"}};
     try

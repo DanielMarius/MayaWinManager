@@ -53,7 +53,7 @@ int main()
         (programFiles.filename().wstring() + L" Backup") / L"Maya-XS"));
     assert(!MayaBootstrapPathUnderProgramFiles(programFiles / L".." / L"Windows" / L"Maya-XS"));
     assert(NativeMayaInstallTargetFromParent(L"C:\\Program Files") ==
-           std::filesystem::path(L"C:\\Program Files\\Maya-XS"));
+           std::filesystem::path(L"C:\\Program Files\\Maya"));
     assert(NativeMayaInstallTargetFromParent(L"D:\\Models\\Maya-XS") ==
            std::filesystem::path(L"D:\\Models\\Maya-XS"));
     assert(NativeMayaInstallPathEndsWithProductFolder(L"D:\\Models\\mAyA-xS"));

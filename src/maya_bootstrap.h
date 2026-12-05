@@ -17,6 +17,7 @@
 #include <shlobj.h>
 #include "runtime.h"
 #include "native/update_preflight.h"
+#include "native/maya_install_policy.h"
 
 struct MayaBootstrapRelease
 {
@@ -416,11 +417,11 @@ inline void MayaBootstrapPrepareTarget(const std::filesystem::path &root,
 inline void MayaBootstrapCopyManagerPackage(const std::filesystem::path &source,
                                             const std::filesystem::path &targetRoot)
 {
-    const auto destination = targetRoot / L"WinManager";
+    const auto destination = NativeMayaManagerDirectory(targetRoot);
     if (MayaBootstrapLower(std::filesystem::absolute(source).lexically_normal().wstring()) ==
         MayaBootstrapLower(std::filesystem::absolute(destination).lexically_normal().wstring())) return;
     if (std::filesystem::exists(destination / L"MayaNative.exe"))
-        throw std::runtime_error("The selected Maya folder already contains a Win-Manager installation; choose a fresh Maya-XS folder instead of overwriting it.");
+        throw std::runtime_error("The selected Maya folder already contains a Win-Manager installation; choose a fresh Maya folder instead of overwriting it.");
 
     std::filesystem::create_directories(destination);
     for (const auto *name : {L"MayaNative.exe", L"MayaManagerWorker.exe", L"VERSION", L"LICENSE",
@@ -455,8 +456,12 @@ inline bool MayaBootstrapTargetHasOnlyManager(const std::filesystem::path &root)
 {
     std::error_code error;
     if (!std::filesystem::exists(root, error)) return !error;
+    bool managerFound = false;
     for (std::filesystem::directory_iterator item(root, error), end; !error && item != end; item.increment(error))
-        if (MayaBootstrapLower(item->path().filename().wstring()) != L"winmanager") return false;
+    {
+        if (!NativeMayaManagerDirectoryName(item->path()) || managerFound) return false;
+        managerFound = true;
+    }
     return !error;
 }
 
@@ -481,12 +486,12 @@ inline MayaBootstrapInstallResult MayaBootstrapInstallAndStart(
     if (!release.ready || release.source.empty())
         throw std::runtime_error("Project Maya's source/dependency preflight did not pass; no installation was started.");
     if (!MayaBootstrapTargetHasOnlyManager(root))
-        throw std::runtime_error("The selected folder is not empty. Maya setup will not overwrite files; choose a new Maya-XS folder.");
-    const auto managerDestination = root / L"WinManager";
+        throw std::runtime_error("The selected folder is not empty. Maya setup will not overwrite files; choose a new Maya folder.");
+    const auto managerDestination = NativeMayaManagerDirectory(root);
     if (MayaBootstrapLower(std::filesystem::absolute(managerSource).lexically_normal().wstring()) !=
             MayaBootstrapLower(std::filesystem::absolute(managerDestination).lexically_normal().wstring()) &&
         std::filesystem::exists(managerDestination / L"MayaNative.exe"))
-        throw std::runtime_error("A different Win-Manager already exists in the selected Maya folder. Start the Manager from that folder or choose a fresh Maya-XS destination.");
+        throw std::runtime_error("A different Win-Manager already exists in the selected Maya folder. Start the Manager from that folder or choose a fresh Maya destination.");
 
     MayaBootstrapPrepareTarget(root, worker);
     MayaBootstrapCopyTree(release.source, root);

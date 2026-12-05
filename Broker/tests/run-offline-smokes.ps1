@@ -71,7 +71,13 @@ $stderrPath = Join-Path $runRoot 'stderr.log'
 $process = Start-Process -FilePath $env:ComSpec -ArgumentList @('/d', '/c', ('"' + $commandPath + '"')) `
     -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
 if (Test-Path -LiteralPath $stdoutPath) { Get-Content -LiteralPath $stdoutPath }
-if (Test-Path -LiteralPath $stderrPath) { Get-Content -LiteralPath $stderrPath }
+if (Test-Path -LiteralPath $stderrPath) {
+    $stderr = Get-Content -LiteralPath $stderrPath -Raw
+    if ($stderr) { Write-Output $stderr }
+    if ($stderr -match '(?i)Assertion failed:') {
+        throw "Offline Broker smoke checks printed a CRT assertion. Output retained under $runRoot"
+    }
+}
 if ($process.ExitCode -ne 0) {
     $global:LASTEXITCODE = $process.ExitCode
     throw "Offline Broker smoke checks failed with exit code $($process.ExitCode). Output retained under $runRoot"

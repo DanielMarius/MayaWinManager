@@ -20,13 +20,13 @@ Keep MayaNative.exe and MayaManagerWorker.exe together in the repository root. D
 
 For engine lifecycle controls, run Maya at the same Windows integrity level as Win-Manager. A standard-user Manager can display and use Maya's API while an elevated engine is running, but Windows may prevent it from terminating or replacing that elevated process.
 
-The Manager searches parent directories for the Maya-XS root markers maya.py and serve\web. It reads installed model profiles from that root. Keep the Worker beside the Manager executable; the Manager starts it as a hidden helper for engine lifecycle and update operations.
+The Manager searches parent directories for the Maya checkout markers maya.py and serve\web. It reads installed model profiles from that root. Keep the Worker beside the Manager executable; the Manager starts it as a hidden helper for engine lifecycle and update operations.
 
 The Maya engine remains a separate process. Starting or closing the Manager does not by itself start or stop Maya.
 
 ## Install Maya
 
-When Maya is not installed, open About and updates and run the install preflight. The installer fetches the latest Project Maya source, offers a destination folder, defaults to %ProgramFiles%\Maya-XS, runs Project Maya's own hardware/toolchain check, then hands setup to the upstream START-MAYA.bat flow. Maya creates its private Python environment and builds its engine there. The upstream setup may ask before downloading a model and can take a long time.
+When Maya is not installed, open About and updates and run the install preflight. The Maya setup flow fetches current Project Maya source, offers a destination folder, defaults to %ProgramFiles%\Maya, runs Project Maya's own hardware/toolchain check, then hands setup to the upstream START-MAYA.bat flow. Maya creates its private Python environment and builds its engine there. The Manager is installed separately under MayaWinManager inside the selected Maya root. The upstream setup may ask before downloading a model and can take a long time.
 
 Win-Manager itself stays non-elevated. If the selected Program Files folder needs write access, only the small folder-provisioning helper requests elevation. The existing Maya checkout and model files are left untouched when installing into a separate destination.
 
@@ -40,7 +40,7 @@ Requirements:
 
 - Windows x64
 - Visual Studio 2022 C++ build tools and Windows SDK
-- The Manager folder placed under the Maya-XS root
+- The Manager folder placed under the selected Maya root (the normal install layout is Maya\MayaWinManager)
 
 Run build.ps1 from PowerShell in this folder. Manager build scratch and Broker outputs are kept under the ignored `builds/` directory; production Manager binaries remain beside this README.
 
@@ -48,7 +48,7 @@ The build compiles the native Manager and Worker with the static MSVC runtime, e
 
 Pass the -KeepBuildScratch switch to retain compiler diagnostics under `builds/WinManager`. The Worker links Windows URLMon and trust libraries for the optional Comfy Desktop package check and verified installer handoff.
 
-GitHub Actions runs nine offline Broker smoke checks and three native Manager regression fixtures covering settings flows, Chat streaming/model catalog behavior, and monitor geometry, then builds the unsigned Windows x64 Manager, Worker, and Broker on pushes to `dev` and `main` and publishes an unsigned portable ZIP and Inno Setup installer as run artifacts. Generated `builds/ci/` files stay on the hosted runner and in the uploaded artifacts; they are not committed to either source branch. The installer defaults to `%ProgramFiles%\Maya-XS\WinManager`, beside Maya's default install folder, and starts the Manager with the original user's non-elevated credentials. The installer artifact is prepared for a later trusted signing step; no signing key or certificate is stored in CI.
+GitHub Actions runs 11 offline Broker smoke checks and three native Manager regression fixtures, then builds the unsigned Windows x64 Manager, Worker, Broker, portable ZIP, and Inno Setup installer. It runs on dev and main only when build, source, installer, version, license, or workflow files change; documentation-only commits do not start a build. Hosted outputs are workflow artifacts, not commits or automatic GitHub Releases. Generated builds/ci/ files stay on the hosted runner and are not committed to either source branch. The installer defaults to %ProgramFiles%\Maya\MayaWinManager and starts the Manager with the original user's non-elevated credentials. Artifacts are unsigned for Authenticode; no signing key or certificate is stored in CI.
 
 The one vendored build dependency is nlohmann/json 3.12.0, included under src/third_party/nlohmann with its MIT license. The executables use Windows system libraries; they do not bundle Python, model weights, CUDA, a browser, or third-party DLLs.
 
