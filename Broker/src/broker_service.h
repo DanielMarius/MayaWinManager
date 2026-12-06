@@ -1,6 +1,7 @@
 #pragma once
 
 #include "broker_config.h"
+#include "broker_paths.h"
 #include "broker_policy.h"
 #include "broker_secrets.h"
 #include "http_server.h"
@@ -53,7 +54,7 @@ inline const char* StateName(State state) noexcept {
 class MayaBrokerService {
 public:
     MayaBrokerService(fs::path mayaRoot, fs::path managerRoot, fs::path profile)
-        : mayaRoot_(std::move(mayaRoot)), managerRoot_(std::move(managerRoot)),
+        : mayaRoot_(std::move(mayaRoot)), dataRoot_(BrokerWritableDataRoot(managerRoot)),
           profile_(profile.is_absolute() ? std::move(profile) : mayaRoot_ / profile),
           config_(mayaRoot_, profile_),
           slotRetentionEnabled_(ProfileDeepSeekSlotRetentionEnabled(profile_)),
@@ -67,7 +68,17 @@ public:
         Start();
         for (;;) {
             while (!stopRequested_.load()) Sleep(250);
-            if (RestoreNormalMaya()) return;
+            try {
+                if (RestoreNormalMaya()) return;
+            } catch (...) {
+                if (!privateRuntime_) throw;
+                bool privateMayaStillOwned = true;
+                try { privateMayaStillOwned = !privateRuntime_->Owned().empty(); } catch (...) {}
+                if (!privateMayaStillOwned) continue;
+                stopFailure_.store(true);
+                state_.store(privateRuntime_->Ready() ? State::ready : State::failed);
+                stopRequested_.store(false);
+            }
         }
     }
 
@@ -158,15 +169,14 @@ private:
     }
 
     fs::path EnsureMcpConfig() const {
-        const auto brokerExe = managerRoot_ / L"builds" / L"Broker" / L"MayaBroker.exe";
+        const auto brokerExe = dataRoot_ / L"builds" / L"Broker" / L"MayaBroker.exe";
         if (!fs::is_regular_file(brokerExe))
             throw std::runtime_error("The native Maya Broker executable is missing; its MCP bridge was not configured.");
         const Json config{{"mcpServers", Json{{"maya_broker", Json{
             {"command", Utf8(brokerExe.wstring())},
             {"args", Json::array({"--mcp-stdio", std::to_string(config_.port)})}}}}}};
         const std::string contents = config.dump(2) + "\n";
-        const auto directory = managerRoot_ / L"Broker" / L"runtime";
-        fs::create_directories(directory);
+        const auto directory = BrokerEnsureDirectories(dataRoot_, {L"Broker", L"runtime"});
         const auto prefix = L"mcp-config-" + std::to_wstring(config_.port);
         const auto stablePath = directory / (prefix + L".json");
         auto matches = [&](const fs::path& path) {
@@ -227,14 +237,7 @@ private:
         profileData["mcp"] = std::move(mcp);
         const std::string contents = profileData.dump(2) + "\n";
 
-        const auto directory = managerRoot_ / L"Broker" / L"runtime";
-        std::error_code directoryError;
-        fs::create_directories(directory, directoryError);
-        const DWORD directoryAttributes = GetFileAttributesW(directory.c_str());
-        if (directoryError || directoryAttributes == INVALID_FILE_ATTRIBUTES ||
-            !(directoryAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
-            (directoryAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-            throw std::runtime_error("The Broker runtime folder is unavailable or unsafe.");
+        const auto directory = BrokerEnsureDirectories(dataRoot_, {L"Broker", L"runtime"});
 
         const auto target = directory / profile_.filename();
         auto readBytes = [](const fs::path& path) {
@@ -258,10 +261,7 @@ private:
             existing = readBytes(target);
             if (existing == contents) return target;
 
-            const auto backupRoot = managerRoot_ / L"audit-backups";
-            fs::create_directories(backupRoot, directoryError);
-            if (directoryError || !fs::is_directory(backupRoot))
-                throw std::runtime_error("The Broker runtime-profile backup folder is unavailable.");
+            const auto backupRoot = BrokerEnsureDirectories(dataRoot_, {L"audit-backups"});
             bool verifiedBackup = false;
             SYSTEMTIME timestamp{};
             GetLocalTime(&timestamp);
@@ -333,17 +333,17 @@ private:
             if (!fs::exists(mayaRoot_ / L"maya.py") || !fs::exists(mayaRoot_ / L"serve" / L"web"))
                 throw std::runtime_error("The selected Maya folder is not a complete Maya-XS install.");
             if (!fs::exists(profile_)) throw std::runtime_error("The selected Maya profile does not exist.");
-            if (!fs::is_regular_file(managerRoot_ / L"builds" / L"Broker" / L"bin" / L"sd-server.exe"))
+            if (!fs::is_regular_file(dataRoot_ / L"builds" / L"Broker" / L"bin" / L"sd-server.exe"))
                 throw std::runtime_error("The native media runtime is missing. Maya has not been changed.");
-            const auto roots = BrokerSettingsStore().ModelRoots(managerRoot_);
+            const auto roots = BrokerSettingsStore().ModelRoots(dataRoot_);
             if (roots.empty() || roots.size() > 8)
                 throw std::runtime_error("Broker needs one to eight configured media model folders.");
             for (const auto& root : roots)
                 if (fs::exists(root) && (!fs::is_directory(root) || fs::is_symlink(root)))
                     throw std::runtime_error("A configured media model folder is not a regular directory.");
 
-            fs::create_directories(managerRoot_ / L"Broker" / L"assets");
-            fs::create_directories(managerRoot_ / L"Broker" / L"gallery");
+            BrokerEnsureDirectories(dataRoot_, {L"Broker", L"assets"});
+            BrokerEnsureDirectories(dataRoot_, {L"Broker", L"gallery"});
             mediaRoots_ = roots;
             accessKeys_.Ensure();
 
@@ -379,6 +379,7 @@ private:
             privatePort_ = ChoosePrivatePort();
             privateRuntime_ = std::make_unique<MayaRuntime>(mayaRoot_, privatePort_, brokerProfile, L"127.0.0.1", mcpConfig);
             privateRuntime_->Start();
+            privateRuntimeActive_.store(true);
             const ULONGLONG deadline = GetTickCount64() + 15 * 60 * 1000;
             while (GetTickCount64() < deadline && !privateRuntime_->Ready()) Sleep(500);
             if (!privateRuntime_->Ready()) throw std::runtime_error("Maya did not become healthy on Broker's private loopback port.");
@@ -388,13 +389,17 @@ private:
 
             SetState(State::ready);
         } catch (...) {
-            RollbackStartup();
+            if (RollbackStartup()) {
+                stopFailure_.store(true);
+                state_.store(State::failed);
+                stopRequested_.store(false);
+                return;
+            }
             throw;
         }
     }
 
-    void RollbackStartup() noexcept {
-        server_.Stop();
+    bool RollbackStartup() noexcept {
         if (privateRuntime_) {
             try {
                 MayaControl maya(mayaRoot_, profile_, L"127.0.0.1", privatePort_);
@@ -405,8 +410,16 @@ private:
                 }
             } catch (...) {}
             try { privateRuntime_->Stop(); } catch (...) {}
+            bool privateMayaStillOwned = true;
+            try { privateMayaStillOwned = !privateRuntime_->Owned().empty(); } catch (...) {}
+            if (privateMayaStillOwned) {
+                privateRuntimeActive_.store(true);
+                return true;
+            }
             privateRuntime_.reset();
         }
+        privateRuntimeActive_.store(false);
+        server_.Stop();
         if (oldMayaWasRunning_) {
             try {
                 normalRuntime_.Start();
@@ -416,6 +429,7 @@ private:
             } catch (...) {}
         }
         state_.store(State::failed);
+        return false;
     }
 
     void RestoreNormalModelState() {
@@ -434,34 +448,105 @@ private:
         else if (!oldMayaWasLoaded_ && loaded) normal.Unload();
     }
 
+    void SetMediaRecoveryErrorText(std::string message) {
+        std::lock_guard<std::mutex> lock(mediaRecoveryErrorMutex_);
+        mediaRecoveryErrorText_ = std::move(message);
+    }
+
+    std::string MediaRecoveryErrorText() const {
+        std::lock_guard<std::mutex> lock(mediaRecoveryErrorMutex_);
+        if (!mediaRecoveryAvailable_.load()) return {};
+        if (!mediaRecoveryErrorText_.empty()) return mediaRecoveryErrorText_;
+        return "The media server did not stop cleanly. Broker is keeping the API gated; retry Recover & stop to verify its exit and restore Maya.";
+    }
+
+    void RestoreMediaStateAfterFailedStop() {
+        if (!mediaServer_.Stop())
+            throw std::runtime_error("The Broker-owned media server is still running. Maya was left gated; retry Recover & stop after checking the media process.");
+        if (!privateRuntime_ || privateRuntime_->Owned().empty())
+            throw std::runtime_error("The media server stopped, but Broker could not verify its private Maya process. The API remains gated.");
+
+        MayaControl maya(mayaRoot_, profile_, L"127.0.0.1", privatePort_);
+        const auto status = maya.Status();
+        if (!status.contains("busy") || !status["busy"].is_boolean() ||
+            !status.contains("queued") || !status["queued"].is_number_integer() ||
+            status["busy"].get<bool>() || status["queued"].get<int64_t>() != 0)
+            throw std::runtime_error("The media server stopped, but Maya is busy or queued. Broker keeps the API gated until Maya is idle.");
+
+        const auto health = maya.Health();
+        if (!health.contains("unloaded") || !health["unloaded"].is_boolean())
+            throw std::runtime_error("The media server stopped, but Maya's loaded state cannot be verified. Broker keeps the API gated.");
+        const bool unloaded = health["unloaded"].get<bool>();
+        if (mediaRecoveryMayaWasLoaded_.load()) {
+            if (unloaded) maya.Load();
+        } else if (!unloaded) {
+            maya.Unload();
+        }
+        const auto restored = maya.Health();
+        if (!restored.contains("unloaded") || !restored["unloaded"].is_boolean() ||
+            (!restored["unloaded"].get<bool>()) != mediaRecoveryMayaWasLoaded_.load())
+            throw std::runtime_error("Maya did not return to its previous loaded/unloaded state. Broker keeps the API gated; retry Recover & stop.");
+    }
+
     bool RestoreNormalMaya() {
         if (mediaLease_.load()) {
-            stopRequested_.store(false);
-            return false;
+            if (!mediaRecoveryAvailable_.load()) {
+                stopRequested_.store(false);
+                return false;
+            }
+            try {
+                RestoreMediaStateAfterFailedStop();
+                mediaRecoveryAvailable_.store(false);
+                mediaRecoveryMayaWasLoaded_.store(false);
+                SetMediaRecoveryErrorText({});
+                mediaLease_.store(false);
+                SetState(State::ready);
+            } catch (const std::exception& e) {
+                stopFailure_.store(true);
+                SetMediaRecoveryErrorText(e.what());
+                state_.store(State::failed);
+                stopRequested_.store(false);
+                return false;
+            } catch (...) {
+                stopFailure_.store(true);
+                SetMediaRecoveryErrorText("The Broker could not verify media shutdown or Maya restoration. The API remains gated; retry Recover & stop.");
+                state_.store(State::failed);
+                stopRequested_.store(false);
+                return false;
+            }
         }
         if (state_.load() == State::ready) SetState(State::stopping);
         if (privateRuntime_) {
-            try {
-                MayaControl privateMaya(mayaRoot_, profile_, L"127.0.0.1", privatePort_);
-                const auto status = privateMaya.Status();
-                if (!status.contains("busy") || !status["busy"].is_boolean() ||
-                    !status.contains("queued") || !status["queued"].is_number_integer() ||
-                    status["busy"].get<bool>() || status["queued"].get<int64_t>() != 0) {
-                    state_.store(State::ready);
+            if (!privateRuntime_->Owned().empty()) {
+                try {
+                    MayaControl privateMaya(mayaRoot_, profile_, L"127.0.0.1", privatePort_);
+                    const auto status = privateMaya.Status();
+                    if (!status.contains("busy") || !status["busy"].is_boolean() ||
+                        !status.contains("queued") || !status["queued"].is_number_integer() ||
+                        status["busy"].get<bool>() || status["queued"].get<int64_t>() != 0) {
+                        state_.store(State::ready);
+                        stopRequested_.store(false);
+                        return false;
+                    }
+                    const auto health = privateMaya.Health();
+                    const auto unloaded = health.find("unloaded");
+                    if (unloaded == health.end() || !unloaded->is_boolean())
+                        throw std::runtime_error("Maya did not confirm its model state before Broker shutdown.");
+                    if (!unloaded->get<bool>()) privateMaya.Unload();
+                } catch (...) {
+                    stopFailure_.store(true);
+                    state_.store(privateRuntime_->Ready() ? State::ready : State::failed);
                     stopRequested_.store(false);
                     return false;
                 }
-                const auto health = privateMaya.Health();
-                if (!health.value("unloaded", false)) privateMaya.Unload();
-            } catch (...) {
-                state_.store(State::ready);
-                stopRequested_.store(false);
-                return false;
             }
             // New public requests are gated by State::stopping. Stop the private
             // Maya session before freeing the public port for the normal server.
             privateRuntime_->Stop();
+            if (!privateRuntime_->Owned().empty())
+                throw std::runtime_error("Maya's private runtime is still present; Broker kept its endpoint and did not start a second Maya engine.");
             privateRuntime_.reset();
+            privateRuntimeActive_.store(false);
             server_.Stop();
         } else {
             server_.Stop();
@@ -488,6 +573,11 @@ private:
 
     HttpResponse StatusResponse() const {
         const auto current = state_.load();
+        const bool mediaRecoveryAvailable = mediaRecoveryAvailable_.load();
+        const auto mediaRecoveryError = MediaRecoveryErrorText();
+        const std::string stopError = mediaRecoveryAvailable ? mediaRecoveryError : stopFailure_.load()
+            ? "Maya did not stop cleanly; Broker remains active and still owns the private runtime. Retry Stop after checking Maya."
+            : "";
         const std::string sessionContinuity = slotRetentionEnabled_
             ? "MAYA_DS4_SLOT_KEEP=1 is enabled in the Broker-only profile. DeepSeek may restore matching conversation slots from disk after a Maya reload; this is not a snapshot of the active in-memory KV. Maya's MCP loop keeps the current tool request history; external API clients must retain and replay their own history."
             : "MAYA_DS4_SLOT_KEEP=1 is not enabled for this profile. Maya rebuilds conversation state from replayed prompts after a reload. External API clients must retain and replay their own history.";
@@ -501,14 +591,26 @@ private:
             {"kv_cache_persisted", false},
             {"kv_slot_retention_enabled", slotRetentionEnabled_},
             {"session_continuity", sessionContinuity},
-            {"media_runtime_ready", fs::is_regular_file(managerRoot_ / L"builds" / L"Broker" / L"bin" / L"sd-server.exe")},
-            {"maya_private", current != State::disabled && current != State::failed}});
+            {"media_runtime_ready", fs::is_regular_file(dataRoot_ / L"builds" / L"Broker" / L"bin" / L"sd-server.exe")},
+            {"maya_private", privateRuntimeActive_.load()},
+            {"media_recovery_available", mediaRecoveryAvailable},
+            {"media_recovery_error", mediaRecoveryError},
+            {"stop_pending", stopRequested_.load()},
+            {"stop_failed", stopFailure_.load()},
+            {"stop_error", stopError}});
     }
 
     HttpResponse HandleStop(const HttpRequest& request) {
         if (!Authorized(request)) return Unauthorized();
-        if (mediaLease_.load()) return Error(409, "Broker cannot stop while a media job is running.");
-        if (state_.load() != State::ready) return Error(409, "Broker is already changing state.");
+        const auto currentState = state_.load();
+        const bool mediaLease = mediaLease_.load();
+        const bool mediaRecoveryAvailable = mediaRecoveryAvailable_.load();
+        if (!BrokerStopRequestCanProceed(StateName(currentState), privateRuntimeActive_.load(),
+                                         mediaLease, mediaRecoveryAvailable)) {
+            if (mediaLease && !mediaRecoveryAvailable)
+                return Error(409, "Broker cannot stop while a media job is running. It will keep the API gated until that job finishes.");
+            return Error(409, "Broker is already changing state or has no private Maya runtime to restore.");
+        }
         bool ensureMayaRunning = false;
         const auto bodyText = Utf8Body(request);
         if (!bodyText.empty()) {
@@ -520,6 +622,10 @@ private:
                 ensureMayaRunning = body["ensure_maya_running"].get<bool>();
             }
         }
+        std::lock_guard<std::mutex> stopLock(stopRequestMutex_);
+        if (stopRequested_.load())
+            return Error(409, "A Broker shutdown or recovery request is already in progress.");
+        stopFailure_.store(false);
         ensureMayaAfterStop_.store(ensureMayaRunning);
         stopRequested_.store(true);
         return JsonResponse(202, Json{{"stopping", true},
@@ -629,8 +735,8 @@ private:
                 throw std::runtime_error("Maya's loaded state could not be verified. The media job was not started.");
             mayaWasLoaded = !health["unloaded"].get<bool>();
             mayaStateKnown = true;
-            auto roots = BrokerSettingsStore().ModelRoots(managerRoot_);
-            const auto result = RunMediaGeneration(managerRoot_, mayaRoot_, profile_, privatePort_, roots, media,
+            auto roots = BrokerSettingsStore().ModelRoots(dataRoot_);
+            const auto result = RunMediaGeneration(dataRoot_, mayaRoot_, profile_, privatePort_, roots, mediaServer_, media,
                 [cancelled] { return IsMcpCancelled(cancelled); },
                 [this](State next) { if (state_.load() != next) SetState(next); });
             SetState(State::ready);
@@ -639,6 +745,9 @@ private:
         } catch (const MediaRecoveryError& e) {
             state_.store(State::failed);
             mediaLease_.store(true);
+            mediaRecoveryMayaWasLoaded_.store(mayaStateKnown && mayaWasLoaded);
+            SetMediaRecoveryErrorText(e.what());
+            mediaRecoveryAvailable_.store(true);
             return JsonResponse(200, Json{{"jsonrpc", "2.0"}, {"id", id},
                 {"result", Json{{"isError", true}, {"content", Json::array({Json{{"type", "text"},
                     {"text", e.what()}}})}}}});
@@ -696,8 +805,8 @@ private:
                 throw std::runtime_error("Maya's loaded state could not be verified. The catalog was not read.");
             mayaWasLoaded = !health["unloaded"].get<bool>();
             mayaStateKnown = true;
-            const auto roots = BrokerSettingsStore().ModelRoots(managerRoot_);
-            auto catalog = RunMediaCatalog(managerRoot_, mayaRoot_, profile_, privatePort_, roots,
+            const auto roots = BrokerSettingsStore().ModelRoots(dataRoot_);
+            auto catalog = RunMediaCatalog(dataRoot_, mayaRoot_, profile_, privatePort_, roots, mediaServer_,
                 [cancelled] { return IsMcpCancelled(cancelled); },
                 [this](State next) { if (state_.load() != next) SetState(next); });
             SetState(State::ready);
@@ -755,6 +864,9 @@ private:
         } catch (const MediaRecoveryError& e) {
             state_.store(State::failed);
             mediaLease_.store(true);
+            mediaRecoveryMayaWasLoaded_.store(mayaStateKnown && mayaWasLoaded);
+            SetMediaRecoveryErrorText(e.what());
+            mediaRecoveryAvailable_.store(true);
             return JsonResponse(200, Json{{"jsonrpc", "2.0"}, {"id", id},
                 {"result", Json{{"isError", true}, {"content", Json::array({Json{{"type", "text"},
                     {"text", e.what()}}})}}}});
@@ -873,12 +985,14 @@ private:
         const auto artifactId = artifact.value("id", std::string());
         const auto mime = artifact.value("mime_type", std::string());
         const auto name = artifact.value("file", std::string());
+        const auto filePath = BrokerExistingGalleryFile(dataRoot_, Wide(name));
         Json content = Json::array();
-        content.push_back(Json{{"type", "text"}, {"text", "Media artifact created: " + name +
+        std::string summary = "Media artifact created: " + name +
             " (" + std::to_string(artifact.value("size_bytes", uint64_t(0))) + " bytes). " +
-            "The artifact is saved in Maya Win-Manager's Broker gallery."}});
-        const auto filePath = fs::path(managerRoot_ / L"Broker" / L"gallery" / Wide(name));
-        if (mime.rfind("image/", 0) == 0) {
+            "The artifact is saved in Maya Win-Manager's Broker gallery.";
+        if (filePath.empty()) summary += " It was not attached because its gallery path could not be opened safely.";
+        content.push_back(Json{{"type", "text"}, {"text", std::move(summary)}});
+        if (!filePath.empty() && mime.rfind("image/", 0) == 0) {
             const auto size = artifact.value("size_bytes", uint64_t(0));
             if (size && size <= 12 * 1024 * 1024) {
                 std::ifstream file(filePath, std::ios::binary);
@@ -925,13 +1039,13 @@ private:
                 return !((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
                          (c >= L'0' && c <= L'9') || c == L'_' || c == L'-');
             })) return Error(404, "Artifact not found.");
-        const auto artifacts = MediaArtifactStore(managerRoot_ / L"Broker" / L"gallery").List();
+        const auto artifacts = MediaArtifactStore(dataRoot_ / L"Broker" / L"gallery").List();
         const auto wanted = Utf8(idWide);
         for (const auto& item : artifacts) {
             if (item.value("id", std::string()) != wanted) continue;
             const auto name = item.value("file", std::string());
             if (name.empty() || name.find_first_of("/\\:") != std::string::npos) break;
-            const auto file = managerRoot_ / L"Broker" / L"gallery" / Wide(name);
+            const auto file = dataRoot_ / L"Broker" / L"gallery" / Wide(name);
             const HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                               FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
             if (handle == INVALID_HANDLE_VALUE) break;
@@ -962,18 +1076,24 @@ private:
         return Error(404, "Artifact not found.");
     }
 
-    fs::path mayaRoot_, managerRoot_, profile_;
+    fs::path mayaRoot_, dataRoot_, profile_;
     Configuration config_;
     bool slotRetentionEnabled_ = false;
     MayaRuntime normalRuntime_;
     std::unique_ptr<MayaRuntime> privateRuntime_;
     unsigned short privatePort_ = 0;
     std::vector<fs::path> mediaRoots_;
+    OwnedMediaServer mediaServer_;
     HttpServer server_;
     BrokerAccessKeyStore accessKeys_;
     std::atomic<State> state_{State::disabled};
     std::atomic_bool mediaLease_{false}, stopRequested_{false}, ensureMayaAfterStop_{false};
+    std::atomic_bool privateRuntimeActive_{false}, stopFailure_{false};
+    std::atomic_bool mediaRecoveryAvailable_{false}, mediaRecoveryMayaWasLoaded_{false};
     std::mutex mediaMutex_;
+    std::mutex stopRequestMutex_;
+    mutable std::mutex mediaRecoveryErrorMutex_;
+    std::string mediaRecoveryErrorText_;
     std::mutex mcpCancellationMutex_;
     std::unordered_map<std::string, std::shared_ptr<std::atomic_bool>> activeMcpCalls_;
     std::map<std::string, ULONGLONG> earlyMcpCancellations_;

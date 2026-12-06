@@ -45,6 +45,9 @@ inline bool MayaUpdateManagerFallbackForBlocker(std::string_view blocker) noexce
 {
     if (blocker.find("changed by hand") != std::string_view::npos)
         return true;
+    if (blocker.find("not a git checkout") != std::string_view::npos &&
+        blocker.find("downloaded as an archive") != std::string_view::npos)
+        return true;
     if (blocker.find("Local tracked changes conflict with Maya ") != std::string_view::npos)
         return true;
     return blocker.find("not started by") != std::string_view::npos &&
@@ -183,16 +186,20 @@ inline std::string MayaUpdatePreflightText(const Json &result)
     std::string out = "Maya v" + text(latest, "version") + " is available.\n";
     const bool online = boolean(result, "online");
     out += online ? "Check mode: Maya API online.\n"
-                  : "Check mode: Maya API offline; Manager will apply the source update and start Maya.\n";
+                  : "Check mode: Maya API offline; Manager will update the source and keep Maya stopped if it was stopped.\n";
     const bool ready = boolean(result, "ready") && boolean(result, "dependency_ok");
     out += ready ? "Preflight passed.\n" : "Preflight is blocked.\n";
     if (boolean(result, "managed_restart"))
         out += online ? "Update route: Manager will wait for Maya's request queue, make and verify backups, update the source, restart Maya and verify the model.\n"
                       : "Update route: Manager will make and verify backups, update the source, start Maya and verify the model.\n";
+    else if (ready && !online)
+        out += "Update route: Manager will make and verify backups, update the source, and leave Maya stopped.\n";
     const auto blocker = text(update, "blocker");
     if (boolean(update, "preserve_tracked_changes"))
         out += std::to_string(preservedCount(update)) +
-               " locally changed files will be backed up and reapplied.\n";
+               (boolean(update, "preserve_source_files_in_place")
+                    ? " locally changed Maya source files will be left in place.\n"
+                    : " locally changed files will be backed up and reapplied.\n");
     if (boolean(update, "normalized_version"))
         out += "The local VERSION value will follow the Maya release; its previous file is backed up.\n";
     if (!ready)

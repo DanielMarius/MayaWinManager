@@ -1162,7 +1162,8 @@ struct MonitorPageSections
 {
     bool stacked = false;
     int throughputHeight = 352, rightNowTop = 0, rightNowHeight = 352;
-    int contextTop = 0, contextHeight = 240, tiersTop = 0, gpuMapTop = 0;
+    int contextTop = 0, contextHeight = 240, brokerTop = 0, brokerHeight = 136;
+    int tiersTop = 0, gpuMapTop = 0;
 };
 
 inline MonitorPageSections MonitorPageSectionsFor(int monitorPageTop, int width) noexcept
@@ -1173,7 +1174,8 @@ inline MonitorPageSections MonitorPageSectionsFor(int monitorPageTop, int width)
     const int rowBottom = result.stacked ? result.rightNowTop + result.rightNowHeight
                                          : monitorPageTop + result.throughputHeight;
     result.contextTop = rowBottom + 16;
-    result.tiersTop = result.contextTop + result.contextHeight + 16;
+    result.brokerTop = result.contextTop + result.contextHeight + 16;
+    result.tiersTop = result.brokerTop + result.brokerHeight + 16;
     result.gpuMapTop = result.tiersTop + MonitorTierCardHeight + 4;
     return result;
 }

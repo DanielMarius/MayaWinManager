@@ -2,6 +2,7 @@
 
 #include "media_artifacts.h"
 #include "media_tool.h"
+#include "broker_paths.h"
 #include "broker_policy.h"
 #include "maya_control.h"
 #include "maya_proxy.h"
@@ -333,11 +334,13 @@ inline MediaRunResult RunMediaGeneration(const fs::path& managerRoot,
                                          const fs::path& profile,
                                          unsigned short mayaPort,
                                          const std::vector<fs::path>& modelRoots,
+                                         OwnedMediaServer& media,
                                          const MediaRequest& request,
                                          const std::function<bool()>& isCancelled = {},
                                          const std::function<void(State)>& reportState = {}) {
     ThrowIfMcpCancelled(isCancelled);
     const auto brokerRoot = managerRoot / L"Broker";
+    const auto galleryRoot = BrokerEnsureDirectories(managerRoot, {L"Broker", L"gallery"});
     const auto serverExecutable = managerRoot / L"builds" / L"Broker" / L"bin" / L"sd-server.exe";
     if (!fs::is_regular_file(serverExecutable))
         throw std::runtime_error("The native media runtime has not been built yet. Maya was left loaded.");
@@ -354,7 +357,6 @@ inline MediaRunResult RunMediaGeneration(const fs::path& managerRoot,
     if (!health.contains("unloaded") || !health["unloaded"].is_boolean())
         throw std::runtime_error("Maya's loaded state could not be verified. The media job was not started.");
     const bool mayaWasLoaded = !health["unloaded"].get<bool>();
-    OwnedMediaServer media;
     bool mediaStopped = true;
     bool mayaUnloadAttempted = false;
     bool mayaUnloadPhaseEntered = false;
@@ -367,11 +369,8 @@ inline MediaRunResult RunMediaGeneration(const fs::path& managerRoot,
             maya.Unload();
         }
         ThrowIfMcpCancelled(isCancelled);
-        std::error_code galleryError;
-        fs::create_directories(brokerRoot / L"gallery", galleryError);
-        if (galleryError) throw std::runtime_error("The Broker gallery folder could not be prepared.");
         if (reportState) reportState(State::starting_media);
-        media.Start(serverExecutable, brokerRoot, brokerRoot / L"gallery", modelRoots, isCancelled,
+        media.Start(serverExecutable, brokerRoot, galleryRoot, modelRoots, isCancelled,
                     MediaShouldOffloadWeightsToCpu(request));
         if (reportState) reportState(State::media_running);
         ThrowIfMcpCancelled(isCancelled);
@@ -381,7 +380,7 @@ inline MediaRunResult RunMediaGeneration(const fs::path& managerRoot,
             mediaStopped = false;
             throw std::runtime_error("The media server did not exit; Maya remains unloaded to protect VRAM.");
         }
-        const auto metadata = MediaArtifactStore(brokerRoot / L"gallery").Save(request.mode, request.payload, completed);
+        const auto metadata = MediaArtifactStore(galleryRoot).Save(request.mode, request.payload, completed);
         if (reportState) reportState(State::restoring_maya);
         if (mayaWasLoaded) maya.Load();
         return {metadata, {}};
@@ -414,10 +413,12 @@ inline Json RunMediaCatalog(const fs::path& managerRoot,
                             const fs::path& profile,
                             unsigned short mayaPort,
                             const std::vector<fs::path>& modelRoots,
+                            OwnedMediaServer& media,
                             const std::function<bool()>& isCancelled = {},
                             const std::function<void(State)>& reportState = {}) {
     ThrowIfMcpCancelled(isCancelled);
     const auto brokerRoot = managerRoot / L"Broker";
+    const auto galleryRoot = BrokerEnsureDirectories(managerRoot, {L"Broker", L"gallery"});
     const auto serverExecutable = managerRoot / L"builds" / L"Broker" / L"bin" / L"sd-server.exe";
     if (!fs::is_regular_file(serverExecutable))
         throw std::runtime_error("The native media runtime has not been built yet. Maya was left unchanged.");
@@ -433,7 +434,6 @@ inline Json RunMediaCatalog(const fs::path& managerRoot,
         throw std::runtime_error("Maya's loaded state could not be verified. The catalog was not read.");
     const bool mayaWasLoaded = !health["unloaded"].get<bool>();
 
-    OwnedMediaServer media;
     bool mediaStopped = true;
     bool mayaUnloadAttempted = false;
     bool mayaUnloadPhaseEntered = false;
@@ -447,7 +447,7 @@ inline Json RunMediaCatalog(const fs::path& managerRoot,
         }
         ThrowIfMcpCancelled(isCancelled);
         if (reportState) reportState(State::starting_media);
-        media.Start(serverExecutable, brokerRoot, brokerRoot / L"gallery", modelRoots, isCancelled);
+        media.Start(serverExecutable, brokerRoot, galleryRoot, modelRoots, isCancelled);
         if (reportState) reportState(State::media_running);
         auto catalog = media.Catalog(isCancelled);
         ThrowIfMcpCancelled(isCancelled);

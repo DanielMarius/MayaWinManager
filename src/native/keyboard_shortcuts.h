@@ -26,9 +26,10 @@ inline NativeEscapeAction NativeEscapeForState(bool settingsGroupOpen, bool chat
 {
     if (settingsGroupOpen) return NativeEscapeAction::CLOSE_SETTINGS;
     if (!chatPage) return NativeEscapeAction::NONE;
-    if (searchFocused || searchHasQuery) return NativeEscapeAction::CLEAR_SEARCH;
+    if (searchFocused) return NativeEscapeAction::CLEAR_SEARCH;
     if (editing) return NativeEscapeAction::CANCEL_EDIT;
     if (chatBusy) return NativeEscapeAction::STOP_CHAT;
+    if (searchHasQuery) return NativeEscapeAction::CLEAR_SEARCH;
     return NativeEscapeAction::NONE;
 }
 

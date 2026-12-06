@@ -66,7 +66,7 @@ constexpr bool CanTransition(State from, State to) noexcept {
     case State::stopping:
         return to == State::disabled || to == State::failed;
     case State::failed:
-        return to == State::preflight || to == State::stopping || to == State::disabled;
+        return to == State::preflight || to == State::ready || to == State::stopping || to == State::disabled;
     }
     return false;
 }

@@ -6,9 +6,32 @@ Each section describes the user-facing changes in a tagged release and how to us
 
 ### Added
 
+- Chat follows live reasoning and answer output when the reader is already at the bottom, while preserving manual scroll when they read above. The composer starts compact and grows only for typed new lines.
+- Model cards use family-specific avatars, the loaded-model sidebar follows Maya's active model, and Monitor shows read-only Broker and media-runtime telemetry.
+- The header reports the active runtime and the destination of the switch button; the startup-mode selector is moved into the Broker page.
+- About and Updates continues to show Maya's current upstream release notes dynamically, including new upstream news such as v1.2.1, instead of pinning stale release text.
+- Broker now forwards a saved Hugging Face token only across redirects that remain on the exact huggingface.co origin. CDN/storage redirects and lookalike hosts receive no account token; offline regression cases cover both.
 - Fresh-install hardware preflight now reports DXGI-enumerated hardware GPU adapters with dedicated VRAM and shared-memory capacity. It clearly distinguishes capacity from free VRAM and leaves CUDA compatibility to Maya's dependency check.
 - The preflight also identifies the Windows release/build and CPU model from local registry data.
 - The Windows installer now asks for the Maya root (default `C:\Program Files\Maya`) and installs the Manager under `MayaWinManager`, preserving the existing root when upgrading from the previous installer layout.
+- Broker runtime output, media assets, gallery files and generated tools now use `MayaWinManager\UserData` for Program Files installs; custom writable and developer installs keep their current layout.
+- Maya source archives and verified update backups now stay under the Manager's `builds` data directory instead of `%LOCALAPPDATA%`; existing staged files are left untouched.
+
+### Changed
+
+- GitHub Actions runs native builds and offline checks for relevant source pushes to `dev`, `beta`, and `main`; release ZIP/installer packaging runs only for `v*` tags or an explicit manual workflow request. Documentation-only commits remain excluded.
+- The optional CUDA media backend detects the installed NVIDIA GPUs' compute capabilities, verifies each target against the selected Toolkit, and separates build caches by Toolkit version and SM set.
+- Updated the README for v0.0.5 with the opt-in Broker flow, Hugging Face and local-model handling, artifact gallery, and the limits of Maya KV/context restoration.
+
+### Fixed
+
+- Broker runtime, Hugging Face downloads, and gallery reads/writes now reject a junction or reparse point anywhere from the volume or share root through the configured data root.
+- Chat previews, gallery selection, gallery listings, and MCP image attachments now resolve only existing regular files beneath a validated gallery path; reparse-point metadata and media files are skipped.
+- Broker runtime, gallery, asset, log, and media paths now fail closed on junctions or other reparse points in Broker-managed directory components.
+- Broker shutdown failures now retain the service lock while private Maya is still owned, expose a retryable failure state, and prevent Win-Manager from waiting 15 minutes or reporting Maya-only mode prematurely.
+- If a Broker-owned media server cannot be stopped, Broker retains its process handle and keeps Maya's API gated. Win-Manager can retry the media shutdown, verify Maya's prior loaded state, and then restore Maya instead of leaving the session permanently stranded.
+- Program Files installs now resolve gallery previews, Chat image/video links, and gallery-to-Chat attachments from Broker's `UserData` folder.
+- Fresh Program Files Maya installs now place the mutable Maya engine and model data in `MayaWinManager\UserData\MayaEngine`. A one-time Worker helper grants the requesting user's data rights only to `UserData`, leaving the Manager executables protected.
 
 ## [0.0.4] - 2026-12-05
 

@@ -2,18 +2,41 @@ param(
     [string]$VisualStudioInstance = 'C:\Program Files\Microsoft Visual Studio\2022\Community',
     [string]$SourceRevision = '3d0df004429e5fe2f3bd0005873721ece7c0a3ea',
     [int]$ParallelBuilds = 4,
+    [string]$DataRoot = '',
     [switch]$PreflightOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $brokerRoot = $PSScriptRoot
 $managerRoot = Split-Path -Parent $brokerRoot
+$managerRoot = [IO.Path]::GetFullPath($managerRoot)
+function Test-SameOrUnderRoot([string]$Path, [string]$Root) {
+    $trimChars = [char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $candidate = [IO.Path]::GetFullPath($Path).TrimEnd($trimChars)
+    $prefix = [IO.Path]::GetFullPath($Root).TrimEnd($trimChars)
+    $comparison = [StringComparison]::OrdinalIgnoreCase
+    return $candidate.Equals($prefix, $comparison) -or $candidate.StartsWith($prefix + [IO.Path]::DirectorySeparatorChar, $comparison)
+}
+$programFiles = [Environment]::GetFolderPath('ProgramFiles')
+$programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
+$protectedInstall = ($programFiles -and (Test-SameOrUnderRoot $managerRoot $programFiles)) -or
+    ($programFilesX86 -and (Test-SameOrUnderRoot $managerRoot $programFilesX86))
+$expectedDataRoot = if ($protectedInstall) {
+    Join-Path $managerRoot 'UserData'
+} else {
+    $managerRoot
+}
+if ([string]::IsNullOrWhiteSpace($expectedDataRoot)) { throw 'Windows did not provide a valid Maya Broker data folder.' }
+$dataRoot = if ([string]::IsNullOrWhiteSpace($DataRoot)) { $expectedDataRoot } else { [IO.Path]::GetFullPath($DataRoot) }
+if (-not $dataRoot.Equals([IO.Path]::GetFullPath($expectedDataRoot), [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Broker data output must use the installation's approved writable root: $expectedDataRoot"
+}
 $mayaRoot = Split-Path -Parent $managerRoot
-$cacheRoot = Join-Path $managerRoot 'builds\Broker\build-cache'
+$cacheRoot = Join-Path $dataRoot 'builds\Broker\build-cache'
 $sourceRoot = Join-Path $cacheRoot 'stable-diffusion.cpp'
 $buildTempRoot = Join-Path $cacheRoot 'msbuild-temp'
 $buildRoot = $null
-$outputRoot = Join-Path $managerRoot 'builds\Broker\bin'
+$outputRoot = Join-Path $dataRoot 'builds\Broker\bin'
 $outputExe = Join-Path $outputRoot 'sd-server.exe'
 $manifestPath = Join-Path $outputRoot 'sd-server.build.json'
 $upstream = 'https://github.com/leejet/stable-diffusion.cpp.git'
@@ -60,17 +83,52 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not determine the selected CUDA Toolkit 
 $cudaVersionMatch = [regex]::Match($cudaVersionOutput, 'release\s+(\d+\.\d+)')
 if (!$cudaVersionMatch.Success) { throw 'The selected CUDA Toolkit did not report a recognizable version.' }
 $cudaVersion = $cudaVersionMatch.Groups[1].Value
-$buildRoot = Join-Path $cacheRoot ("stable-diffusion-cuda-$cudaVersion")
+$nvidiaSmi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
+if (!$nvidiaSmi) {
+    $candidate = Join-Path $programFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $nvidiaSmi = @{ Source = $candidate } }
+}
+if (!$nvidiaSmi) { throw 'nvidia-smi was not found. Install a supported NVIDIA driver before building the CUDA media backend.' }
+
+function Convert-ComputeCapabilityToCudaArchitecture([string]$Capability) {
+    if ($Capability -notmatch '^(\d+)\.(\d+)$') { throw "NVIDIA reported an invalid compute capability: $Capability" }
+    $major = [int]$Matches[1]
+    $minor = [int]$Matches[2]
+    if ($minor -gt 9) { throw "NVIDIA reported an unsupported compute capability format: $Capability" }
+    return [string]($major * 10 + $minor)
+}
+if ((Convert-ComputeCapabilityToCudaArchitecture '8.9') -ne '89' -or
+    (Convert-ComputeCapabilityToCudaArchitecture '12.1') -ne '121') {
+    throw 'The CUDA architecture conversion self-check failed.'
+}
+$reportedCapabilities = @(& $nvidiaSmi.Source --query-gpu=compute_cap --format=csv,noheader 2>$null)
+if ($LASTEXITCODE -ne 0) { throw 'Could not query NVIDIA GPU compute capabilities with nvidia-smi.' }
+$reportedArchitectures = foreach ($capability in $reportedCapabilities) {
+    $capability = ([string]$capability).Trim()
+    if ($capability) { Convert-ComputeCapabilityToCudaArchitecture $capability }
+}
+$cudaArchitectures = @($reportedArchitectures | Sort-Object -Unique)
+if ($cudaArchitectures.Count -eq 0) { throw 'No NVIDIA GPU compute capability was reported; the CUDA media backend cannot be configured.' }
+$supportedArchitectureOutput = & $nvcc.Source --list-gpu-arch 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) { throw 'The selected CUDA Toolkit could not list its supported GPU architectures.' }
+$supportedArchitectures = @([regex]::Matches($supportedArchitectureOutput, 'compute_(\d+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+$unsupportedArchitectures = @($cudaArchitectures | Where-Object { $_ -notin $supportedArchitectures })
+if ($unsupportedArchitectures.Count -gt 0) {
+    throw "CUDA Toolkit $cudaVersion does not support detected GPU architecture(s) SM $($unsupportedArchitectures -join ', '). Install a Toolkit version that lists them with nvcc --list-gpu-arch."
+}
+$cudaArchitectureKey = $cudaArchitectures -join ';'
+$cudaArchitectureLabel = $cudaArchitectures -join ', '
+$buildRoot = Join-Path $cacheRoot ("stable-diffusion-cuda-$cudaVersion-sm-" + ($cudaArchitectures -join '-'))
 $vswhere = Join-Path $VisualStudioInstance 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
 if (!(Test-Path -LiteralPath $vswhere -PathType Leaf) -and !(Test-Path -LiteralPath (Join-Path $VisualStudioInstance 'VC\Auxiliary\Build\vcvars64.bat') -PathType Leaf)) {
     throw 'The Visual Studio 2022 x64 C++ build tools were not found.'
 }
 
-$drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($brokerRoot))
+$drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($dataRoot))
 $freeGiB = [math]::Floor($drive.AvailableFreeSpace / 1GB)
 if ($freeGiB -lt 50) { throw "Broker build needs at least 50 GiB free on $($drive.Name); only $freeGiB GiB is available." }
 if ($PreflightOnly) {
-    Write-Output "PREFLIGHT PASS | Git, CMake, CUDA $cudaVersion nvcc and Visual Studio x64 tools found | $freeGiB GiB free on $($drive.Name) | pinned stable-diffusion.cpp $SourceRevision | CUDA SM 89 | server frontend disabled"
+    Write-Output "PREFLIGHT PASS | Git, CMake, CUDA $cudaVersion nvcc and Visual Studio x64 tools found | $freeGiB GiB free on $($drive.Name) | pinned stable-diffusion.cpp $SourceRevision | NVIDIA GPU CUDA SM $cudaArchitectureLabel | server frontend disabled"
     exit 0
 }
 
@@ -85,14 +143,14 @@ if ((Test-Path -LiteralPath $outputExe -PathType Leaf) -and
         $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
         $outputInfo = Get-Item -LiteralPath $outputExe
         $outputHash = Get-FileSha256 $outputExe
-        if ($manifest.schema -eq 1 -and
+        if ($manifest.schema -eq 2 -and
             $manifest.source_revision -eq $SourceRevision -and
             $manifest.architecture -eq 'x64' -and
-            $manifest.cuda_architecture -eq '89' -and
+            (($manifest.cuda_architectures -join ';') -eq $cudaArchitectureKey) -and
             $manifest.frontend -eq $false -and
             $manifest.size_bytes -eq $outputInfo.Length -and
             $manifest.sha256 -eq $outputHash) {
-            Write-Output "REUSE | stable-diffusion.cpp $SourceRevision | verified x64 CUDA SM 89 server | $($outputInfo.Length) bytes | $outputHash"
+            Write-Output "REUSE | stable-diffusion.cpp $SourceRevision | verified x64 CUDA SM $cudaArchitectureLabel server | $($outputInfo.Length) bytes | $outputHash"
             exit 0
         }
     } catch {
@@ -131,7 +189,7 @@ $cmakeArgs = @(
     '-S', $sourceRoot, '-B', $buildRoot, '-G', 'Visual Studio 17 2022', '-A', 'x64', '-T', 'host=x64',
     '-DSD_BUILD_EXAMPLES=ON', '-DSD_CUDA=ON', '-DSD_SERVER_BUILD_FRONTEND=OFF',
     '-DSD_WEBP=ON', '-DSD_WEBM=ON',
-    '-DCMAKE_CUDA_ARCHITECTURES=89', "-DCMAKE_CUDA_COMPILER=$($nvcc.Source)", "-DCUDAToolkit_ROOT=$cudaRoot",
+    "-DCMAKE_CUDA_ARCHITECTURES=$cudaArchitectureKey", "-DCMAKE_CUDA_COMPILER=$($nvcc.Source)", "-DCUDAToolkit_ROOT=$cudaRoot",
     "-DSD_MSVC_MP_COUNT=$ParallelBuilds", '-DCMAKE_BUILD_TYPE=Release'
 )
 Invoke-Native $cmake.Source $cmakeArgs $sourceRoot
@@ -146,8 +204,8 @@ if ($dumpbin) {
 }
 
 if (Test-Path -LiteralPath $outputExe -PathType Leaf) {
-    $backupRoot = Join-Path $managerRoot 'audit-backups'
-    if (!(Test-Path -LiteralPath $backupRoot -PathType Container)) { throw "Verified backup root is missing: $backupRoot" }
+    $backupRoot = Join-Path $dataRoot 'audit-backups'
+    New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
     $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6)
     $backup = Join-Path $backupRoot ('sd-server-' + $stamp + '.exe')
     if (Test-Path -LiteralPath $backup) { throw "Backup already exists: $backup" }
@@ -169,10 +227,10 @@ else { [IO.File]::Move($tempExe,$outputExe) }
 $info = Get-Item -LiteralPath $outputExe
 $outputHash = Get-FileSha256 $outputExe
 $manifest = [ordered]@{
-    schema = 1
+    schema = 2
     source_revision = $actual
     architecture = 'x64'
-    cuda_architecture = '89'
+    cuda_architectures = @($cudaArchitectures)
     frontend = $false
     size_bytes = $info.Length
     sha256 = $outputHash
@@ -180,8 +238,8 @@ $manifest = [ordered]@{
 $manifestTemp = Join-Path $outputRoot ('sd-server-build-' + [guid]::NewGuid().ToString('N') + '.tmp')
 [IO.File]::WriteAllText($manifestTemp, ($manifest | ConvertTo-Json -Depth 4) + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
-    $backupRoot = Join-Path $managerRoot 'audit-backups'
-    if (!(Test-Path -LiteralPath $backupRoot -PathType Container)) { throw "Verified backup root is missing: $backupRoot" }
+    $backupRoot = Join-Path $dataRoot 'audit-backups'
+    New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
     $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6)
     $backup = Join-Path $backupRoot ('sd-server-manifest-' + $stamp + '.json')
     if (Test-Path -LiteralPath $backup) { throw "Backup already exists: $backup" }
@@ -193,4 +251,4 @@ if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
 } else {
     [IO.File]::Move($manifestTemp,$manifestPath)
 }
-Write-Output "stable-diffusion.cpp $actual | CUDA SM 89 | frontend OFF | $($info.Length) bytes | $outputHash"
+Write-Output "stable-diffusion.cpp $actual | CUDA SM $cudaArchitectureLabel | frontend OFF | $($info.Length) bytes | $outputHash"

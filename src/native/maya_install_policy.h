@@ -33,6 +33,39 @@ inline std::filesystem::path NativeMayaManagerDirectory(const std::filesystem::p
     return NativeMayaManagerDirectory(root, currentExists, legacyExists);
 }
 
+inline std::filesystem::path NativeMayaUserDataDirectory(const std::filesystem::path &managerDirectory)
+{
+    return managerDirectory / L"UserData";
+}
+
+inline std::filesystem::path NativeMayaManagedEngineDirectory(const std::filesystem::path &managerDirectory)
+{
+    return NativeMayaUserDataDirectory(managerDirectory) / L"MayaEngine";
+}
+
+inline bool NativeMayaEngineRootHasManagedLayout(const std::filesystem::path &engineRoot)
+{
+    auto engineName = engineRoot.filename().wstring();
+    auto dataName = engineRoot.parent_path().filename().wstring();
+    std::transform(engineName.begin(), engineName.end(), engineName.begin(), [](wchar_t ch) { return std::towlower(ch); });
+    std::transform(dataName.begin(), dataName.end(), dataName.begin(), [](wchar_t ch) { return std::towlower(ch); });
+    return engineName == L"mayaengine" && dataName == L"userdata" &&
+           NativeMayaManagerDirectoryName(engineRoot.parent_path().parent_path());
+}
+
+inline std::filesystem::path NativeMayaInstallContainerRoot(const std::filesystem::path &engineOrContainerRoot)
+{
+    if (!NativeMayaEngineRootHasManagedLayout(engineOrContainerRoot)) return engineOrContainerRoot;
+    return engineOrContainerRoot.parent_path().parent_path().parent_path();
+}
+
+inline std::filesystem::path NativeMayaEngineRootForInstall(const std::filesystem::path &root,
+                                                             bool underProgramFiles)
+{
+    if (NativeMayaEngineRootHasManagedLayout(root)) return root;
+    return underProgramFiles ? NativeMayaManagedEngineDirectory(NativeMayaManagerDirectory(root)) : root;
+}
+
 inline std::filesystem::path NativeMayaInstallTargetFromParent(const std::filesystem::path &selected)
 {
     const auto normalized = selected.lexically_normal();

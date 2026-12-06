@@ -1,6 +1,7 @@
 param(
     [string]$VcVars64Path = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat',
     [string]$OutputRoot = '',
+    [string]$DataRoot = '',
     [switch]$CandidateOnly
 )
 
@@ -18,11 +19,33 @@ function Get-Sha256Hex([string]$Path) {
 
 $brokerRoot = $PSScriptRoot
 $managerRoot = Split-Path -Parent $brokerRoot
-$buildsRoot = [IO.Path]::GetFullPath((Join-Path $managerRoot 'builds')).TrimEnd([IO.Path]::DirectorySeparatorChar)
+$managerRoot = [IO.Path]::GetFullPath($managerRoot)
+function Test-SameOrUnderRoot([string]$Path, [string]$Root) {
+    $trimChars = [char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $candidate = [IO.Path]::GetFullPath($Path).TrimEnd($trimChars)
+    $prefix = [IO.Path]::GetFullPath($Root).TrimEnd($trimChars)
+    $comparison = [StringComparison]::OrdinalIgnoreCase
+    return $candidate.Equals($prefix, $comparison) -or $candidate.StartsWith($prefix + [IO.Path]::DirectorySeparatorChar, $comparison)
+}
+$programFiles = [Environment]::GetFolderPath('ProgramFiles')
+$programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
+$protectedInstall = ($programFiles -and (Test-SameOrUnderRoot $managerRoot $programFiles)) -or
+    ($programFilesX86 -and (Test-SameOrUnderRoot $managerRoot $programFilesX86))
+$expectedDataRoot = if ($protectedInstall) {
+    Join-Path $managerRoot 'UserData'
+} else {
+    $managerRoot
+}
+if ([string]::IsNullOrWhiteSpace($expectedDataRoot)) { throw 'Windows did not provide a valid Maya Broker data folder.' }
+$dataRoot = if ([string]::IsNullOrWhiteSpace($DataRoot)) { $expectedDataRoot } else { [IO.Path]::GetFullPath($DataRoot) }
+if (-not $dataRoot.Equals([IO.Path]::GetFullPath($expectedDataRoot), [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Broker data output must use the installation's approved writable root: $expectedDataRoot"
+}
+$buildsRoot = [IO.Path]::GetFullPath((Join-Path $dataRoot 'builds')).TrimEnd([IO.Path]::DirectorySeparatorChar)
 $buildRoot = if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     Join-Path $buildsRoot 'Broker'
 } else {
-    $requestedRoot = if ([IO.Path]::IsPathRooted($OutputRoot)) { $OutputRoot } else { Join-Path $managerRoot $OutputRoot }
+    $requestedRoot = if ([IO.Path]::IsPathRooted($OutputRoot)) { $OutputRoot } else { Join-Path $dataRoot $OutputRoot }
     [IO.Path]::GetFullPath($requestedRoot)
 }
 $buildRoot = [IO.Path]::GetFullPath($buildRoot)
@@ -44,8 +67,8 @@ if (!(Test-Path -LiteralPath (Join-Path $managerRoot 'src\third_party\nlohmann\j
 New-Item -ItemType Directory -Path $objectRoot -Force | Out-Null
 $backup = $null
 if (!$CandidateOnly -and (Test-Path -LiteralPath $executable -PathType Leaf)) {
-    $backupRoot = Join-Path $managerRoot 'audit-backups'
-    if (!(Test-Path -LiteralPath $backupRoot -PathType Container)) { throw "Backup root is missing: $backupRoot" }
+    $backupRoot = Join-Path $dataRoot 'audit-backups'
+    New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
     $backup = Join-Path $backupRoot ('MayaBroker-build-' + $stamp + '.exe')
     if (Test-Path -LiteralPath $backup) { throw "Backup already exists: $backup" }
     [IO.File]::Copy($executable, $backup, $false)
@@ -67,7 +90,7 @@ cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /
 if errorlevel 1 exit /b 1
 dumpbin /headers "$executable" | findstr /c:"8664 machine (x64)" >nul
 if errorlevel 1 (echo MayaBroker.exe is not x64.& exit /b 1)
-dumpbin /dependents "$executable" | findstr /i /c:"WebView2" /c:"msedgewebview2" /c:"chrome" /c:"cef" /c:"mshtml" /c:"ieframe" /c:"shdocvw" /c:"ieproxy" >nul
+dumpbin /dependents "$executable" | findstr /i /r /c:"^[ ]*WebView2.*[.]dll$" /c:"^[ ]*msedgewebview2.*[.]dll$" /c:"^[ ]*chrome.*[.]dll$" /c:"^[ ]*libcef.*[.]dll$" /c:"^[ ]*cef.*[.]dll$" /c:"^[ ]*mshtml.*[.]dll$" /c:"^[ ]*ieframe.*[.]dll$" /c:"^[ ]*shdocvw.*[.]dll$" /c:"^[ ]*ieproxy.*[.]dll$" >nul
 if not errorlevel 1 (echo MayaBroker.exe imports a browser runtime.& exit /b 1)
 echo PE checks passed: x64 native executable, no browser-runtime imports.
 "@

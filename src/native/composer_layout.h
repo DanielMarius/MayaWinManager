@@ -17,10 +17,10 @@ inline NativeChatColumnLayout NativeChatColumnFor(int bodyLeft, int bodyWidth, i
     return {bodyLeft + leftInset + (availableWidth - width) / 2, width};
 }
 
-inline int NativeComposerHeight(int lines, bool multiline, bool hasAttachments, int lineHeight, int availableHeight) noexcept
+inline int NativeComposerHeight(int lines, bool multiline, int lineHeight, int availableHeight) noexcept
 {
-    const bool expanded = multiline || hasAttachments || lines > 1;
+    const bool expanded = multiline || lines > 1;
     const int limit = std::max(42, availableHeight * 2 / 5);
-    const int wanted = expanded ? std::max(82, std::max(1, lines) * std::max(16, lineHeight) + 20) : 42;
+    const int wanted = expanded ? std::max(58, std::max(1, lines) * std::max(16, lineHeight) + 20) : 42;
     return std::min(wanted, limit);
 }

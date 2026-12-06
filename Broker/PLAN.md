@@ -11,12 +11,15 @@
 - Manager Chat Escape did not stop the earlier 100-step request, which completed and created an artifact. Live cancellation through the native MCP stdio bridge is now accepted: a real 1024×1024, 100-step SD 1.5 job returned MCP error `-32800`; Broker returned to `ready`, Maya reloaded the same model, busy/queued were false/zero, the media server exited, and the gallery stayed at three artifacts. Re-run with `Broker\tests\live_media_cancel_acceptance.ps1 -RunLiveMediaTest`. This proves the live Broker cancellation/restoration path, but not Manager Chat Escape behavior.
 ## Progress since that snapshot — 2026-12-05
 
+- HF credential redirect handling now uses an explicit exact-origin forwarding policy: the bearer token is retained only when both the current and next host are exactly huggingface.co; a redirect to CDN/storage or a lookalike host drops it. The offline account-policy smoke test covers same-origin, case-insensitive origin, tokenless, CDN, spoofed-host, and return-to-origin cases. All 10 offline Broker smoke targets pass, and an isolated x64 candidate build passed PE/browser-runtime checks. This validates credential routing, not a full private/gated model-weight transfer.
+
 - The native Broker follows authenticated Hugging Face model-API redirects only when they remain on HTTPS `huggingface.co` and under `/api/models/`. Other origins, insecure redirects, unrelated API paths, and fragments are rejected. This fixes authenticated tree requests that previously failed before redirect validation.
 - Using the existing `daniel-hf` Windows Credential Manager entry, the native CLI listed 275 repositories and retrieved a 36-file tree at a pinned commit. It then downloaded only the 806-byte `tokenizer/tokenizer_config.json` from a Stable Diffusion 1.5 repository as a transfer check; no model weights were downloaded or loaded. The file matched the Hub's Git SHA-1 integrity metadata, the manifest contains no token field, and the CLI reported `token_exposed:false`.
 - All 10 offline Broker smoke targets passed. The run exposed a stale Program Files path assertion and an MSVC CRT assertion that the runner had mistaken for success; the expected default is now `Program Files\Maya`, and the runner now fails if assertion text appears even when a test process returns zero.
 - The Manager/Worker fresh-install preflight now adds a read-only CPU, RAM, install-volume free-space, and Windows display-adapter summary. Its x64 candidate build passed PE checks; this report has not yet been exercised in the live Manager UI.
 - An isolated Worker fixture now exercises the fresh-install preflight response: it reports CPU, RAM, install-volume space, and display-adapter names, then accepts a synthetic Maya `--check` successfully. This confirms Worker response integration only; the fixture is not Maya, so a real Maya install/check and live Manager UI remain unverified.
 - No Maya engine, Broker service, media backend, or model/media workload was started, stopped, or changed during these checks. Live Broker handoff/media acceptance remains subject to Daniel's active-work gate.
+- Program Files Broker output now resolves to `MayaWinManager\UserData` for native build products, runtime MCP profiles, Hugging Face media assets, gallery artifacts, logs and backups. Developer/custom writable installs keep the existing repository-root layout. This is a path-routing change only; it has not been exercised against a live Program Files install.
 
 ## Goal
 
@@ -64,6 +67,8 @@ Add an opt-in, native x64 C/C++ Broker to Maya Win-Manager. Normal Maya startup,
 - Add image attachment/vision handoff affordances for agents without changing Maya's browser app.
 
 ### Phase 5 — checks and acceptance (runtime tests in progress)
+
+- Offline stop-failure handling now keeps the Broker service and ownership lock when its private Maya process cannot be verified stopped. Win-Manager surfaces that active failure and allows a safe stop retry; live failure injection and runtime restoration remain untested.
 
 - Additional offline verification on 2026-12-01: the HF asset-role/extension policy smoke test joined the existing suite; all six offline Broker smoke targets passed. The current Broker source compiled to an isolated x64 executable, passed the no-browser-import check, and returned version `0.0.1` (`Broker/build/asset-policy-smokes-20261201-000923-053-75edf7`). The current Manager source also compiled and passed x64/no-browser-import checks in an isolated output directory (`Broker/build/verify-manager-3display-20261201-021701-997-2dff36`). Production binaries and the live Manager were not replaced or restarted.
 - Offline verification on 2026-12-01: the current Win-Manager native source and Manager Worker compiled to isolated x64 executables; the Broker source compiled to an isolated x64 executable, passed the no-browser-import check, and returned version `0.0.1`. All five Broker smoke-test targets passed from current source (the HTTP smoke target ran twice, both using and stopping their own ephemeral loopback listeners). The HF download UI explains digest versus size-only validation and reports the method returned by the downloader. The Manager clears the password edit control on submission; the Worker now wipes token buffers on both success and exception paths. Outputs are retained under `Broker/build/offline-smoke-20261130-235543-355-88e878` and `Broker/build/verify-MayaNative-20261130-235145-520-693dc3.exe`; production executables were not replaced. This does not verify authenticated Hub downloads, live media cancellation, video, memory release, or all-page display rendering.
@@ -1490,7 +1495,23 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 
 - Program Files is protected. A non-elevated Manager cannot freely create/update its own engine files there; the installer must provision narrowly scoped write permissions or route only install/update operations through a verified elevated helper while keeping the Manager UI non-elevated.
 - NVIDIA driver and some compiler/toolkit installations are machine-wide/vendor-managed. Payload/cache placement can stay under Maya root, but a universal promise that every dependency's actual installation stays there is not technically reliable.
+
+### Program Files ACL audit - 2026-12-05
+
+- [x] Read-only review found `MayaBootstrapProvisionRoot` grants the current user `FILE_ALL_ACCESS` with object and container inheritance on the entire Maya root before copying upstream Maya and the Manager package. This violates the least-privilege acceptance requirement and makes the nested Manager/Worker payload user-writable too; treat the current ACL behavior as unfinished.
+- [x] Upstream startup/write paths were checked against Project Maya's [`START-MAYA.bat`](https://github.com/mw00/project-maya/blob/main/START-MAYA.bat), [`maya.py`](https://github.com/mw00/project-maya/blob/main/maya.py), and [`setup.py`](https://github.com/mw00/project-maya/blob/main/setup.py): `.venv`, `build`, `build-vision`, `third_party`, `models` (Win-Manager passes `<MayaRoot>\models`), root-level model configs and `run-maya-*` launchers, and setup/build logs are mutable. Strata's separate settings file lives under `%APPDATA%\Strata\settings.json`.
+- [x] Fresh Program Files installs now place the mutable Maya checkout, `.venv`, profiles, model files, builds, and runtime data under `MayaWinManager\UserData\MayaEngine`; Maya source updates and profile writes stay within that writable engine tree. Custom writable installs retain their selected root.
+- [x] The one-time elevated Worker helper validates the installed Manager folder and rejects reparse-point paths. It grants the original requesting user's read/write/execute/delete rights only on `MayaWinManager\UserData`; it does not grant `FILE_ALL_ACCESS` to the Maya root or make Manager/Worker binaries user-writable. Both Program Files locations are recognized.
+- [x] Offline path/permission assertions cover the managed engine layout, Program Files roots, and an ACL mask that excludes `FILE_ALL_ACCESS` and `WRITE_DAC`. The v0.0.5 Manager/Worker and Broker candidates build as x64; all three Manager regression fixtures and all 11 offline Broker smoke targets pass.
+- [ ] A live Program Files install and Maya setup/update remain unverified. No Maya engine, Broker service, model, or media backend was started for this check; live tests remain gated on Daniel's confirmation that Drakula's Malkah API task is finished.
+- No ACL, install, Maya launch, or Broker/model test was changed or run during this audit.
 - Maya upstream release names, model catalog and supported quant metadata must be rechecked when implementing; examples in the request are not assumed to be current offerings.
+
+### v0.0.4 and Actions status - 2026-12-05
+
+- [x] The signed v0.0.4 tag is present on `main`; its workflow path-filters code/build/installer/version/license changes, so documentation-only commits do not start a build.
+- [ ] The v0.0.4 workflow on `main` still packages ZIP/installer artifacts on each matching push. The tag/manual-only packaging gate is currently only in the uncommitted `dev` worktree; promote it after the v0.0.5 development branch is ready for release.
+- [ ] GitHub has no published Release for tag `v0.0.4` (the read-only release lookup returned 404). The previous automatic review rejected release-asset publication; that write was not retried through another route. CI artifacts remain separate from a public Release.
 
 ### SignPath free OSS readiness findings — research only
 
@@ -1501,3 +1522,85 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [ ] Tighten GitHub Actions for source-to-binary origin verification: pin third-party Actions by immutable commit, pin installer/toolchain inputs where possible, avoid unverified caches, and keep every build/release script reviewable in GitHub. Hosted GitHub runners and artifact upload are already in use.
 - [ ] Confirm how SignPath treats the statically linked MSVC runtime and document the prior Defender ML false positive before applying. Signing may improve publisher identity but cannot be promised to silence SmartScreen or Defender.
 - [x] No SignPath application or signing request has been submitted. Acceptance remains SignPath Foundation's decision; the Foundation certificate would name SignPath Foundation as publisher, not DanielMarius.
+
+### Authenticated Hugging Face account read check - 2026-12-05
+
+- [x] Built an isolated x64 Broker candidate from the current `dev` worktree at `builds/validation/auth-repo-read-latest-20261205/candidate-20261205-085623-680-f18d1e/MayaBroker.exe` (SHA-256 `9F955F8F05C6ED4E70EF5E2FD38EA5F5BBF460972EA72F94907158511C93E52A`); architecture/browser-runtime checks passed. Its authenticated Hugging Face repository-list request succeeded with exit code 0 and `token_exposed: false`. Repository names and token contents were not printed or persisted.
+- [x] Using the same current-source candidate and saved HF credential, downloaded a 111-byte tokenizer JSON from a public test repository into an isolated `builds/validation/.../WinManager/Broker/assets` sandbox. The Broker pinned the commit and verified the content with Git SHA-1; no token or repository/path name was printed. The artifact remains in the isolated build sandbox.
+- [ ] Private/gated repository access remains unverified; no model weights were loaded and no Maya engine, model inference, or media generation was started.
+
+### Hugging Face visibility follow-up — 2026-12-05
+
+- [x] Rechecked the saved `daniel-hf` account using the isolated current-source Broker candidate. The authenticated listing returned 275 repositories, each with a visibility field; all 275 were marked public. The command emitted only aggregate counts, did not print or persist repository names or token values, and returned `token_exposed: false`.
+- [ ] This account listing provides no private repository to use for a private-transfer check. Repository visibility does not establish whether a public repository is gated or whether the account has accepted its terms, so gated-repository access remains unverified. No model/media weights were downloaded or loaded.
+
+### Manager Chat Escape priority fix — 2026-12-05
+
+- [x] Escape now stops an active chat before clearing a stale, unfocused sidebar search query. A focused search still clears first, and edit cancellation keeps its existing priority.
+- [x] All three native offline regression fixtures passed after the change; no Maya or Broker process was started or stopped.
+- [x] An isolated x64 v0.0.5 Manager/Worker candidate built at `builds/validation/winmanager-chat-escape/.build-20261205-114935-783-7901dd`; PE/browser-import checks and version resources passed. Both binaries are unsigned and were not launched or installed. SHA-256: `MayaNative.exe` `6C71D111C14297F96B3C96C34658F8EBFBC65D15797A9F336380E3C71BD5811F`; `MayaManagerWorker.exe` `6991D45D8DAA616809A5C9DDAFBB512DA4060960CE872A38FDD5496025974C3B`.
+- [ ] Live Manager Escape-to-media cancellation remains unverified and is gated until Daniel confirms the active Drakula/Malkah workload is finished.
+
+### v0.0.5 update routing and workflow triggers — 2026-12-05
+
+- [x] GitHub Actions already uses `push.paths` for source, build scripts, installer, release version, license, and workflow changes; documentation-only edits do not start a build. No Actions run was started for this continuation.
+- [x] Maya source archive installs now have a Manager update route when the upstream API reports that the install is not a Git checkout. Preflight checks both source archives against the installed and GitHub release versions, checks update path conflicts, and reports the staged file count.
+- [x] Archive updates back up each replaced/removed source file byte-for-byte, use atomic file replacement, preserve profiles/models/build/runtime data and locally edited source, and refuse collisions. Maya's prior stopped state remains stopped; an online update follows the existing stop, update, restart, and health-check route.
+- [x] Offline regression coverage checks archive staging lookup, changed/added/obsolete source files, exact backups, profile/model/custom-file preservation, conflict rejection, and stopped-state status text. All three native regression fixtures pass; an x64 v0.0.5 candidate build passed PE and browser-runtime checks.
+- [ ] Live Maya/API/Broker update verification remains gated until Daniel confirms the active Drakula/Malkah work is finished. No Maya service, model, or Broker was started, stopped, or updated.
+- [x] Maya source archives now stage under the Manager writable data root's `builds\install-staging` directory; byte-for-byte update backups use a sibling `builds\update-backups` directory. Program Files installs keep both under `MayaWinManager\UserData`; developer installs keep them under the repo's ignored `builds` directory. Existing `%LOCALAPPDATA%` staging data is not moved or deleted.
+
+### Program Files Broker gallery path alignment - 2026-12-05
+
+- [x] Native Manager Chat artifact links and gallery preview/open/attach now resolve through the same Broker writable-data-root helper. Program Files installs use `MayaWinManager\UserData`; developer/custom writable installs keep the existing layout.
+- [x] Extended the offline path smoke to verify Program Files and developer gallery paths and reject traversal, nested, and drive-qualified filenames.
+- [x] Rebuilt the v0.0.5 x64 Manager/Worker and native Broker candidates; PE checks passed for x64 and no browser-runtime imports. Broker candidate SHA-256: `45030E8DCB02D5DF9AAAEF50FD4196028E46FC9691E5C8C2469F1FCAD1268A36`. All 11 Broker offline smoke targets and all 3 native Manager regression fixtures passed.
+- [ ] This validates the path policy and compiled callers only. No Program Files install, Maya/Broker lifecycle, model load, or media generation was exercised; live acceptance remains gated on Daniel confirming Drakula's active Malkah API task is finished.
+
+### Broker gallery parent reparse protection - 2026-12-05
+
+- [x] Media artifact save and listing now inspect the Maya data root, `Broker`, and `gallery` directories in order, and reject reparse points or non-directory path components. Gallery directories are created one component at a time.
+- [x] The offline gallery fixture creates a directory junction in `Broker` and verifies both save and list fail closed before following it. The x64 Broker candidate passed PE/browser-runtime checks; all 11 offline Broker smoke targets passed.
+- [ ] This is offline path-policy validation only. No live Maya API, media generation, Manager GUI, or model workload was exercised; those checks remain gated on Daniel confirming the active Drakula/Malkah task is finished.
+
+### Broker runtime data path reparse protection - 2026-12-05
+
+- [x] Added one checked directory helper for fixed Broker data paths. It verifies the configured data root and each child is an ordinary directory, creates one child at a time, and rejects reparse points, missing parents, files, and traversal components.
+- [x] Runtime profile/MCP configuration, runtime-profile backups, Broker assets/gallery, logs, and media startup now use the checked path helper. HF downloads keep their existing per-component checks; gallery files retain their separate save/list guards.
+- [x] Extended the offline junction fixture to verify Broker refuses a junction parent and can create a valid nested directory. All 11 Broker offline smoke targets passed with synthetic fixtures; the native x64 Broker candidate build passed PE checks and contains no browser runtime imports.
+- [ ] Offline validation only. The Broker was not launched against Maya, and no model/media workload ran; live acceptance remains gated on Daniel confirming the active Drakula/Malkah task is finished.
+
+### Maya MCP image handoff boundary - 2026-12-05
+
+- [x] Reviewed the local Project Maya MCP path: `run_with_mcp` adds tool output back as a plain-text `role=tool` message, and the MCP adapter renders image/audio blocks as text placeholders. Broker cannot make the active MCP continuation inspect generated image pixels through the current upstream contract.
+- [x] The supported user path remains gallery preview or attach-to-Chat; a later vision-enabled Chat request can receive the artifact through the normal image input path. No Project Maya source was modified.
+- [ ] Do not claim automatic agent-side vision from Broker media results until Maya exposes an image-aware MCP result path or equivalent upstream handoff. Live vision verification remains gated on Daniel confirming the active Drakula/Malkah task is finished.
+
+### CUDA media architecture detection - 2026-12-05
+
+- [x] The optional media builder now reads NVIDIA compute capabilities, validates every reported SM against the selected `nvcc --list-gpu-arch` list, and passes the supported architecture set to CMake. Build directories and reusable manifests include the Toolkit version and SM set.
+- [x] `Broker/build-media.ps1 -PreflightOnly` passed on this host: CUDA Toolkit 12.8, NVIDIA SM 89, Visual Studio x64 tools, and 442 GiB free on `C:`. The parser self-check passed. Preflight made no build or runtime changes.
+- [ ] Actual native media-server compilation and media generation remain gated on Daniel confirming Drakula's active Malkah API task is finished; no model, server, or Maya workload was started here.
+
+### Broker data-root ancestor reparse protection — 2026-12-05
+
+- [x] Added `BrokerRequireSafeDirectoryChain` to validate every existing path component from the volume/share root through the configured data root. Runtime directories, Hugging Face download roots, and gallery reads/writes use the same guard.
+- [x] The offline fixtures use a parent junction whose child data-root path is an ordinary directory. They verify runtime directory creation is rejected and gallery save/list refuse access without writing to the junction target. All 11 offline Broker smoke targets passed.
+- [x] The full native x64 Broker candidate compiled and passed PE/browser-runtime checks at `builds/validation/broker-allpath-reparse-build-20261205/candidate-20261205-164242-456-7484f2/MayaBroker.exe`; SHA-256 `F9879BD80FDBE579CAA26EF9C3E637A913FE82512860BBE3C1402C0387ED76AA`.
+- [ ] This remains offline path-policy validation. No live Maya API, Broker handoff, model load, or media generation was exercised; live acceptance remains gated on Daniel confirming Drakula's active Malkah task is finished.
+
+### Gallery artifact read-path reparse protection — 2026-12-05
+
+- [x] Added `BrokerExistingGalleryFile` to resolve a single gallery filename only after validating the full parent directory chain and confirming the target is an existing ordinary file.
+- [x] Native Chat previews and gallery selection, Broker gallery listing, and MCP image attachment now use the validated resolver. Gallery listing skips reparse-point metadata and media files.
+- [x] The offline path fixture accepts a normal file and rejects files reached through child and ancestor junctions. All 11 Broker offline smoke targets passed.
+- [x] An x64 Broker candidate passed PE/browser-runtime checks at `builds/validation/broker-gallery-read-build-20261205/candidate-20261205-165104-990-e38667/MayaBroker.exe`; SHA-256 `7AF8FA1C21AFBF00C1E8389112C6C4B68DFAE489804A539E4825EC2551BBB780`.
+- [x] An x64 Maya Win-Manager/Worker candidate passed PE/browser-runtime checks at `builds/validation/winmanager-gallery-read-20261205/.build-20261205-185137-178-4ff04c`; all three native Manager regression fixtures passed.
+- [ ] Live Chat/gallery UI and MCP image delivery remain unverified. No Maya engine, Broker service, model, or media workload was started; live acceptance remains gated on Daniel confirming Drakula's active Malkah task is finished.
+
+### Media-server stop failure recovery - 2026-12-05
+
+- [x] Static review found that a failed media-server termination left Broker in `failed` with the API gated, but the request-local process handle was discarded and the Manager's stop action was disabled for the media lease.
+- [x] The Broker service now owns the media process handle across requests. A recover-and-stop retry terminates that same Broker-owned process, verifies Maya is idle, restores its previous loaded/unloaded state, and only then releases the API and restores Maya-only operation.
+- [x] Offline smoke assertions cover rejecting stop during an active media lease, permitting retry only for a recoverable media failure with private Maya still owned, and allowing the failed-to-ready transition only for the verified recovery path.
+- [ ] Candidate compilation and offline smoke checks pending. No media server, model, or Maya workload was started; live process-failure injection remains gated until Daniel confirms Drakula's active Malkah API task is finished.

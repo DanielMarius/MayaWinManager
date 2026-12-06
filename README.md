@@ -1,6 +1,6 @@
 # Maya Win-Manager
 
-**Version:** 0.0.4
+**Version:** 0.0.5 (in development)
 
 **Maintainer:** DanielMarius
 
@@ -48,7 +48,7 @@ The build compiles the native Manager and Worker with the static MSVC runtime, e
 
 Pass the -KeepBuildScratch switch to retain compiler diagnostics under `builds/WinManager`. The Worker links Windows URLMon and trust libraries for the optional Comfy Desktop package check and verified installer handoff.
 
-GitHub Actions runs 11 offline Broker smoke checks and three native Manager regression fixtures, then builds the unsigned Windows x64 Manager, Worker, Broker, portable ZIP, and Inno Setup installer. It runs on dev and main only when build, source, installer, version, license, or workflow files change; documentation-only commits do not start a build. Hosted outputs are workflow artifacts, not commits or automatic GitHub Releases. Generated builds/ci/ files stay on the hosted runner and are not committed to either source branch. The installer defaults to %ProgramFiles%\Maya\MayaWinManager and starts the Manager with the original user's non-elevated credentials. Artifacts are unsigned for Authenticode; no signing key or certificate is stored in CI.
+GitHub Actions runs 11 offline Broker smoke checks and three native Manager regression fixtures, then builds the unsigned Windows x64 Manager, Worker, Broker, portable ZIP, and Inno Setup installer. Build and offline checks run on relevant code/build/installer/version/license/workflow changes; documentation-only commits do not start a build. ZIP/installer packaging runs only on `v*` tags or an explicit manual workflow request. Hosted outputs are workflow artifacts, not commits or automatic GitHub Releases. Generated `builds/ci/` files stay on the hosted runner and are not committed to either source branch. The installer defaults to %ProgramFiles%\Maya\MayaWinManager and starts the Manager with the original user's non-elevated credentials. Artifacts are unsigned for Authenticode; no signing key or certificate is stored in CI.
 
 The one vendored build dependency is nlohmann/json 3.12.0, included under src/third_party/nlohmann with its MIT license. The executables use Windows system libraries; they do not bundle Python, model weights, CUDA, a browser, or third-party DLLs.
 
@@ -62,6 +62,16 @@ The one vendored build dependency is nlohmann/json 3.12.0, included under src/th
 - A companion Worker for Maya engine operations and optional package installation.
 
 Maya's own web app and its engine implementation remain in the Project Maya repository. Manager source and binaries are maintained separately here.
+
+## Maya + Broker mode
+
+Maya-only remains the default. Start uses Project Maya's normal runtime unless you select Maya + Broker. To opt in, open the Broker page, run its preflight, then enable Broker. The Broker starts a private Maya session and keeps the configured API address available while routing Maya requests to its private loopback endpoint.
+
+Maya receives `media_catalog` and `media_generation` through its own MCP support. Before a catalog or media job, Broker checks that Maya is idle. It unloads a loaded model when needed, uses the native `stable-diffusion.cpp` backend with compatible installed model files, saves generated output in the gallery, and restores Maya's prior model-loaded state and selected profile. It does not move or delete existing Maya models. A `.safetensors` extension alone does not make a file compatible with a media recipe.
+
+Hugging Face accounts are stored through Windows Credential Manager. Browse repositories and choose compatible files to download; tokens are not written to repository configuration or logs, and are not forwarded to CDN/storage redirect hosts. Local safetensors and other Maya model files remain in place.
+
+The Broker does not save Maya's active in-memory KV cache. Its private Maya profile enables `MAYA_DS4_SLOT_KEEP=1`, which may restore matching DeepSeek conversation slots from disk after a reload. Maya's built-in MCP loop retains the current transcript and continues after the tool result, but the model may need to rebuild its KV state. Direct API clients must keep and replay their own message history. Generated images and videos appear in the gallery; attach an image to Chat when you want Maya's vision input to inspect it, because the current MCP adapter returns media links as text rather than image pixels.
 
 ## Local data and network behavior
 

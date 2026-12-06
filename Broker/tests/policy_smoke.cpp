@@ -1,4 +1,5 @@
 #include "../src/broker_policy.h"
+#include "../src/broker_stop_policy.h"
 #include "../src/media_tool.h"
 #include <iostream>
 #include <stdexcept>
@@ -22,10 +23,30 @@ int main() {
     using maya_broker::MediaShouldOffloadWeightsToCpu;
     using maya_broker::DeepSeekSlotRetentionEnabled;
     using maya_broker::BrokerProfileWithSlotRetention;
+    using ::BrokerStopRequestAllowed;
+    using ::BrokerStopRequestCanProceed;
+    using ::BrokerStopShouldContinueWaiting;
 
     Require(DeepSeekSlotRetentionEnabled("1"), "DeepSeek disk-slot retention was not recognized as enabled.");
     Require(!DeepSeekSlotRetentionEnabled("0"), "A disabled DeepSeek disk-slot setting was treated as enabled.");
     Require(!DeepSeekSlotRetentionEnabled("true"), "A non-canonical DeepSeek disk-slot value was treated as enabled.");
+    Require(BrokerStopRequestAllowed("ready", false), "A ready Broker refused an explicit stop request.");
+    Require(BrokerStopRequestAllowed("failed", true), "A Broker retaining its private Maya runtime refused stop retry.");
+    Require(!BrokerStopRequestAllowed("failed", false), "A failed Broker without private Maya accepted a stop retry.");
+    Require(!BrokerStopRequestCanProceed("ready", true, true, true),
+            "Broker allowed stop to interrupt an active media job even with recovery state present.");
+    Require(!BrokerStopRequestCanProceed("failed", true, true, false),
+            "Broker allowed shutdown during an unowned/unrecoverable media lease.");
+    Require(BrokerStopRequestCanProceed("failed", true, true, true),
+            "Broker refused a shutdown request that can recover its owned media process.");
+    Require(!BrokerStopRequestCanProceed("failed", false, true, true),
+            "Broker allowed media recovery without owning the private Maya runtime.");
+    Require(CanTransition(State::failed, State::ready),
+            "Broker could not return to ready after verified media recovery.");
+    Require(BrokerStopShouldContinueWaiting(false, false, true), "A pending Broker handoff was treated as cancelled.");
+    Require(!BrokerStopShouldContinueWaiting(false, false, false), "A cancelled Broker handoff kept the Manager waiting.");
+    Require(BrokerStopShouldContinueWaiting(true, false, false), "The Manager stopped waiting before the Broker ownership lock was released.");
+    Require(!BrokerStopShouldContinueWaiting(true, true, false), "A completed Broker stop kept the Manager waiting.");
     Require(!DeepSeekSlotRetentionEnabled(""), "An unset DeepSeek disk-slot value was treated as enabled.");
 
     Json selectedProfile{{"name", "selected"}, {"env", {{"MAYA_DS4_SLOT_KEEP", "0"}, {"OTHER_SETTING", "preserve"}}}};

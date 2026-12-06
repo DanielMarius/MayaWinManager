@@ -6,6 +6,7 @@
 #include "status_card.h"
 #include "support_link.h"
 #include "../config.h"
+#include "../maya_bootstrap.h"
 #include "chat_metadata.h"
 #include "chat_reasoning_control.h"
 #include "chat_menu_policy.h"
@@ -159,6 +160,106 @@ template <class Fn> void MustThrow(Fn fn, const char *part)
 
 int main()
 {
+    std::array<wchar_t, MAX_PATH> windowsDirectory{};
+    const UINT windowsLength = GetWindowsDirectoryW(windowsDirectory.data(), static_cast<UINT>(windowsDirectory.size()));
+    assert(windowsLength > 0 && windowsLength < windowsDirectory.size());
+    const std::filesystem::path windowsRootPath(windowsDirectory.data());
+    assert(MayaBootstrapPathHasNoReparsePoints(windowsRootPath));
+    const auto windowsKernel = windowsRootPath / L"System32" / L"kernel32.dll";
+    assert(GetFileAttributesW(windowsKernel.c_str()) != INVALID_FILE_ATTRIBUTES);
+    assert(!MayaBootstrapPathHasNoReparsePoints(windowsKernel));
+    const std::array<std::filesystem::path, 2> compatibilityPoints = {
+        windowsRootPath.root_path() / L"Documents and Settings",
+        windowsRootPath.root_path() / L"Users" / L"All Users"};
+    bool reparsePointChecked = false;
+    for (const auto &candidate : compatibilityPoints)
+    {
+        const DWORD attributes = GetFileAttributesW(candidate.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        {
+            assert(!MayaBootstrapPathHasNoReparsePoints(candidate));
+            reparsePointChecked = true;
+            break;
+        }
+    }
+    assert(reparsePointChecked && "Windows compatibility junctions must be rejected for elevated paths.");
+    assert(MayaBootstrapPreserveUpdatePath(std::filesystem::path(L"maya-ds4.json")));
+    assert(MayaBootstrapPreserveUpdatePath(std::filesystem::path(L"models\\weights.safetensors")));
+    assert(MayaBootstrapPreserveUpdatePath(std::filesystem::path(L"WinManager\\MayaNative.exe")));
+    assert(!MayaBootstrapPreserveUpdatePath(std::filesystem::path(L"maya.py")));
+
+    std::array<wchar_t, 32768> tempDirectory{};
+    const DWORD tempLength = GetEnvironmentVariableW(L"TEMP", tempDirectory.data(), static_cast<DWORD>(tempDirectory.size()));
+    assert(tempLength > 0 && tempLength < tempDirectory.size());
+    const auto archiveFixture = std::filesystem::path(tempDirectory.data()) /
+        (L"maya-archive-update-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
+    const auto managerDataRoot = archiveFixture / L"Maya Win-Manager" / L"UserData";
+    assert(MayaBootstrapStagingRoot(managerDataRoot) == managerDataRoot / L"builds" / L"install-staging");
+    const auto installed = archiveFixture / L"installed";
+    const auto oldRelease = archiveFixture / L"old-release";
+    const auto newRelease = archiveFixture / L"new-release";
+    const auto backup = archiveFixture / L"verified-backup";
+    std::filesystem::create_directories(installed / L"models");
+    std::filesystem::create_directories(oldRelease);
+    std::filesystem::create_directories(newRelease);
+    auto writeFixture = [](const std::filesystem::path &path, const std::string &contents)
+    {
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream output(path, std::ios::binary);
+        if (!output || !(output.write(contents.data(), static_cast<std::streamsize>(contents.size()))))
+            throw std::runtime_error("Could not write an isolated archive-update fixture.");
+    };
+    auto readFixture = [](const std::filesystem::path &path)
+    {
+        std::ifstream input(path, std::ios::binary);
+        std::string contents;
+        if (!input || !std::getline(input, contents)) throw std::runtime_error("Could not read an isolated archive-update fixture.");
+        return contents;
+    };
+    const auto stagedCache = MayaBootstrapStagingRoot(managerDataRoot) / L"v1.1.50";
+    const auto extractedSource = stagedCache / L"extract-1" / L"project-maya-v1.1.50";
+    writeFixture(extractedSource / L"maya.py", "entry point\n");
+    writeFixture(extractedSource / L"START-MAYA.bat", "launcher\n");
+    assert(MayaBootstrapFindSource(stagedCache) == extractedSource);
+    writeFixture(oldRelease / L"VERSION", "1.1.50\n");
+    writeFixture(oldRelease / L"server.py", "old upstream source\n");
+    writeFixture(oldRelease / L"obsolete.py", "old upstream file\n");
+    writeFixture(newRelease / L"VERSION", "1.1.51\n");
+    writeFixture(newRelease / L"server.py", "new upstream source\n");
+    writeFixture(newRelease / L"added.py", "new upstream file\n");
+    writeFixture(installed / L"VERSION", "1.1.50\n");
+    writeFixture(installed / L"server.py", "old upstream source\n");
+    writeFixture(installed / L"obsolete.py", "old upstream file\n");
+    writeFixture(installed / L"custom.py", "user customization\n");
+    writeFixture(installed / L"maya-ds4.json", "user profile\n");
+    writeFixture(installed / L"models" / L"weights.safetensors", "user model marker\n");
+    writeFixture(installed / L"custom-server.py", "user edited upstream source\n");
+    writeFixture(oldRelease / L"custom-server.py", "upstream source\n");
+    writeFixture(newRelease / L"custom-server.py", "updated upstream source\n");
+    const auto dryRun = MayaBootstrapApplyArchiveUpdate(installed, oldRelease, newRelease, backup, true);
+    assert(dryRun.filesToChange == 4 && dryRun.localFilesPreserved == 1);
+    assert(MayaBootstrapFileIdentical(installed / L"VERSION", oldRelease / L"VERSION"));
+    assert(std::filesystem::exists(installed / L"obsolete.py") && !std::filesystem::exists(backup));
+    const auto appliedArchive = MayaBootstrapApplyArchiveUpdate(installed, oldRelease, newRelease, backup);
+    assert(appliedArchive.filesChanged == 4 && appliedArchive.filesBackedUp == 3 && appliedArchive.bytesBackedUp > 0);
+    assert(MayaBootstrapFileIdentical(installed / L"VERSION", newRelease / L"VERSION"));
+    assert(MayaBootstrapFileIdentical(installed / L"server.py", newRelease / L"server.py"));
+    assert(MayaBootstrapFileIdentical(installed / L"added.py", newRelease / L"added.py"));
+    assert(!std::filesystem::exists(installed / L"obsolete.py"));
+    assert(readFixture(installed / L"custom-server.py") == "user edited upstream source");
+    assert(readFixture(installed / L"maya-ds4.json") == "user profile");
+    assert(readFixture(installed / L"custom.py") == "user customization");
+    assert(readFixture(installed / L"models" / L"weights.safetensors") == "user model marker");
+    assert(MayaBootstrapFileIdentical(backup / L"VERSION", oldRelease / L"VERSION"));
+
+    const auto conflictRoot = archiveFixture / L"conflict-install";
+    std::filesystem::create_directories(conflictRoot / L"added.py");
+    writeFixture(conflictRoot / L"VERSION", "1.1.50\n");
+    bool archiveConflictRejected = false;
+    try { (void)MayaBootstrapApplyArchiveUpdate(conflictRoot, oldRelease, newRelease, archiveFixture / L"conflict-backup", true); }
+    catch (const MayaBootstrapArchiveUpdateFailure &) { archiveConflictRejected = true; }
+    assert(archiveConflictRejected && MayaBootstrapFileIdentical(conflictRoot / L"VERSION", oldRelease / L"VERSION"));
+
     assert(NativeMayaInstallPathEndsWithProductFolder(std::filesystem::path(L"C:\\Program Files\\Maya")));
     assert(NativeMayaInstallPathEndsWithProductFolder(std::filesystem::path(L"D:\\AI\\Maya-XS")));
     assert(!NativeMayaInstallPathEndsWithProductFolder(std::filesystem::path(L"D:\\AI\\MayaManager")));
@@ -173,6 +274,29 @@ int main()
     assert(NativeMayaManagerDirectory(mayaRoot, false, false) == mayaRoot / L"MayaWinManager");
     assert(NativeMayaManagerDirectory(mayaRoot, false, true) == mayaRoot / L"WinManager");
     assert(NativeMayaManagerDirectory(mayaRoot, true, true) == mayaRoot / L"MayaWinManager");
+    const auto managerRoot = NativeMayaManagerDirectory(mayaRoot, true, false);
+    const auto managedEngineRoot = NativeMayaManagedEngineDirectory(managerRoot);
+    assert(NativeMayaUserDataDirectory(managerRoot) == managerRoot / L"UserData");
+    assert(managedEngineRoot == managerRoot / L"UserData" / L"MayaEngine");
+    assert(NativeMayaEngineRootHasManagedLayout(managedEngineRoot));
+    assert(NativeMayaInstallContainerRoot(managedEngineRoot) == mayaRoot);
+    assert(NativeMayaEngineRootForInstall(mayaRoot, true) == managedEngineRoot);
+    assert(NativeMayaEngineRootForInstall(mayaRoot, false) == mayaRoot);
+    assert(NativeMayaInstallContainerRoot(mayaRoot) == mayaRoot);
+    assert(MayaBootstrapUserDataAccessMask != FILE_ALL_ACCESS);
+    assert((MayaBootstrapUserDataAccessMask & WRITE_DAC) == 0);
+    for (const auto &folder : std::array<KNOWNFOLDERID, 2>{{FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86}})
+    {
+        PWSTR folderPath = nullptr;
+        const HRESULT lookup = SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, nullptr, &folderPath);
+        if (SUCCEEDED(lookup) && folderPath)
+        {
+            const std::filesystem::path protectedRoot(folderPath);
+            assert(MayaBootstrapPathUnderProgramFiles(protectedRoot / L"Maya"));
+            assert(!MayaBootstrapPathUnderProgramFiles(protectedRoot));
+        }
+        if (folderPath) CoTaskMemFree(folderPath);
+    }
     const auto settingsRows = NativeSettingsTopRowsAt(200);
     assert(settingsRows.headingY + settingsRows.headingHeight <= settingsRows.themeBoxY);
     assert(settingsRows.themeBoxY + 34 <= settingsRows.schemeBoxY);
@@ -404,11 +528,10 @@ int main()
     assert(!NativeFolderDeleteCanRemove(1, 2));
     assert(!NativeComposerShowsTools(0));
     assert(NativeComposerShowsTools(1));
-    assert(NativeComposerHeight(1, false, false, 18, 900) == 42);
-    assert(NativeComposerHeight(2, true, false, 18, 900) == 82);
-    assert(NativeComposerHeight(6, false, false, 18, 900) == 128);
-    assert(NativeComposerHeight(1, false, true, 18, 900) == 82);
-    assert(NativeComposerHeight(6, true, false, 18, 100) == 42);
+    assert(NativeComposerHeight(1, false, 18, 900) == 42);
+    assert(NativeComposerHeight(2, true, 18, 900) == 58);
+    assert(NativeComposerHeight(6, false, 18, 900) == 128);
+    assert(NativeComposerHeight(6, true, 18, 100) == 42);
     const auto wideChatColumn = NativeChatColumnFor(264, 1636, 220, 768);
     assert(wideChatColumn.left == 808 && wideChatColumn.width == 768);
     const auto narrowChatColumn = NativeChatColumnFor(24, 650, 220, 768);
@@ -737,6 +860,7 @@ int main()
                                        {"url", "https://github.com/mw00/project-maya/releases/tag/v1.1.51"}}}}}};
     assert(MayaUpdateCheckVerified(updateCard["update"]));
     assert(MayaUpdateManagerFallbackForBlocker("files in this folder were changed by hand (git status lists them)"));
+    assert(MayaUpdateManagerFallbackForBlocker("this folder is not a git checkout (it was downloaded as an archive)"));
     assert(MayaUpdateManagerFallbackForBlocker("this server was not started by ./setup.sh or START-MAYA.bat, which start it again after an update."));
     assert(!MayaUpdateManagerFallbackForBlocker("Maya has active requests; wait for its queue to become idle."));
     assert(!MayaUpdateManagerFallbackForBlocker("dependency check failed."));
@@ -745,6 +869,15 @@ int main()
     assert(MayaUpdateSummaryText(updateCard).find("Maya v1.1.51 is available.") != std::string::npos);
     assert(MayaUpdateCardText(updateCard).find("Maya v1.1.51 is available.") != std::string::npos);
     assert(MayaUpdatePreflightText(updateCard).find("Engine and catalog updates.") != std::string::npos);
+    const Json stoppedUpdateCard{{"ready", true}, {"dependency_ok", true}, {"online", false}, {"update", {
+        {"current", "1.1.50"}, {"newer", true}, {"can_update", true}, {"latest", {{"version", "1.1.51"}, {"tag", "v1.1.51"}}}}}};
+    assert(MayaUpdatePreflightText(stoppedUpdateCard).find("keep Maya stopped if it was stopped") != std::string::npos);
+    assert(MayaUpdatePreflightText(stoppedUpdateCard).find("leave Maya stopped") != std::string::npos);
+    auto archiveUpdateCard = stoppedUpdateCard;
+    archiveUpdateCard["update"]["preserve_tracked_changes"] = true;
+    archiveUpdateCard["update"]["preserve_source_files_in_place"] = true;
+    archiveUpdateCard["update"]["preserved_paths"] = 2;
+    assert(MayaUpdatePreflightText(archiveUpdateCard).find("2 locally changed Maya source files will be left in place.") != std::string::npos);
     auto dependencyBlockedUpdate = updateCard;
     dependencyBlockedUpdate["dependency_ok"] = false;
     dependencyBlockedUpdate["dependency_report"] = "CUDA runtime check failed.";
@@ -1654,7 +1787,8 @@ int main()
     assert(NativeEscapeForState(true, false, false, false, false, false) == NativeEscapeAction::CLOSE_SETTINGS);
     assert(NativeEscapeForState(false, false, false, false, false, true) == NativeEscapeAction::NONE);
     assert(NativeEscapeForState(false, true, true, false, false, true) == NativeEscapeAction::CLEAR_SEARCH);
-    assert(NativeEscapeForState(false, true, false, true, false, true) == NativeEscapeAction::CLEAR_SEARCH);
+    assert(NativeEscapeForState(false, true, false, true, false, true) == NativeEscapeAction::STOP_CHAT);
+    assert(NativeEscapeForState(false, true, false, true, false, false) == NativeEscapeAction::CLEAR_SEARCH);
     assert(NativeEscapeForState(false, true, false, false, true, true) == NativeEscapeAction::CANCEL_EDIT);
     assert(NativeEscapeForState(false, true, false, false, false, true) == NativeEscapeAction::STOP_CHAT);
     assert(NativeEscapeForState(false, true, false, false, false, false) == NativeEscapeAction::NONE);
@@ -2959,9 +3093,9 @@ int main()
     const auto narrowBounds = MonitorPageBoundsFor(264, 988);
     const auto wideBounds = MonitorPageBoundsFor(264, 1628);
     assert(!wideMonitor.stacked && wideMonitor.rightNowTop == 150 && wideMonitor.contextTop == 518 &&
-            wideMonitor.tiersTop == 774 && wideMonitor.gpuMapTop == 846);
+            wideMonitor.brokerTop == 774 && wideMonitor.tiersTop == 926 && wideMonitor.gpuMapTop == 998);
     assert(stackedMonitor.stacked && stackedMonitor.rightNowTop == 518 && stackedMonitor.contextTop == 886 &&
-            stackedMonitor.tiersTop == 1142 && stackedMonitor.gpuMapTop == 1214);
+            stackedMonitor.brokerTop == 1142 && stackedMonitor.tiersTop == 1294 && stackedMonitor.gpuMapTop == 1366);
     assert(narrowBounds.left == 264 && narrowBounds.width == 988 &&
            wideBounds.left == 550 && wideBounds.width == MonitorPageContentMaxWidth);
     const auto monitorLayoutRefresh = MonitorPageLayoutRefreshRegionFor(
@@ -2978,17 +3112,17 @@ int main()
            wideRefresh[0].right == 564 && wideRefresh[0].bottom == 494 &&
            wideRefresh[1].left == 596 && wideRefresh[1].right == 902 &&
            wideRefresh[1].top == 184 && wideRefresh[1].bottom == 494 &&
-            wideRefresh[2].top == 530 && wideRefresh[2].bottom == 750 && wideRefresh[3].top == 776 &&
-            wideRefresh[3].bottom == 840 && wideRefresh[4].top == 846 && wideRefresh[4].bottom == 950 &&
-            wideRefresh[5].top == 958 && wideRefresh[5].bottom == 1174);
-    assert(wideGpuHover.left == 10 && wideGpuHover.top == 846 && wideGpuHover.right == 910 &&
-           wideGpuHover.bottom == 950 && stackedGpuHover.top == 1214 && stackedGpuHover.bottom == 1620);
+            wideRefresh[2].top == 530 && wideRefresh[2].bottom == 750 && wideRefresh[3].top == 928 &&
+            wideRefresh[3].bottom == 992 && wideRefresh[4].top == 998 && wideRefresh[4].bottom == 1102 &&
+            wideRefresh[5].top == 1110 && wideRefresh[5].bottom == 1326);
+    assert(wideGpuHover.left == 10 && wideGpuHover.top == 998 && wideGpuHover.right == 910 &&
+           wideGpuHover.bottom == 1102 && stackedGpuHover.top == 1366 && stackedGpuHover.bottom == 1772);
     assert(stackedRefresh.size() == 6 && stackedRefresh[0].top == 184 && stackedRefresh[0].bottom == 494 &&
            stackedRefresh[1].top == 552 && stackedRefresh[1].bottom == 862 &&
            stackedRefresh[2].top == 898 && stackedRefresh[2].bottom == 1118 &&
-            stackedRefresh[3].top == 1144 && stackedRefresh[3].bottom == 1208 &&
-            stackedRefresh[4].top == 1214 && stackedRefresh[4].bottom == 1574 &&
-            stackedRefresh[5].top == 1582 && stackedRefresh[5].bottom == 1798);
+            stackedRefresh[3].top == 1296 && stackedRefresh[3].bottom == 1360 &&
+            stackedRefresh[4].top == 1366 && stackedRefresh[4].bottom == 1772 &&
+            stackedRefresh[5].top == 1780 && stackedRefresh[5].bottom == 1996);
     assert(contextOnlyRefresh.size() == 1 && contextOnlyRefresh[0].top == 530 &&
            contextOnlyRefresh[0].bottom == 750);
     const Json monitorRefreshBaseline{
