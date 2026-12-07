@@ -12,6 +12,11 @@
 #include <utility>
 #include <vector>
 
+constexpr bool NativeModelListCanUseLocalProfiles(unsigned httpStatus) noexcept
+{
+    return httpStatus == 423u;
+}
+
 inline bool NativeModelProfileName(const std::filesystem::path& path)
 {
     const auto name = path.filename().wstring();

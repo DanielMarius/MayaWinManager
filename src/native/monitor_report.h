@@ -27,9 +27,11 @@ inline int64_t MonitorInteger(const Json &object, const char *key, int64_t fallb
 inline bool MonitorAllRequestsIncomplete(const Json &metrics, bool showAll)
 {
     if (!showAll || !metrics.is_object()) return false;
-    const auto requests = metrics.value("requests", Json::array());
-    const auto kept = MonitorInteger(metrics, "requests_kept", requests.is_array() ? (int64_t)requests.size() : 0);
-    return requests.is_array() && kept > 0 && requests.size() < (uint64_t)kept;
+    const auto requests = metrics.find("requests");
+    const bool isArray = requests != metrics.end() && requests->is_array();
+    const auto requestCount = isArray ? (int64_t)requests->size() : 0;
+    const auto kept = MonitorInteger(metrics, "requests_kept", requestCount);
+    return isArray && kept > 0 && requests->size() < (uint64_t)kept;
 }
 
 inline bool MonitorReportRefreshDue(uint64_t nowMs, uint64_t lastUpdatedMs, bool force) noexcept
@@ -1209,36 +1211,46 @@ struct MonitorPageRefreshChanges
     bool throughput, rightNow, context, tiers, gpu, hardware;
 };
 
-inline Json MonitorPageMetricValue(const Json &object, const char *key)
+inline const Json *MonitorPageMetricValue(const Json &object, const char *key)
 {
-    return object.is_object() && object.contains(key) ? object[key] : Json();
+    if (!object.is_object()) return nullptr;
+    const auto value = object.find(key);
+    return value == object.end() ? nullptr : &*value;
 }
 
-inline Json MonitorPageNestedMetricValue(const Json &object, const char *section, const char *key)
+inline const Json *MonitorPageNestedMetricValue(const Json &object, const char *section, const char *key)
 {
-    return MonitorPageMetricValue(MonitorPageMetricValue(object, section), key);
+    const auto *value = MonitorPageMetricValue(object, section);
+    return value ? MonitorPageMetricValue(*value, key) : nullptr;
+}
+
+inline bool MonitorPageMetricEqual(const Json *before, const Json *after)
+{
+    if (before == after) return true;
+    if (!before || !after) return false;
+    return *before == *after;
 }
 
 inline bool MonitorPageLiveFieldsChanged(const Json &before, const Json &after,
                                          const char *const *keys, size_t count)
 {
     for (size_t i = 0; i < count; ++i)
-        if (MonitorPageNestedMetricValue(before, "live", keys[i]) !=
-            MonitorPageNestedMetricValue(after, "live", keys[i])) return true;
+        if (!MonitorPageMetricEqual(MonitorPageNestedMetricValue(before, "live", keys[i]),
+                                     MonitorPageNestedMetricValue(after, "live", keys[i]))) return true;
     return false;
 }
 
-inline Json MonitorPageLatestRequest(const Json &metrics)
+inline const Json *MonitorPageLatestRequest(const Json &metrics)
 {
-    const auto requests = MonitorPageMetricValue(metrics, "requests");
-    return requests.is_array() && !requests.empty() ? requests[0] : Json();
+    const auto *requests = MonitorPageMetricValue(metrics, "requests");
+    return requests && requests->is_array() && !requests->empty() ? &(*requests)[0] : nullptr;
 }
 
 inline bool MonitorPageHistoryChanged(const Json &before, const Json &after, const char *const *keys, size_t count)
 {
     for (size_t i = 0; i < count; ++i)
-        if (MonitorPageNestedMetricValue(before, "history", keys[i]) !=
-            MonitorPageNestedMetricValue(after, "history", keys[i])) return true;
+        if (!MonitorPageMetricEqual(MonitorPageNestedMetricValue(before, "history", keys[i]),
+                                    MonitorPageNestedMetricValue(after, "history", keys[i]))) return true;
     return false;
 }
 
@@ -1256,11 +1268,11 @@ inline MonitorPageRefreshChanges MonitorPageRefreshChangesFor(
         sizeof(rightNowLiveKeys) / sizeof(rightNowLiveKeys[0]));
     const bool contextLive = MonitorPageLiveFieldsChanged(before, after, contextLiveKeys,
         sizeof(contextLiveKeys) / sizeof(contextLiveKeys[0]));
-    const bool request = MonitorPageLatestRequest(before) != MonitorPageLatestRequest(after);
-    const bool totals = MonitorPageMetricValue(before, "totals") != MonitorPageMetricValue(after, "totals");
-    const bool engine = MonitorPageMetricValue(before, "engine") != MonitorPageMetricValue(after, "engine");
-    const bool tierNow = MonitorPageNestedMetricValue(before, "tiers", "now") !=
-                         MonitorPageNestedMetricValue(after, "tiers", "now");
+    const bool request = !MonitorPageMetricEqual(MonitorPageLatestRequest(before), MonitorPageLatestRequest(after));
+    const bool totals = !MonitorPageMetricEqual(MonitorPageMetricValue(before, "totals"), MonitorPageMetricValue(after, "totals"));
+    const bool engine = !MonitorPageMetricEqual(MonitorPageMetricValue(before, "engine"), MonitorPageMetricValue(after, "engine"));
+    const bool tierNow = !MonitorPageMetricEqual(MonitorPageNestedMetricValue(before, "tiers", "now"),
+                                                  MonitorPageNestedMetricValue(after, "tiers", "now"));
     const char *throughputKeys[] = {"tok_s", "prefill_tok_s_mean"};
     const char *hardwareKeys[] = {"gpu_util", "gpu_mem_used", "gpu_power", "gpu_temp", "gpu_pcie_rx_mb",
                                   "cpu", "ram_used", "disk_read_mb"};
@@ -1268,13 +1280,16 @@ inline MonitorPageRefreshChanges MonitorPageRefreshChangesFor(
         sizeof(throughputKeys) / sizeof(throughputKeys[0]));
     const bool hardwareHistory = MonitorPageHistoryChanged(before, after, hardwareKeys,
         sizeof(hardwareKeys) / sizeof(hardwareKeys[0]));
-    const bool healthContext = MonitorPageMetricValue(beforeHealth, "max_context") !=
-                               MonitorPageMetricValue(afterHealth, "max_context");
-    const bool gpu = MonitorPageMetricValue(before, "gpu_map") != MonitorPageMetricValue(after, "gpu_map") ||
-                     MonitorPageMetricValue(before, "hardware_static") !=
-                         MonitorPageMetricValue(after, "hardware_static") || engine;
-    const bool hardware = MonitorPageMetricValue(before, "hardware") !=
-                              MonitorPageMetricValue(after, "hardware") ||
+    const bool healthContext = !MonitorPageMetricEqual(MonitorPageMetricValue(beforeHealth, "max_context"),
+                                                        MonitorPageMetricValue(afterHealth, "max_context"));
+    const bool gpuReadings = !MonitorPageMetricEqual(MonitorPageNestedMetricValue(before, "hardware", "gpus"),
+                                                      MonitorPageNestedMetricValue(after, "hardware", "gpus"));
+    const bool gpu = !MonitorPageMetricEqual(MonitorPageMetricValue(before, "gpu_map"),
+                                              MonitorPageMetricValue(after, "gpu_map")) ||
+                     !MonitorPageMetricEqual(MonitorPageMetricValue(before, "hardware_static"),
+                                              MonitorPageMetricValue(after, "hardware_static")) || gpuReadings || engine;
+    const bool hardware = !MonitorPageMetricEqual(MonitorPageMetricValue(before, "hardware"),
+                                                   MonitorPageMetricValue(after, "hardware")) ||
                           hardwareHistory || engine;
     return {
         throughputLive || request || totals || engine || tierNow || throughputHistory,

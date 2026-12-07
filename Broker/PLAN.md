@@ -1,5 +1,13 @@
 # Maya Broker plan
 
+## Latest live validation — 2026-12-07 (recovery incomplete)
+
+- Maya `VERSION` and private `/health` both report v1.2.4, which is the latest Project Maya release; no engine update or restart was needed.
+- The authorized idle media run created `Broker/gallery/artifact-213237AD24DC4E62AD93BE94B7BD7322.png`. Maya's model unloaded for media generation and returned loaded; sampled GPU use fell from 14,481 MiB to 896 MiB and returned to 14,410 MiB.
+- Overall acceptance failed after generation: the running Broker remained `failed` with `media_lease=true` because its process-ownership check recognized only root profiles, while Broker's private Maya command uses `Broker/runtime/maya-ds4-abliterated.json`.
+- Source now matches the exact selected config path. Four native regression fixtures pass, a read-only probe recognized the five actual private-runtime processes, and an x64 Broker candidate compiled. The production Broker is still the old in-memory build; its API remains in recovery. No process was force-stopped outside Win-Manager.
+- The live MCP acceptance script now checks JSON-RPC `result.isError` as well as top-level errors. Parser and success/error payload checks pass. Do not claim live recovery complete until the corrected Broker is activated through a Manager-controlled recovery and the full acceptance test returns Broker to `ready`.
+
 ## Historical live validation snapshot — 2026-12-01
 
 - Maya v1.1.86 is running through Broker with profile `maya-ds4-abliterated.json`, model `deepseek-v4.1-flash-abliterated`, images enabled, and 272K context. Broker is `ready` on `0.0.0.0:8082`; read-only `/status` reports `busy:false`, `queued:0`, and `/health` reports the model loaded. The latest process check found Broker PIDs 20264/206920 and Maya engine PID 86996; no media server is running. Win-Manager is closed. CUA input returned `GetCursorPos failed: Access is denied`, so the Explorer prompt could not be operated.
@@ -53,9 +61,9 @@ Add an opt-in, native x64 C/C++ Broker to Maya Win-Manager. Normal Maya startup,
 - The Broker-owned server receives `--parent-pipe`; stopping Broker closes that pipe and lets Maya finish server shutdown before process-identity-checked fallback termination. The public listener starts first to serve MCP initialization, then gates ordinary API calls until Maya is ready.
 - Implement and compile the API gateway before wiring any live engine to it. Add bounded request bodies/queues, streaming passthrough, auth-header forwarding and fail-closed behavior.
 
-### Phase 3 — media tool and assets (source present; pinned native media build passed; catalog, image generation, gallery, vision handoff, and live MCP stdio cancellation tested; HF digest verification has local tests; authenticated download and video remain pending)
+### Phase 3 — media tool and assets (source present; pinned native media build passed; catalog, image generation, gallery, and live MCP stdio cancellation have historical acceptance; automatic still-image review is source-only; authenticated download and video remain pending)
 
-- Provide `media_catalog` and `media_generation` MCP contracts, input validation, safe paths, gallery metadata, and artifact links. Maya's current MCP adapter converts image blocks into a text note rather than vision input. The native gallery can display the output; an external vision-capable agent can fetch and attach it in a later request. Direct visual handoff into Maya's own chat needs an upstream change and stays out of scope.
+- Provide `media_catalog` and `media_generation` MCP contracts, input validation, safe paths, gallery metadata, and artifact links. Maya's current MCP adapter converts returned image blocks into text rather than vision input. Broker can now make a separate, tool-free local vision request for a generated still when Maya reports vision enabled, then add its description to the original MCP result. The original turn still receives text rather than image pixels; video-frame review is unsupported, and external agents can still fetch/attach gallery artifacts through their own image-input path.
 - The MCP call is synchronous and has no progress UI. Live cancellation through the native stdio bridge stopped a real media job, returned the MCP cancellation error, exited the media server, restored the same loaded Maya model, and created no artifact. Manager Chat Escape still did not cancel its earlier request and needs its own UI event test.
 - Add a native `stable-diffusion.cpp` dependency preflight/build or verified binary acquisition path. Keep media-model weights outside Git and preserve existing local files.
 - Add multi-account Hugging Face credentials, repo/file catalog, gated-access errors, resumable selected downloads, compatibility recipes and per-file verification.
@@ -1603,4 +1611,96 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - [x] Static review found that a failed media-server termination left Broker in `failed` with the API gated, but the request-local process handle was discarded and the Manager's stop action was disabled for the media lease.
 - [x] The Broker service now owns the media process handle across requests. A recover-and-stop retry terminates that same Broker-owned process, verifies Maya is idle, restores its previous loaded/unloaded state, and only then releases the API and restores Maya-only operation.
 - [x] Offline smoke assertions cover rejecting stop during an active media lease, permitting retry only for a recoverable media failure with private Maya still owned, and allowing the failed-to-ready transition only for the verified recovery path.
-- [ ] Candidate compilation and offline smoke checks pending. No media server, model, or Maya workload was started; live process-failure injection remains gated until Daniel confirms Drakula's active Malkah API task is finished.
+- [x] Built an isolated x64 Broker candidate at `builds/Broker/candidate-20261206-134422-594-2903d4/MayaBroker.exe`; PE checks passed and no production Broker binary was replaced. SHA-256: `84737C6BCFC171CDBB8FA808E34824E9382EBEF1B7035EF49834D42408AC479C`.
+- [x] Ran `Broker/tests/run-offline-smokes.ps1`; all 11 offline targets passed, including `policy_smoke`. The fixtures used synthetic files and ephemeral loopback ports.
+- [ ] Live media-process failure injection remains gated until Daniel confirms Drakula's active Malkah API task is finished. No Maya API, media server, model, or media workload was touched in this check.
+
+## MCP image-result handoff source audit — 2026-12-06
+
+- [x] Re-ran the offline Broker suite on 2026-12-06: all 11 targets passed using synthetic fixtures and ephemeral loopback ports; the optional Credential Manager test stayed disabled.
+- [x] Built an isolated native x64 Broker candidate at `builds/Broker/candidate-20261206-153423-658-33c3d7/MayaBroker.exe`; PE checks passed with no browser-runtime imports. SHA-256: `CD22EBBC77E0F4E919E79DA330C57C97F4DBAB22C322F2245A181C72B5C6182E`. Production Broker was not replaced or started.
+- [x] Maya's current `serve/mcp.py` converts MCP image/audio result blocks to text notes saying the content is not shown to the model; `run_with_mcp` adds that text to the next model round. Broker alone cannot deliver returned image pixels into the same MCP turn without changing Maya's upstream MCP adapter.
+- [x] Win-Manager already has a manual vision path: selecting a gallery image and choosing **Attach to Chat** queues it as a standard user image attachment, which the user can send through Maya's normal vision input.
+- [x] The Broker `media_generation` tool now tells agents not to claim visual inspection and directs users to the Gallery → Attach to Chat flow when image analysis is requested.
+- [ ] Live UI and vision acceptance of that manual handoff remains gated until Daniel confirms Drakula's active Malkah API task has finished. No Maya, model, media, or gallery workload was started for this source audit.
+
+## Optional Broker still-image review — 2026-12-06
+
+- [x] When a media tool generates a still image and the previously loaded Maya model reports vision enabled, Broker now sends the gallery image to a separate local `/v1/chat/completions` request with tools and MCP disabled. It appends the written description to the MCP result and holds the media lease until review ends.
+- [x] The request accepts PNG/JPEG/WebP up to 12 MiB. An unloaded model or disabled vision skips review; failures say the artifact remains available but its pixels were not analyzed. Video-frame review is explicitly unsupported.
+- [x] The tool description now explains that this is a second inference: the original MCP turn receives a textual description, not the image pixels, and may need to re-read its prompt. No Maya source or browser files were changed.
+- [x] Built an isolated native x64 Broker candidate at `builds/validation/broker-media-vision-20261206-181220-377-1197a8/candidate-20261206-161220-666-3b25a4/MayaBroker.exe`; PE checks passed with no browser-runtime imports. SHA-256: `70ABB026CC64C8BFD6439FFB4EA2E0055E08A04E660BEB5D6A850FA3923690FC`. Production Broker was not replaced or started.
+- [x] Built an isolated native x64 Win-Manager/Worker candidate at `builds/validation/manager-brand-monitor-20261206-181038-575-fcc925/.build-20261206-181039-388-236805`; PE checks passed with no browser-runtime imports. Production executables were not replaced and no Manager process was launched.
+- [x] Offline media-vision smoke coverage was added and passed within the 12-target suite. Live generated-image review remains gated until Daniel confirms Drakula's active Malkah API task has finished; no model or media request was run for this change.
+
+## Loaded-model status follows Maya health — 2026-12-06
+
+- [x] Maya's `/health` reports `unloaded` independently of API reachability. Win-Manager previously treated an online `/health` response as “Ready” and could show its loaded-model sidebar while the engine had no model loaded.
+- [x] The Chat greeting now labels the API connection separately from model state, and the model sidebar appears only when Maya reports a loaded model. Older Maya health responses without a loaded-state field retain their prior compatibility behavior.
+- [ ] Visual verification of loaded, unloaded, and transitional states remains pending; Maya and Broker were not restarted, and no model/media request was run.
+
+## Request admission race hardening — 2026-12-06
+
+- [x] Ordinary API forwarding now holds a shared admission lock until Maya returns response headers; the stream body is written after the handler returns, so a built-in MCP tool call from that stream can acquire the exclusive media lease without deadlocking.
+- [x] Media generation, catalog reads, and Broker stop acquire the exclusive admission lock, recheck readiness/stop state, and close admission atomically. Maya's busy/queued check remains in place for already accepted requests.
+- [x] Compiled the updated x64 Manager/Worker candidate at `builds/validation/.build-20261206-194348-354-2f1c9f`; PE checks confirmed x64 outputs with no browser-runtime imports. Installed the two local outputs after SHA-256 verified backups: Manager `8504B218D1C8C49BA6FB85ADE15425AD2D2C5F604702235DEF89022ACB8AA79A`, Worker `6FF9B593F974ECEFEE70CA2A45631285EF8889EFABC7B5E69893CD1B1007A144`. No Broker process was started.
+- [ ] Live Broker/model/media checks remain gated until Daniel confirms Drakula's Malkah API task is finished. Manager visual inspection is also pending because CUA input failed with `GetCursorPos failed: Access is denied (0x80070005)`; monitor 2 was left untouched.
+
+## Offline vision contract coverage — 2026-12-06
+
+- [x] Added `media_vision_smoke` to `Broker/tests/run-offline-smokes.ps1`; it checks supported image MIME types, prompt-size limits, image-part request shape, tool isolation, and response parsing.
+- [x] All 12 offline Broker targets passed with synthetic fixtures and loopback-only traffic. The optional Credential Manager test remained disabled; no Maya API, account credential, model, or media runtime was accessed.
+- [x] Built isolated x64 Broker candidate `builds/Broker/candidate-20261206-181538-294-b9af14/MayaBroker.exe`; PE checks passed with no browser-runtime imports. SHA-256: `9E3C92F70C4F9834FB97E1A202A886922AEF70A92C7039EAB91FBAED91B197F7`. Production Broker was not replaced or started.
+- [ ] Live Broker/model/media verification remains gated until Daniel confirms Drakula's active Malkah API task is finished. No Maya lifecycle action or model/media workload was run.
+
+## Current-tree offline verification — 2026-12-06
+
+- [x] Re-ran all 12 offline Broker smoke targets; all passed with synthetic fixtures and ephemeral loopback traffic. No Maya API, account credential, model, or media runtime was accessed.
+- [x] Built current Broker sources as x64 at `builds/Broker/candidate-20261206-185547-908-df8e2b/MayaBroker.exe`; PE checks passed with no browser-runtime imports. SHA-256: `BF23CE131180341E27F75BF76FFB577C9DD9758E88F71E432641ACC07A53AD35`. Production Broker was not replaced or started.
+- [x] Corrected the Manager regression runner so NTSTATUS assertion crashes fail the suite instead of being treated as non-failing negative exit codes. Updated Monitor fixture expectations for collapsed and expanded card heights; all three native fixtures now pass.
+- [ ] Live Maya/Broker/model/media acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished. Manager visual inspection on monitor 1 or 3 is still pending; monitor 2 was left untouched.
+
+## Pre-handoff cancellation state recovery — 2026-12-06
+
+- [x] Static review found that a failed or cancelled catalog/media request before Maya's loaded-state snapshot used `MayaLoaded()` as a recovery check. If Maya was already unloaded, that returned false and could mark a healthy Broker failed even though Broker had not started a model handoff.
+- [x] Recovery now requires Broker to still own its private Maya process and receive a healthy `/health` response with a valid `unloaded` flag. Before a snapshot, that confirms the unchanged service can return to ready; after a snapshot, Maya must match the exact prior loaded/unloaded state. Unverified state remains failed and API-gated.
+- [x] Early cancellation responses now say that no Broker model handoff began instead of claiming restoration. Added offline policy cases for healthy unloaded state, a missing health state, and matching/mismatching prior-state snapshots.
+- [x] The focused `policy_smoke` compiled and passed. An isolated x64 Broker candidate compiled and passed PE/no-browser-runtime checks at `builds/Broker/candidate-20261206-202708-203-1633fc/MayaBroker.exe`; SHA-256 `785BC56DC184B345CA559C69F72A1C01B49AA69F366EB77DCC99BD8ABEC7D924`.
+- [ ] No Maya API, Broker service, model, or media runtime was invoked for this change. Live media failure/cancellation acceptance remains gated until Daniel confirms Drakula's active Malkah API task has finished.
+
+## Authorized Maya idle window — 2026-12-07
+
+- [x] Checked Project Maya's official latest release and the local checkout: GitHub latest is v1.2.4, `VERSION` is 1.2.4, and the live API is v1.2.4. The loaded DeepSeek V4.1 Flash Abliterated model reports vision on and 272K context, so no engine update or restart was needed.
+- [x] Read-only live status reports Maya healthy and idle (`busy:false`, `queued:0`). A one-token chat probe through the Manager's 8082 API returned HTTP 423 because the Broker still holds a failed media lease; Maya remained idle afterward.
+- [x] The Broker status remains `failed`, with `media_lease:true`, `media_recovery_available:true`, and `stop_failed:true`. The Manager's **Recover & stop** action was attempted on the existing Manager window but the old Broker binary again reported that it could not verify its private Maya process; the API stayed gated. No process was force-stopped and the existing runtime was preserved.
+- [x] Read the saved Hugging Face account list without returning credentials; authenticated repository listing succeeded for 275 repositories. An isolated x64 Broker candidate downloaded the 520,212-byte `hf-internal-testing/tiny-random-bert/model.safetensors` fixture under ignored `builds/`; the file's Git blob SHA-1 matched the Hub object metadata.
+- [x] All 12 Broker offline smoke targets and all 4 native Win-Manager regression fixtures passed. The working tree and production executables were not replaced; no Maya model or media generation test was run because the Broker API remained gated.
+- [ ] Live Broker recovery and media acceptance remain open. The next safe step is to stage the exact-profile Broker fix through Win-Manager, then verify the restored Maya session before running another idle-window media test.
+
+## Authorized Maya idle window follow-up — 2026-12-07
+
+- [x] Confirmed Project Maya v1.2.4 is the latest GitHub tag and matches the local `VERSION` and running API. Maya stayed healthy and idle; no engine update or reload was needed.
+- [x] Installed the isolated v0.0.5-dev Manager/Worker build from Explorer after making and hashing fresh backups. The Manager is one non-elevated Explorer child on monitor 3; its update check now reports Maya v1.2.4 as up to date.
+- [x] Re-ran all 12 offline Broker smoke checks and all 4 native Manager regression fixtures. The focused run includes provider-family routing and monitor polling policy. Six read-only `/metrics` calls completed in 2–79 ms; Monitor/Models page switching stayed responsive with Maya idle.
+- [ ] Live Broker recovery remains blocked: `/broker/status` reports `state=failed`, `media_lease=true`, `media_recovery_available=true`, and `stop_failed=true`. The model list stayed empty behind this gate. No Broker restart, runtime switch, Maya restart, model inference, or media generation was attempted in this follow-up.
+
+## Authorized idle-window recovery and media acceptance — 2026-12-07
+
+- [x] Rechecked the official Project Maya releases page: v1.2.4 is the latest listed release. The local `VERSION` and running `/health` both report 1.2.4, so Maya required no engine upgrade or restart.
+- [x] Fixed the Broker-owned Maya process verification path and increased the Maya model-load response window to 15 minutes. The previous 30-second timeout expired while DeepSeek was still restoring, incorrectly reporting a failed handoff even though loading continued.
+- [x] Rebuilt the native x64 Broker candidate and installed the verified Manager Worker candidate. All 12 offline Broker smoke checks and all five native Manager regression fixtures passed.
+- [x] Repeated the authorized idle-window still-image MCP acceptance. The request completed without transport or MCP result errors, created one gallery artifact, observed Maya unload and the media process start, and observed Maya return loaded with Broker `ready` and `media_lease=false`. GPU memory fell by about 13.5 GiB during media work and returned after Maya reloaded; Maya working set stayed about 49.7 GiB and available system RAM stayed near 59 GiB.
+- [x] Current read-only health check: Maya 1.2.4 is healthy with `deepseek-v4.1-flash-abliterated` loaded; Broker is `ready`, media runtime is ready, and no media lease is held. `MAYA_DS4_SLOT_KEEP=1` is enabled, but `/broker/status` reports `kv_cache_persisted=false`: this is not a live in-memory KV snapshot. Maya's MCP loop retains its tool-turn history; independent API clients must keep and replay their own conversation history.
+- [x] Read-only idle resource sample: the `--serve` process used 14.4 MiB working set / 5.3 MiB private bytes; the `--mcp-stdio` process used 8.6 MiB / 1.8 MiB. Over a five-second idle interval, their combined CPU time increased by 0.031 seconds. This is a point sample, not a sustained benchmark.
+- [x] Fixed the Win-Manager Monitor Broker-status timer collision: its polling timer is now ID 16, distinct from restart ID 14 and switch-animation ID 15, with a compile-time uniqueness assertion. The final x64 Manager candidate builds; the latest native run passes all five regression fixtures, including local profile merge and provider-logo routing.
+- [ ] Visual verification of the final Monitor card and local model list remains pending because SmartScreen presented a separate `CHXSmartScreen.exe` dialog that the available UI automation could not target. The Manager executable is installed, but not running; Maya and Broker remain healthy and were not restarted for this visual check.
+
+## Authorized idle-window repeat acceptance — 2026-12-07
+
+- Project Maya v1.2.4 is still the latest official release and the running API reports v1.2.4; no Maya upgrade or restart was needed.
+- Before the live test, Maya reported `idle`, `active=0`, `queued=0`, and `writing=0`; Broker was `ready` with no media lease. The existing SD 1.5 checkpoint was present under `Broker/assets`; no Hugging Face credential or network download was used.
+- Ran the bounded 512×512, 18-step still-image acceptance through the Broker MCP tool. It returned without MCP/transport errors, observed Maya unload and the media process start, and created exactly one gallery item: `Broker/gallery/artifact-E278EBA521DB4E639DFE4C30510919F9.png` (352,907 bytes; SHA-256 `104DC0B654286246A57EEE675BE659C6E3622552754644B85AF023FD72D481C1`). The PNG was opened and visually inspected.
+- Resource sample: GPU used memory was 14,563 MiB before, fell to 948 MiB while Maya was unloaded (13,615 MiB freed), and returned to 14,467 MiB after reload. Maya working set was 52,280 MiB before and 49,547 MiB after; media-process peak working set was 1,393 MiB. Available RAM was 56,009 MiB before and 59,011 MiB after. The test captured 46 samples.
+- Post-test checks passed: same Abliterated DeepSeek profile loaded, Maya idle with zero queued requests, Broker `ready`, and no media lease. `kv_cache_persisted=false`; this verifies process/model restoration, not preservation of the active in-memory KV snapshot. External clients still need to retain/replay their history.
+- Re-ran native Win-Manager regressions (5 fixtures) and Broker offline smokes (12 targets); all passed. A single streamed text request through Broker returned HTTP 200 and `OK`; it completed with 8 SSE events (first event 3.247 s after request, total 3.252 s).
+- The current `MayaNative.exe` is unsigned and no MayaNative UI window is open. Final visual inspection on monitors 1 or 3 remains pending; monitor 2 was left untouched. Windows Computer Use policy requires action-time confirmation before running an unrecognized unsigned executable and prohibits automating the Windows security prompt, so the app was not launched in this check.

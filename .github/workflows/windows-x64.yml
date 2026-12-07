@@ -27,14 +27,13 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: read
-
 jobs:
   build:
     name: Build native apps and installer
     runs-on: windows-2022
     timeout-minutes: 90
+    permissions:
+      contents: write
     steps:
       - name: Check out Project Maya for release build layout
         if: github.ref_name == 'main'
@@ -159,3 +158,14 @@ jobs:
           path: ${{ steps.package.outputs.dist }}/*
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Maya Win-Manager ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: ${{ steps.package.outputs.dist }}/*
+          fail_on_unmatched_files: true

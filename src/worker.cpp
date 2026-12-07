@@ -6,9 +6,12 @@
 #include "native/broker_process.h"
 #include "native/broker_update_policy.h"
 #include "../Broker/src/broker_paths.h"
+#include "../Broker/src/stale_recovery_policy.h"
 #include "comfy_package.h"
 #include "maya_bootstrap.h"
 #include <dxgi.h>
+#include <iphlpapi.h>
+#include <tlhelp32.h>
 #include <winhttp.h>
 #include <wrl/client.h>
 #include <iostream>
@@ -116,7 +119,8 @@ Json UpdateRequest(const Configuration& config,bool post,bool force=false) {
     if(json.is_discarded()) throw std::runtime_error("Maya returned an invalid update response.");
     if(status!=200 && status!=202) {
         std::string message="Maya rejected the update request.";
-        if(json.contains("error") && json["error"].is_object() && json["error"].contains("message") && json["error"]["message"].is_string()) message=json["error"]["message"].get<std::string>();
+        if(json.contains("error") && json["error"].is_string()) message=json["error"].get<std::string>();
+        else if(json.contains("error") && json["error"].is_object() && json["error"].contains("message") && json["error"]["message"].is_string()) message=json["error"]["message"].get<std::string>();
         throw std::runtime_error(message);
     }
     return json;
@@ -355,7 +359,8 @@ std::string FreshCheck(const std::filesystem::path& root) {
         "\r\nMaya setup will create the private .venv and ask about model download.";
 }
 std::pair<DWORD,std::string> RunHidden(const std::filesystem::path& exe,const std::wstring& args,
-    const std::filesystem::path& cwd,DWORD timeout,const std::string& input={},size_t outputLimit=65536) {
+    const std::filesystem::path& cwd,DWORD timeout,const std::string& input={},size_t outputLimit=65536,
+    bool allowOutputTruncation=false) {
     SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
     HANDLE rd=nullptr,wr=nullptr,inputRead=nullptr,inputWrite=nullptr,nul=INVALID_HANDLE_VALUE;
     auto close=[&]{if(rd)CloseHandle(rd);if(wr)CloseHandle(wr);if(inputRead)CloseHandle(inputRead);if(inputWrite)CloseHandle(inputWrite);if(nul!=INVALID_HANDLE_VALUE)CloseHandle(nul);};
@@ -372,16 +377,24 @@ std::pair<DWORD,std::string> RunHidden(const std::filesystem::path& exe,const st
     if(wr){CloseHandle(wr);wr=nullptr;}
     if(inputRead){CloseHandle(inputRead);inputRead=nullptr;}
     if(!ok){close();throw std::runtime_error("Could not start the Maya updater command.");}
-    std::string out;
+    if(!outputLimit) outputLimit=65536;
+    const size_t tailLimit=std::min<size_t>(8192,outputLimit);
+    const size_t headLimit=outputLimit-tailLimit;
+    std::string out,tail;
+    out.reserve(headLimit);
+    size_t outputBytes=0;
     auto appendOutput=[&](const char* data,DWORD bytes){
-        if(static_cast<size_t>(bytes)>outputLimit-out.size()){
-            TerminateProcess(pi.hProcess,ERROR_BUFFER_OVERFLOW);WaitForSingleObject(pi.hProcess,5000);
-            if(pi.hThread){CloseHandle(pi.hThread);pi.hThread=nullptr;}
-            if(pi.hProcess){CloseHandle(pi.hProcess);pi.hProcess=nullptr;}
-            close();
-            throw std::runtime_error("Hidden command exceeded its configured output limit.");
+        const size_t count=static_cast<size_t>(bytes);
+        size_t offset=0;
+        if(out.size()<headLimit){
+            const size_t keep=std::min(count,headLimit-out.size());
+            out.append(data,keep);offset=keep;
         }
-        out.append(data,bytes);
+        if(offset<count){
+            tail.append(data+offset,count-offset);
+            if(tail.size()>tailLimit)tail.erase(0,tail.size()-tailLimit);
+        }
+        outputBytes+=count;
     };
     if(inputWrite){size_t offset=0;while(offset<input.size()){DWORD sent=0;const DWORD chunk=static_cast<DWORD>(std::min<size_t>(input.size()-offset,32768));if(!WriteFile(inputWrite,input.data()+offset,chunk,&sent,nullptr)||!sent){CloseHandle(inputWrite);inputWrite=nullptr;TerminateProcess(pi.hProcess,1);WaitForSingleObject(pi.hProcess,1000);CloseHandle(pi.hThread);CloseHandle(pi.hProcess);close();throw std::runtime_error("Could not send the secure updater input.");}offset+=sent;}CloseHandle(inputWrite);inputWrite=nullptr;}
     ULONGLONG end=GetTickCount64()+timeout;char b[4096];
@@ -389,6 +402,11 @@ std::pair<DWORD,std::string> RunHidden(const std::filesystem::path& exe,const st
     DWORD code=1;
     if(WaitForSingleObject(pi.hProcess,0)==WAIT_OBJECT_0){DWORD n=0;while(PeekNamedPipe(rd,nullptr,0,nullptr,&n,nullptr)&&n){DWORD got=0;if(!ReadFile(rd,b,std::min<DWORD>(n,sizeof(b)),&got,nullptr)||!got)break;appendOutput(b,got);}GetExitCodeProcess(pi.hProcess,&code);}
     else {TerminateProcess(pi.hProcess,ERROR_TIMEOUT);WaitForSingleObject(pi.hProcess,5000);code=ERROR_TIMEOUT;}
+    if(outputBytes>outputLimit){
+        out+="\r\n[Command output truncated; showing its beginning and ending.]\r\n";
+        if(code==0&&!allowOutputTruncation)code=ERROR_BUFFER_OVERFLOW;
+    }
+    out+=tail;
     CloseHandle(pi.hThread);CloseHandle(pi.hProcess);close();return {code,out};
 }
 
@@ -427,11 +445,12 @@ Json RunBrokerCommand(const std::filesystem::path& managerRoot,const std::wstrin
 }
 
 std::pair<DWORD,std::string> RunPowerShellFile(const std::filesystem::path& script,
-    const std::wstring& extraArgs,const std::filesystem::path& cwd,DWORD timeout) {
+    const std::wstring& extraArgs,const std::filesystem::path& cwd,DWORD timeout,
+    size_t outputLimit=65536,bool allowOutputTruncation=false) {
     const auto powershell=FindExecutable(L"powershell.exe");
     const auto args=L"-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "+
         Quote(script.wstring())+(extraArgs.empty()?L"":L" "+extraArgs);
-    return RunHidden(powershell,args,cwd,timeout);
+    return RunHidden(powershell,args,cwd,timeout,{},outputLimit,allowOutputTruncation);
 }
 
 Json BrokerPreflight(const std::filesystem::path& mayaRoot,const std::filesystem::path& profile,
@@ -486,6 +505,175 @@ void StartBrokerDetached(const std::filesystem::path& exe,const std::filesystem:
     CloseHandle(process.hProcess);
 }
 
+DWORD BrokerListenerOwnerPid(unsigned short port) {
+    ULONG bytes = 0;
+    DWORD result = GetExtendedTcpTable(nullptr, &bytes, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+    if (result != ERROR_INSUFFICIENT_BUFFER && result != NO_ERROR)
+        throw std::runtime_error("Windows could not verify the Broker listener owner.");
+    std::vector<BYTE> storage(std::max<ULONG>(bytes, sizeof(MIB_TCPTABLE_OWNER_PID)));
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        ULONG capacity = static_cast<ULONG>(storage.size());
+        result = GetExtendedTcpTable(storage.data(), &capacity, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0);
+        if (result == NO_ERROR) break;
+        if (result != ERROR_INSUFFICIENT_BUFFER || attempt == 2)
+            throw std::runtime_error("The Broker listener table changed while recovery was being checked.");
+        storage.resize(capacity);
+    }
+    const auto* table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(storage.data());
+    DWORD owner = 0;
+    for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+        const DWORD rawPort = table->table[i].dwLocalPort;
+        const auto localPort = static_cast<unsigned short>(((rawPort & 255) << 8) | ((rawPort >> 8) & 255));
+        if (localPort != port) continue;
+        if (owner && owner != table->table[i].dwOwningPid)
+            throw std::runtime_error("Multiple processes claim Maya's configured port; stale Broker recovery was refused.");
+        owner = table->table[i].dwOwningPid;
+    }
+    return owner;
+}
+
+struct WorkerProcessHandle {
+    HANDLE value = nullptr;
+    explicit WorkerProcessHandle(HANDLE handle = nullptr) : value(handle) {}
+    WorkerProcessHandle(const WorkerProcessHandle&) = delete;
+    WorkerProcessHandle& operator=(const WorkerProcessHandle&) = delete;
+    WorkerProcessHandle(WorkerProcessHandle&& other) noexcept : value(other.value) { other.value = nullptr; }
+    WorkerProcessHandle& operator=(WorkerProcessHandle&& other) noexcept {
+        if (this != &other) {
+            if (value) CloseHandle(value);
+            value = other.value;
+            other.value = nullptr;
+        }
+        return *this;
+    }
+    ~WorkerProcessHandle() { if (value) CloseHandle(value); }
+};
+
+WorkerProcessHandle OpenVerifiedBrokerService(DWORD pid, const std::filesystem::path& executable) {
+    WorkerProcessHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE,
+                                             FALSE, pid));
+    if (!process.value)
+        throw std::runtime_error("Windows denied access to the verified Maya Broker listener; it was left running.");
+    wchar_t image[32768]{};
+    DWORD length = static_cast<DWORD>(std::size(image));
+    if (!QueryFullProcessImageNameW(process.value, 0, image, &length) ||
+        !SamePath(image, executable.wstring()) || WaitForSingleObject(process.value, 0) != WAIT_TIMEOUT)
+        throw std::runtime_error("The 8082 listener is not the expected Maya Broker service; recovery was refused.");
+    return process;
+}
+
+bool BrokerExecutableProcessPresent(const std::filesystem::path& executable) {
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("Windows could not verify that Maya Broker helper processes exited.");
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    bool present = false;
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (_wcsicmp(entry.szExeFile, L"MayaBroker.exe") != 0) continue;
+            WorkerProcessHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+                                                     FALSE, entry.th32ProcessID));
+            if (!process.value) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_INVALID_PARAMETER) continue;
+                CloseHandle(snapshot);
+                throw std::runtime_error("Windows could not verify a Maya Broker helper process; recovery stopped.");
+            }
+            wchar_t image[32768]{};
+            DWORD length = static_cast<DWORD>(std::size(image));
+            if (!QueryFullProcessImageNameW(process.value, 0, image, &length)) {
+                const DWORD error = GetLastError();
+                if (error == ERROR_INVALID_PARAMETER) continue;
+                CloseHandle(snapshot);
+                throw std::runtime_error("Windows could not verify a Maya Broker helper image; recovery stopped.");
+            }
+            if (SamePath(image, executable.wstring()) && WaitForSingleObject(process.value, 0) == WAIT_TIMEOUT) {
+                present = true;
+                break;
+            }
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return present;
+}
+
+void RecoverStaleBrokerForRestart(const std::filesystem::path& mayaRoot,
+                                  const std::filesystem::path& profile,
+                                  const std::filesystem::path& managerRoot,
+                                  const Configuration& config) {
+    const auto brokerStatus = RunBrokerCommand(managerRoot,
+        L"--broker-status " + Quote(mayaRoot.wstring()) + L" " + Quote(profile.wstring()), 10000);
+    const auto recoveryError = brokerStatus.value("media_recovery_error", std::string());
+    const bool mediaServerStopped = recoveryError.rfind(
+        "The media server stopped, but Broker could not verify its private Maya process.", 0) == 0;
+    const auto publicStatus = ServerStatus(config);
+    const auto health = Health(config);
+    const bool queueKnown = publicStatus.is_object() && publicStatus.contains("busy") &&
+        publicStatus["busy"].is_boolean() && publicStatus.contains("queued") &&
+        publicStatus["queued"].is_number_integer();
+    const bool mayaIdle = queueKnown && !publicStatus["busy"].get<bool>() &&
+        publicStatus["queued"].get<int64_t>() == 0;
+    const bool healthKnown = HealthHasModel(health) && health.contains("status") &&
+        health["status"].is_string() && health["status"] == "ok" &&
+        health.contains("unloaded") && health["unloaded"].is_boolean();
+
+    const auto profileName = Utf8(profile.filename().wstring());
+    const auto privateProfile = managerRoot / L"Broker" / L"runtime" / profile.filename();
+    if (!std::filesystem::is_regular_file(privateProfile))
+        throw std::runtime_error("The Broker's private Maya profile is missing; stale recovery was refused.");
+    MayaRuntime privateRuntime(mayaRoot, 65535, privateProfile);
+    InitializeCOM();
+    struct ComCleanup { ~ComCleanup() { CoUninitialize(); } } comCleanup;
+    const auto privateProcesses = privateRuntime.Owned();
+    const bool privateOwned = !privateProcesses.empty();
+    if (privateOwned) privateRuntime.CheckStopAccess();
+
+    const auto brokerExe = BrokerExecutable(managerRoot);
+    const DWORD listenerPid = BrokerListenerOwnerPid(config.port);
+    const bool listenerVerified = listenerPid != 0 && MayaBrokerProcessPresent() &&
+        brokerStatus.value("profile", std::string()) == profileName &&
+        brokerStatus.value("maya_private", false);
+    const BrokerStaleRecoveryEvidence evidence{
+        brokerStatus.value("state", std::string()) == "failed",
+        brokerStatus.value("media_lease", false),
+        brokerStatus.value("media_recovery_available", false),
+        brokerStatus.value("stop_failed", false),
+        mediaServerStopped,
+        queueKnown,
+        mayaIdle,
+        healthKnown,
+        privateOwned,
+        listenerVerified
+    };
+    if (!BrokerStaleLeaseRecoveryAllowed(evidence))
+        throw std::runtime_error("The Broker does not match the narrowly allowed stale-media recovery state; no process was changed.");
+
+    auto service = OpenVerifiedBrokerService(listenerPid, brokerExe);
+    const auto freshStatus = ServerStatus(config);
+    if (!freshStatus.is_object() || !freshStatus.contains("busy") || !freshStatus["busy"].is_boolean() ||
+        freshStatus["busy"].get<bool>() || !freshStatus.contains("queued") ||
+        !freshStatus["queued"].is_number_integer() || freshStatus["queued"].get<int64_t>() != 0 ||
+        BrokerListenerOwnerPid(config.port) != listenerPid)
+        throw std::runtime_error("Maya or its listener changed during recovery checks; the Broker was left running.");
+
+    // Closing this verified service closes its Maya parent-pipe handle. Maya
+    // must exit through that handoff before the Manager starts a replacement.
+    if (!TerminateProcess(service.value, 0))
+        throw std::runtime_error("Windows could not close the verified stale Broker service.");
+    if (WaitForSingleObject(service.value, 10000) != WAIT_OBJECT_0)
+        throw std::runtime_error("The stale Broker service did not exit; no replacement was started.");
+
+    const ULONGLONG deadline = GetTickCount64() + 150000;
+    while (GetTickCount64() < deadline) {
+        if (privateRuntime.Owned().empty() && !BrokerExecutableProcessPresent(brokerExe) &&
+            BrokerListenerOwnerPid(config.port) == 0 && !MayaBrokerProcessPresent())
+            return;
+        Sleep(500);
+    }
+    throw std::runtime_error("The stale Broker closed, but Maya's private server or Broker bridge did not exit through its parent-pipe handoff. No new runtime was started.");
+}
+
 Json BrokerAction(const std::filesystem::path& mayaRoot,const std::filesystem::path& profile,
     Json& request,const Configuration& config) {
     const auto managerRoot=WorkerManagerDirectory();
@@ -538,7 +726,8 @@ Json BrokerAction(const std::filesystem::path& mayaRoot,const std::filesystem::p
         if(!preflight.value("ready",false))return Json{{"ok",false},{"status","Preflight blocked; Maya was not changed."},{"preflight",preflight}};
         auto build=RunPowerShellFile(managerRoot/L"Broker"/L"build.ps1",L"-DataRoot "+Quote(dataRoot.wstring()),managerRoot,60*60*1000);
         if(build.first!=0)throw std::runtime_error("Native Broker compilation failed. "+build.second);
-        auto media=RunPowerShellFile(managerRoot/L"Broker"/L"build-media.ps1",L"-DataRoot "+Quote(dataRoot.wstring()),managerRoot,3*60*60*1000);
+        auto media=RunPowerShellFile(managerRoot/L"Broker"/L"build-media.ps1",L"-DataRoot "+Quote(dataRoot.wstring()),
+            managerRoot,3*60*60*1000,65536,true);
         if(media.first!=0)throw std::runtime_error("CUDA media runtime compilation failed. "+media.second);
         auto ready=RunBrokerCommand(managerRoot,L"--preflight "+mayaText+L" "+profileText,60000);
         if(!ready.value("ready",false))throw std::runtime_error(ready.value("error",std::string("Broker installation preflight failed.")));
@@ -560,6 +749,14 @@ Json BrokerAction(const std::filesystem::path& mayaRoot,const std::filesystem::p
             Sleep(1000);
         }
         return Json{{"ok",false},{"state","starting"},{"status","Broker startup is taking longer than 15 minutes. Maya Broker was left running; refresh its status before retrying."}};
+    }
+    if(operation=="recover-enable") {
+        RecoverStaleBrokerForRestart(mayaRoot,profile,managerRoot,config);
+        Json enableRequest{{"operation","enable"}};
+        auto restarted=BrokerAction(mayaRoot,profile,enableRequest,config);
+        if(restarted.is_object())
+            restarted["recovery"]="The verified stale Broker service closed through Win-Manager; Maya's private parent-pipe runtime exited before Broker was reloaded.";
+        return restarted;
     }
     if(operation=="status") {
         if(!std::filesystem::is_regular_file(brokerPath))return Json{{"broker_enabled",false},{"state","not_built"},{"status","Maya Broker is not compiled yet."}};
@@ -1682,7 +1879,23 @@ int wmain(int argc,wchar_t** argv) {
                 throw std::runtime_error("Broker owns Maya, but its health endpoint is unavailable. The update was not started; refresh Broker status and retry.");
             result["online"]=online;
             if(online) {
-                auto update=UpdateRequest(config,false,true);
+                Json update;
+                try { update=UpdateRequest(config,false,true); }
+                catch(const std::exception& error) {
+                    // A failed Broker media lease gates Maya's updater API. Keep the
+                    // read-only version check available from GitHub, but still refuse
+                    // installation until the Broker has verified its recovery.
+                    if(!MayaBrokerProcessPresent() || !MayaUpdateCheckBrokerMediaGateFallback(error.what())) throw;
+                    update=OfflineUpdate(root,config,profile,true);
+                    update["source"]="github-manager-fallback";
+                    if(update.value("newer",false)) {
+                        const auto brokerStatus=BrokerAction(root,profile,Json{{"operation","status"}},config);
+                        if(brokerStatus.value("state",std::string())!="ready" || brokerStatus.value("media_lease",true)) {
+                            update["can_update"]=false;
+                            update["blocker"]="Broker is not ready; recover Broker before updating Maya.";
+                        }
+                    }
+                }
                 auto deps=DependencyCheck(root,profile);
                 const bool apiReady=MayaUpdateCheckVerified(update) && update["newer"].get<bool>() &&
                     update.contains("can_update") && update["can_update"].is_boolean() &&

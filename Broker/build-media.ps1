@@ -41,11 +41,35 @@ $outputExe = Join-Path $outputRoot 'sd-server.exe'
 $manifestPath = Join-Path $outputRoot 'sd-server.build.json'
 $upstream = 'https://github.com/leejet/stable-diffusion.cpp.git'
 
+# nvcc's architecture query can fail in the host's default TEMP directory.
+# Keep its temporary files inside the Manager build tree, including preflight.
+New-Item -ItemType Directory -Path $cacheRoot, $buildTempRoot -Force | Out-Null
+$env:TEMP = $buildTempRoot
+$env:TMP = $buildTempRoot
+
 function Get-FileSha256([string]$Path) {
     $stream = [IO.File]::OpenRead($Path)
     $algorithm = [Security.Cryptography.SHA256]::Create()
     try { return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') }
     finally { $algorithm.Dispose(); $stream.Dispose() }
+}
+
+if (-not ('MayaWinManagerNativeFileOps' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class MayaWinManagerNativeFileOps {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    public static extern bool MoveFileExW(string source, string destination, uint flags);
+}
+'@
+}
+
+function Move-VerifiedReplace([string]$Source, [string]$Destination) {
+    $flags = [uint32](0x1 -bor 0x8) # MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+    if (-not [MayaWinManagerNativeFileOps]::MoveFileExW($Source, $Destination, $flags)) {
+        $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        throw "Atomic file replacement failed (Win32 error $code): $Destination"
+    }
 }
 
 function Invoke-Native([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory) {
@@ -110,7 +134,13 @@ $reportedArchitectures = foreach ($capability in $reportedCapabilities) {
 $cudaArchitectures = @($reportedArchitectures | Sort-Object -Unique)
 if ($cudaArchitectures.Count -eq 0) { throw 'No NVIDIA GPU compute capability was reported; the CUDA media backend cannot be configured.' }
 $supportedArchitectureOutput = & $nvcc.Source --list-gpu-arch 2>&1 | Out-String
-if ($LASTEXITCODE -ne 0) { throw 'The selected CUDA Toolkit could not list its supported GPU architectures.' }
+$supportedArchitectureExitCode = $LASTEXITCODE
+if ($supportedArchitectureExitCode -ne 0) {
+    $diagnostic = $supportedArchitectureOutput.Trim()
+    if (!$diagnostic) { $diagnostic = '(no output)' }
+    if ($diagnostic.Length -gt 1200) { $diagnostic = $diagnostic.Substring(0, 1200) }
+    throw "nvcc --list-gpu-arch failed with exit code $supportedArchitectureExitCode using '$($nvcc.Source)': $diagnostic"
+}
 $supportedArchitectures = @([regex]::Matches($supportedArchitectureOutput, 'compute_(\d+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
 $unsupportedArchitectures = @($cudaArchitectures | Where-Object { $_ -notin $supportedArchitectures })
 if ($unsupportedArchitectures.Count -gt 0) {
@@ -133,10 +163,6 @@ if ($PreflightOnly) {
 }
 
 New-Item -ItemType Directory -Path $cacheRoot,$outputRoot,$buildTempRoot -Force | Out-Null
-# MSBuild cannot create its response/batch files in this host's default TEMP directory.
-# Scope the workaround to this PowerShell process and its build children only.
-$env:TEMP = $buildTempRoot
-$env:TMP = $buildTempRoot
 if ((Test-Path -LiteralPath $outputExe -PathType Leaf) -and
     (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
     try {
@@ -221,7 +247,7 @@ $tempExe = Join-Path $outputRoot ('sd-server-' + [guid]::NewGuid().ToString('N')
 if ((Get-FileSha256 $built) -ne (Get-FileSha256 $tempExe)) {
     throw 'The newly built media server failed its copy verification.'
 }
-if (Test-Path -LiteralPath $outputExe -PathType Leaf) { [IO.File]::Replace($tempExe,$outputExe,$null) }
+if (Test-Path -LiteralPath $outputExe -PathType Leaf) { Move-VerifiedReplace $tempExe $outputExe }
 else { [IO.File]::Move($tempExe,$outputExe) }
 
 $info = Get-Item -LiteralPath $outputExe
@@ -247,7 +273,7 @@ if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
     if ((Get-FileSha256 $manifestPath) -ne (Get-FileSha256 $backup)) {
         throw 'The existing media runtime manifest backup did not verify.'
     }
-    [IO.File]::Replace($manifestTemp,$manifestPath,$null)
+    Move-VerifiedReplace $manifestTemp $manifestPath
 } else {
     [IO.File]::Move($manifestTemp,$manifestPath)
 }

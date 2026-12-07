@@ -125,13 +125,13 @@ MayaRuntime::MayaRuntime(fs::path directory,unsigned short port,fs::path profile
     if (python.empty()) throw std::runtime_error("Maya's Python environment is missing.");
 }
 bool MayaRuntime::IsServer(const Process& p) const {
-    return MayaRuntimeIsServer(root, python, p);
+    return MayaRuntimeIsServer(root, python, configPath, p);
 }
 bool MayaRuntime::IsChild(const Process& p) const {
     return MayaRuntimeIsChild(root, python, p);
 }
 bool MayaRuntime::IsSupervisor(const Process& p) const {
-    return MayaRuntimeIsSupervisor(root, python, p);
+    return MayaRuntimeIsSupervisor(root, python, configPath, p);
 }
 std::vector<Process> MayaRuntime::Owned() {
     auto all=Snapshot(); std::vector<Process> owned;

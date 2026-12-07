@@ -55,6 +55,11 @@ inline bool MayaUpdateManagerFallbackForBlocker(std::string_view blocker) noexce
            blocker.find("START-MAYA.bat") != std::string_view::npos;
 }
 
+inline bool MayaUpdateCheckBrokerMediaGateFallback(std::string_view blocker) noexcept
+{
+    return blocker == "Maya is reserved for a media job. Retry after the Broker restores the model.";
+}
+
 inline bool MayaUpdateRecheckedTagMatches(const Json &check, const std::string &requestedTag)
 {
     if (requestedTag.empty() || !check.is_object() || !check.contains("latest") || !check["latest"].is_object() ||

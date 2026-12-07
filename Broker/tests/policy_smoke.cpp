@@ -1,5 +1,6 @@
 #include "../src/broker_policy.h"
 #include "../src/broker_stop_policy.h"
+#include "../src/stale_recovery_policy.h"
 #include "../src/media_tool.h"
 #include <iostream>
 #include <stdexcept>
@@ -14,6 +15,7 @@ void Require(bool condition, const char* message) {
 
 int main() {
     using maya_broker::CanTransition;
+    using maya_broker::BrokerMayaStateRecovered;
     using maya_broker::BrokerShouldRestoreLoadedMaya;
     using maya_broker::BrokerAllowsRequest;
     using maya_broker::IsBrokerMcpPath;
@@ -48,6 +50,21 @@ int main() {
     Require(BrokerStopShouldContinueWaiting(true, false, false), "The Manager stopped waiting before the Broker ownership lock was released.");
     Require(!BrokerStopShouldContinueWaiting(true, true, false), "A completed Broker stop kept the Manager waiting.");
     Require(!DeepSeekSlotRetentionEnabled(""), "An unset DeepSeek disk-slot value was treated as enabled.");
+
+    BrokerStaleRecoveryEvidence recoveryEvidence{true, true, true, true, true, true, true, true, true, true};
+    Require(BrokerStaleLeaseRecoveryAllowed(recoveryEvidence),
+            "The exact, idle stale Broker recovery case was not admitted.");
+    recoveryEvidence.mayaIdle = false;
+    Require(!BrokerStaleLeaseRecoveryAllowed(recoveryEvidence),
+            "Stale Broker recovery was allowed while Maya was busy.");
+    recoveryEvidence.mayaIdle = true;
+    recoveryEvidence.listenerOwnerVerified = false;
+    Require(!BrokerStaleLeaseRecoveryAllowed(recoveryEvidence),
+            "Stale Broker recovery was allowed without verifying the 8082 listener owner.");
+    recoveryEvidence.listenerOwnerVerified = true;
+    recoveryEvidence.privateProfileOwned = false;
+    Require(!BrokerStaleLeaseRecoveryAllowed(recoveryEvidence),
+            "Stale Broker recovery was allowed without verifying the private Maya profile.");
 
     Json selectedProfile{{"name", "selected"}, {"env", {{"MAYA_DS4_SLOT_KEEP", "0"}, {"OTHER_SETTING", "preserve"}}}};
     const Json brokerProfile = BrokerProfileWithSlotRetention(selectedProfile);
@@ -106,6 +123,16 @@ int main() {
             "Broker loaded Maya even though it was originally unloaded.");
     Require(BrokerShouldRestoreLoadedMaya(true, true, true),
             "Broker failed to restore Maya after a completed unload and media stop.");
+    Require(BrokerMayaStateRecovered(false, false, true, false),
+            "Broker marked a healthy, currently unloaded Maya as failed before reading its state.");
+    Require(BrokerMayaStateRecovered(false, false, true, true),
+            "Broker refused a healthy current model state when no Broker handoff began.");
+    Require(!BrokerMayaStateRecovered(false, false, false, false),
+            "Broker returned to ready without a healthy, known current model state.");
+    Require(BrokerMayaStateRecovered(true, false, true, false),
+            "Broker failed to preserve an originally unloaded model state.");
+    Require(!BrokerMayaStateRecovered(true, false, true, true),
+            "Broker returned to ready after an originally unloaded model changed during handoff.");
     Require(CanTransition(State::ready, State::draining_requests), "Ready Broker cannot drain for a media lease.");
     Require(!CanTransition(State::ready, State::starting_media), "Broker can start media without draining and unloading Maya.");
     Require(CanTransition(State::draining_requests, State::unloading_maya), "Broker cannot unload Maya after draining.");

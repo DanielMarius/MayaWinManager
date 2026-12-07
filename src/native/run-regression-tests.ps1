@@ -43,23 +43,43 @@ $libraries = 'winhttp.lib advapi32.lib crypt32.lib ole32.lib oleaut32.lib shell3
 $command = @"
 @echo off
 setlocal
+set "ERRORLEVEL="
 set "TMP=$tempRoot"
 set "TEMP=$tempRoot"
 call "$VcVars64Path" >nul
-if errorlevel 1 exit /b 1
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 cd /d "$repoRoot"
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\settings_flow_tests.cpp /Fe"$objectRoot\settings_flow_tests.exe" /link $libraries
-if errorlevel 1 exit /b 1
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\settings_flow_tests.exe"
-if errorlevel 1 exit /b 1
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\model_profile_discovery_tests.cpp /Fe"$objectRoot\model_profile_discovery_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\model_profile_discovery_tests.exe" "$fixtureRoot"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\runtime_ownership_tests.cpp /Fe"$objectRoot\runtime_ownership_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\runtime_ownership_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\chat_stream_tests.cpp src\runtime.cpp /Fe"$objectRoot\chat_stream_tests.exe" /link $libraries
-if errorlevel 1 exit /b 1
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\chat_stream_tests.exe" "$fixtureRoot"
-if errorlevel 1 exit /b 1
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\monitor_window_geometry_tests.cpp /Fe"$objectRoot\monitor_window_geometry_tests.exe" /link user32.lib gdi32.lib
-if errorlevel 1 exit /b 1
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\monitor_window_geometry_tests.exe"
-if errorlevel 1 exit /b 1
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 exit /b 0
 "@
 [IO.File]::WriteAllText($commandPath, $command, [Text.Encoding]::ASCII)
@@ -73,4 +93,4 @@ if ((Test-Path -LiteralPath $stderr) -and (Get-Item -LiteralPath $stderr).Length
 if ($process.ExitCode -ne 0) {
     throw "Win-Manager native regression fixtures failed with exit code $($process.ExitCode). Output: $runRoot"
 }
-Write-Output "Win-Manager native regression fixtures passed (3). Output: $runRoot"
+Write-Output "Win-Manager native regression fixtures passed (5). Output: $runRoot"

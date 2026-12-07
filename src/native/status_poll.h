@@ -68,12 +68,17 @@ constexpr unsigned NativeStatusPollIntervalMs(bool minimized) noexcept
 }
 
 constexpr unsigned NativeMetricsPollIntervalMs(bool minimized, bool monitor, bool offline,
-                                               bool foreground = true) noexcept
+                                               bool monitorVisible = true, bool requestActive = false) noexcept
 {
-    if (offline) return minimized ? 30000u : 10000u;
-    if (minimized) return 5000u;
-    return monitor && foreground ? 1000u : 10000u;
+    if (minimized) return offline ? 30000u : 5000u;
+    // Keep the idle cadence in step with Maya; halve the visible cadence only while a request
+    // is reading or generating. The metrics worker is single-flight, so polls never queue.
+    if (monitor) return monitorVisible && requestActive && !offline ? 500u : monitorVisible ? 1000u : 5000u;
+    return 10000u;
 }
+
+constexpr unsigned NativeMetricsRequestTimeoutMs = 3000u;
+constexpr unsigned NativeStatusRequestTimeoutMs = 3000u;
 
 constexpr bool NativeJobShowsProgress(bool backgroundPoll, bool routineRefresh = false) noexcept
 {

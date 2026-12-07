@@ -35,8 +35,15 @@ inline std::string NativeHttpApiErrorText(const std::string &body, unsigned stat
 class MayaHttp {
 public:
     explicit MayaHttp(Configuration config) : cfg(std::move(config)) {}
-    HttpReply Request(const wchar_t* method,const wchar_t* path,const Json* body=nullptr) const {
-        auto session=OpenSession(); auto conn=WinHttpConnect(session,cfg.ConnectHost().c_str(),cfg.port,0);
+    HttpReply Request(const wchar_t* method,const wchar_t* path,const Json* body=nullptr,
+                      DWORD perOperationTimeoutMs=0) const {
+        auto session=OpenSession();
+        if(!session)throw std::runtime_error("Maya API connection failed.");
+        if(perOperationTimeoutMs && !WinHttpSetTimeouts(session,perOperationTimeoutMs,perOperationTimeoutMs,
+                                                         perOperationTimeoutMs,perOperationTimeoutMs)) {
+            WinHttpCloseHandle(session);throw std::runtime_error("Maya API timeout could not be configured.");
+        }
+        auto conn=WinHttpConnect(session,cfg.ConnectHost().c_str(),cfg.port,0);
         auto req=conn?WinHttpOpenRequest(conn,method,path,nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,0):nullptr;
         if(!req){if(conn)WinHttpCloseHandle(conn);WinHttpCloseHandle(session);throw std::runtime_error("Maya API connection failed.");}
         auto headers=Headers(body!=nullptr);std::string data=body?body->dump(-1,' ',false,Json::error_handler_t::replace):std::string();
@@ -47,7 +54,9 @@ public:
         if(!sent)throw std::runtime_error("Maya API request failed.");
         return out;
     }
-    Json Get(const wchar_t* path) const { auto r=Request(L"GET",path);if(r.status<200||r.status>=300)ApiError(r);return Parse(r.body); }
+    Json Get(const wchar_t* path,DWORD perOperationTimeoutMs=0) const {
+        auto r=Request(L"GET",path,nullptr,perOperationTimeoutMs);if(r.status<200||r.status>=300)ApiError(r);return Parse(r.body);
+    }
     Json Post(const wchar_t* path,const Json& body) const { auto r=Request(L"POST",path,&body);if(r.status<200||r.status>=300)ApiError(r);return Parse(r.body); }
     Json ExtractAttachment(const std::string& encodedName,const std::string& bytes,
                            std::atomic<HINTERNET>& active,const std::atomic_bool& cancelled) const {

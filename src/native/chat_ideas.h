@@ -19,11 +19,13 @@ inline const std::array<NativeChatIdea, 4> &NativeChatIdeas(bool turbo)
 }
 
 inline std::wstring NativeGreetingModelCard(const std::wstring &model, unsigned long long context,
-                                             bool images, bool ready, const wchar_t *connectionStatus = nullptr)
+                                             bool images, bool ready, const wchar_t *connectionStatus = nullptr,
+                                             const wchar_t *modelState = nullptr)
 {
     std::wstring text = model.empty() ? L"No model loaded" : model;
     if (connectionStatus && *connectionStatus) text += L"  ·  " + std::wstring(connectionStatus);
     else text += ready ? L"  ·  Ready" : L"  ·  Unavailable";
+    if (modelState && *modelState) text += L"  ·  " + std::wstring(modelState);
     if (context) text += L"  ·  " + std::to_wstring((context + 500) / 1000) + L"K context";
     text += images ? L"  ·  Images on" : L"  ·  Images off";
     text += L"  ·  Switch model";

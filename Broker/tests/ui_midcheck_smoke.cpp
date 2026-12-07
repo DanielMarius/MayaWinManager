@@ -130,6 +130,9 @@ int main()
     assert(!MayaUpdateOnlyVersionConflict("Git command failed without conflict details\n"));
     assert(MayaUpdateManagerFallbackForBlocker("Local tracked changes conflict with Maya v1.1.88; the source was not changed."));
     assert(!MayaUpdateManagerFallbackForBlocker("Maya's CUDA dependency preflight failed."));
+    assert(MayaUpdateCheckBrokerMediaGateFallback("Maya is reserved for a media job. Retry after the Broker restores the model."));
+    assert(!MayaUpdateCheckBrokerMediaGateFallback("Maya Broker is changing its engine state; retry shortly."));
+    assert(!MayaUpdateCheckBrokerMediaGateFallback("Maya's update endpoint could not be reached."));
 
     assert(NativePageScrollLimit(690, 700) == 0);
     assert(NativePageScrollLimit(740, 700) == 40);

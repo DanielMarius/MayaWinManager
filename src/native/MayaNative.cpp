@@ -29,6 +29,7 @@
 #include "model_leftover.h"
 #include "model_details.h"
 #include "model_catalog.h"
+#include "model_brand.h"
 #include "model_profile_discovery.h"
 #include "model_switch_result.h"
 #include "model_switch_watch.h"
@@ -183,7 +184,7 @@ constexpr BrokerAssetCategory BrokerAssetCategories[] = {
 };
 constexpr UINT NativeCompactToggleId = 219, NativeTrayOpenId = 224, NativeTrayCompactId = 225,
                NativeTrayExitId = 226, NativeTrayMessageId = WM_APP + 20, NativeRestartTimerId = 14,
-               NativeBrokerSwitchAnimationTimerId = 15;
+               NativeBrokerSwitchAnimationTimerId = 15, NativeBrokerStatusPollTimerId = 16;
 constexpr int NativeCompactClientWidth = 900, NativeCompactClientHeight = 154;
 constexpr int NativeManagerMinClientWidth = 960, NativeManagerMinClientHeight = 600;
 constexpr int NativeBrokerActiveButtonMinimumWidth = 144;
@@ -191,6 +192,8 @@ constexpr int NativeScrollablePageMinimumBodyHeight = 650;
 constexpr int NativeLayoutReferenceTop = NativePageHeaderBottom, NativeLayoutReferenceBottom = 736, NativeLayoutBottomMargin = 12;
 constexpr DWORD NativeThemedDropdownStyle = CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
 static_assert(752 + 120 + 28 == NativeCompactClientWidth);
+static_assert(NativeBrokerStatusPollTimerId != NativeRestartTimerId &&
+              NativeBrokerStatusPollTimerId != NativeBrokerSwitchAnimationTimerId);
 static_assert(ATTACHMENT_OPEN_BASE + 30000 <= ATTACHMENT_REMOVE_BASE &&
               ATTACHMENT_REMOVE_BASE + 30000 == ATTACHMENT_REMOVE_ALL);
 constexpr UINT WM_DONE = WM_APP + 10, WM_STREAM = WM_APP + 11, WM_LIVE_METRICS = WM_APP + 12,
@@ -247,6 +250,7 @@ enum Job
     J_TOKENS,
     J_REPORT,
     J_BROKER,
+    J_BROKER_STATUS,
     J_COMFY_PACKAGE
 };
 struct Message
@@ -507,6 +511,7 @@ std::string g_brokerOperation;
 bool g_brokerSwitchPendingAfterMetrics = false;
 bool g_brokerModeSwitchDeferred = false;
 bool g_brokerModeSwitchOperation = false, g_brokerModeSwitchTargetBroker = false;
+bool g_brokerStatusPollInFlight = false, g_brokerStatusStale = false;
 bool g_brokerSwitchPendingAfterStatus = false;
 bool g_brokerSwitchAnimationRunning = false;
 bool g_brokerTreeShowsRepositories = false;
@@ -557,7 +562,8 @@ bool g_refreshModelsWhenIdle = false, g_chatModelMenuOpen = false, g_chatModelMe
      g_aboutCopyRequested = false, g_aboutReportRequest = false;
 bool g_monitorVramHitFresh = false;
 HFONT g_font{}, g_bold{}, g_brandFont{}, g_small{}, g_sidebarModelFont{}, g_mono{};
-    HICON g_mayaIconLarge{}, g_mayaIconSmall{}, g_deepseekIcon{};
+HICON g_mayaIconLarge{}, g_mayaIconSmall{};
+HICON g_modelBrandIcons[7]{};
 HFONT g_sidebarIconFont{}, g_sidebarIconCompactFont{};
 HBRUSH g_bgBrush{}, g_sideBrush{}, g_cardBrush{}, g_fieldBrush{};
 std::wstring g_monitorCellText;
@@ -2350,6 +2356,15 @@ std::wstring StatusText()
         return NativeApiConnectionText(g_apiConnection);
     return g_online ? L"Connected" : L"Maya is offline";
 }
+bool NativeMayaHealthReportsLoadedModel(const Json &health)
+{
+    if (!health.is_object()) return false;
+    const auto unloaded = health.find("unloaded");
+    if (unloaded != health.end() && unloaded->is_boolean()) return !unloaded->get<bool>();
+    const auto loaded = health.find("model_loaded");
+    if (loaded != health.end() && loaded->is_boolean()) return loaded->get<bool>();
+    return true; // Preserve compatibility with older Maya health responses without a loaded-state field.
+}
 int NativeButtonLabelWidth(HWND reference, HWND button, int minimum, int padding = 32)
 {
     if (!button || !reference) return minimum;
@@ -2945,15 +2960,25 @@ void UpdateSavingsSidebar()
     if (!label.empty()) SetText(g_savedLine, W(label));
     ShowWindow(g_savedLine, g_sidebarOpen && !label.empty() ? SW_SHOW : SW_HIDE);
 }
-void UpdateMetricsPollTimer(bool minimized, bool foreground)
+void UpdateMetricsPollTimer(bool minimized)
 {
     if (!g_hwnd) return;
     const bool offline = g_apiConnection == NativeApiConnection::API_KEY ||
                         g_apiConnection == NativeApiConnection::UNREACHABLE;
-    const UINT interval = NativeMetricsPollIntervalMs(minimized, g_page == MONITOR, offline, foreground);
-    if (interval == g_metricsPollIntervalMs) return;
+    const bool monitorVisible = g_page == MONITOR && IsWindowVisible(g_hwnd) != FALSE;
+    const bool requestActive = MonitorRequestActivityFor(g_metrics) != MonitorRequestActivity::idle;
+    const UINT interval = NativeMetricsPollIntervalMs(minimized, g_page == MONITOR, offline, monitorVisible, requestActive);
     g_metricsPollIntervalMs = interval;
+    // Treat timer 2 as a one-shot. The next poll starts only after the current
+    // /metrics response is processed, so a slow request cannot cause an
+    // immediate back-to-back request when the old repeating timer fires.
+    KillTimer(g_hwnd, 2);
     SetTimer(g_hwnd, 2, interval, nullptr);
+}
+void ResetMetricsPollTimerAfterFailure()
+{
+    // A failed request should not be retried immediately after a timeout.
+    if (g_hwnd) SetTimer(g_hwnd, 2, g_metricsPollIntervalMs, nullptr);
 }
 void ScheduleContextMeter();
 void ShowModelSettingsFields(bool show);
@@ -2991,7 +3016,7 @@ void ShowPage(Page page)
         g_otherPageScrollLimit = 0;
     }
     g_page = page;
-    UpdateMetricsPollTimer(IsIconic(g_hwnd) != FALSE, GetForegroundWindow() == g_hwnd);
+    UpdateMetricsPollTimer(IsIconic(g_hwnd) != FALSE);
     if (previousPage != page)
     {
         InvalidateRect(g_nav[(int)previousPage], nullptr, FALSE);
@@ -3023,7 +3048,7 @@ void ShowPage(Page page)
                      RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
     }
     if (page == MONITOR)
-        BeginJob(J_REFRESH);
+        BeginJob(J_REFRESH, nullptr, true);
     if (page == MODELS)
         RequestModelsWhenIdle(false);
     if (page == SETTINGS)
@@ -5169,10 +5194,12 @@ void RequestChatCancellation(std::string id, std::wstring profile)
     }).detach();
 }
 
-void WorkerJob(Job job, std::wstring action, bool backgroundPoll, std::string input = {})
+void WorkerJob(Job job, std::wstring action, bool backgroundPoll, std::string input = {},
+               std::string brokerOperationOverride = {})
 {
     auto profile = g_profile;
-    const auto brokerOperation = g_brokerOperation;
+    const auto brokerOperation = brokerOperationOverride.empty()
+        ? g_brokerOperation : std::move(brokerOperationOverride);
     const bool bootstrapInstall = job == J_UPDATE_START && g_updateBootstrapInstall;
     std::thread([job, action = std::move(action), profile, backgroundPoll, input = std::move(input),
                  brokerOperation, bootstrapInstall]() mutable {
@@ -5182,7 +5209,8 @@ void WorkerJob(Job job, std::wstring action, bool backgroundPoll, std::string in
                 : job == J_UPDATE_CHECK ? 20U * 60U * 1000U
                 : job == J_RESTART ? 660000 : job == J_UPDATE_START ? 3600000
                 : job == J_COMFY_PACKAGE && action == L"comfy-install" ? 45U * 60U * 1000U
-                : job == J_BROKER ? NativeBrokerWorkerTimeoutMs(brokerOperation) : 180000;
+                : (job == J_BROKER || job == J_BROKER_STATUS)
+                    ? NativeBrokerWorkerTimeoutMs(brokerOperation) : 180000;
             const size_t outputLimit = job == J_BROKER && brokerOperation == "tree" ? 16 * 1024 * 1024 : 131072;
             auto j = RunWorker(g_worker, g_root, action.c_str(), timeout, g_root / profile, input, outputLimit);
             if (!input.empty()) SecureZeroMemory(input.data(), input.size());
@@ -5197,8 +5225,12 @@ void WorkerJob(Job job, std::wstring action, bool backgroundPoll, std::string in
 }
 void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
 {
-    const bool backgroundRoutine = backgroundPoll &&
-        (job == J_UPDATE_CHECK || job == J_TURBO_INFO || job == J_MCP);
+    // Metrics are read-only and single-flight; a slow poll must not block chat or the window controls.
+    const bool backgroundRoutine = job == J_REFRESH || (backgroundPoll &&
+        (job == J_UPDATE_CHECK || job == J_TURBO_INFO || job == J_MCP || job == J_BROKER_STATUS));
+    if (job == J_REFRESH && (g_busy == J_START || g_busy == J_STOP || g_busy == J_RESTART ||
+                            g_busy == J_UPDATE_START || g_busy == J_BROKER))
+        return;
     const bool isModelSettingsRequest = job == J_MODEL_SETTINGS_PREVIEW || job == J_MODEL_SETTINGS_SAVE;
     const bool settingsDuringChat = isModelSettingsRequest && g_busy == J_CHAT &&
         NativeModelSettingsRequestMayOverlapChat(true, g_modelSettingsRequestInFlight != J_NONE);
@@ -5207,6 +5239,7 @@ void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
         return;
     if (job == J_UPDATE_CHECK && g_updateCheckInFlight) return;
     if (job == J_TURBO_INFO && g_turboInfoInFlight) return;
+    if (job == J_BROKER_STATUS && g_brokerStatusPollInFlight) return;
     if (g_busy != J_NONE && job != J_STATUS && !settingsDuringChat && !mcpDuringChat && !backgroundRoutine)
         return;
     if (job == J_MCP && g_mcpPollInFlight.exchange(true))
@@ -5217,6 +5250,7 @@ void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
         g_modelSettingsRequestInFlight = job;
     if (job == J_UPDATE_CHECK) g_updateCheckInFlight = true;
     if (job == J_TURBO_INFO) g_turboInfoInFlight = true;
+    if (job == J_BROKER_STATUS) g_brokerStatusPollInFlight = true;
     if (!settingsDuringChat && !mcpDuringChat && !backgroundRoutine)
         g_busy = job;
     UpdateChatActionButtons();
@@ -5240,16 +5274,18 @@ void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
         SetTimer(g_hwnd, NativeRestartTimerId, 1000, nullptr);
         SetText(g_status, L"Restarting Maya… 00:00 elapsed");
     }
-    if (job == J_BROKER)
+    if (job == J_BROKER || job == J_BROKER_STATUS)
     {
-        std::string input = g_brokerRequest.dump();
-        if (g_brokerRequest.contains("token") && g_brokerRequest["token"].is_string())
+        const bool statusPoll = job == J_BROKER_STATUS;
+        std::string input = statusPoll ? Json{{"operation", "status"}}.dump() : g_brokerRequest.dump();
+        if (!statusPoll && g_brokerRequest.contains("token") && g_brokerRequest["token"].is_string())
         {
             auto &secret = g_brokerRequest["token"].get_ref<std::string &>();
             if (!secret.empty()) SecureZeroMemory(secret.data(), secret.size());
         }
-        g_brokerRequest = Json::object();
-        WorkerJob(job, L"broker", false, std::move(input));
+        if (!statusPoll) g_brokerRequest = Json::object();
+        const auto operation = statusPoll ? std::string("status") : g_brokerOperation;
+        WorkerJob(job, L"broker", backgroundRoutine, std::move(input), operation);
         return;
     }
     if (job == J_START || job == J_STOP || job == J_RESTART || job == J_UPDATE_CHECK || job == J_UPDATE_START)
@@ -5285,10 +5321,10 @@ void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
             switch (job)
             {
             case J_STATUS:
-                j = a.Get(L"/health");
+                j = a.Get(L"/health", NativeStatusRequestTimeoutMs);
                 break;
             case J_REFRESH:
-                j = a.Get(allRequests ? L"/metrics?requests=all" : L"/metrics");
+                j = a.Get(allRequests ? L"/metrics?requests=all" : L"/metrics", NativeMetricsRequestTimeoutMs);
                 break;
             case J_REPORT: {
                 const auto reply = a.Request(L"GET", L"/api/report");
@@ -5299,12 +5335,18 @@ void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
                 j = reply.body;
                 break;
             }
-            case J_MODELS:
-                j = a.Get(L"/api/models");
+            case J_MODELS: {
+                try { j = a.Get(L"/api/models"); }
+                catch (const MayaHttpError& error)
+                {
+                    if (!NativeModelListCanUseLocalProfiles(error.status)) throw;
+                    j = Json{{"models", Json::array()}};
+                }
                 j = NativeMergeLocalModelProfiles(std::move(j), mayaRoot, Utf8(profile));
                 if (ModelContextTelemetryRequested(j))
                     try { j["live_context"] = a.Get(L"/api/context"); } catch (...) { j["live_context"] = Json::object(); }
                 break;
+            }
             case J_CATALOG:
                 j = a.Get(L"/api/catalog");
                 break;
@@ -5694,6 +5736,11 @@ void UpdateBrokerStatusDisplay()
 
 void BeginBrokerRequest(Json request)
 {
+    if (g_brokerStatusPollInFlight)
+    {
+        SetText(g_status, L"Broker status is refreshing. Try that action again in a moment.");
+        return;
+    }
     if (g_busy != J_NONE || g_modelSettingsRequestInFlight != J_NONE)
     {
         const bool abandonedModeSwitch = g_brokerModeSwitchOperation || g_brokerSwitchPendingAfterStatus;
@@ -6405,7 +6452,7 @@ void LoadStatusData()
         try
         {
             MayaHttp a(Configuration(g_root, profile));
-            auto h = a.Get(L"/health");
+            auto h = a.Get(L"/health", NativeStatusRequestTimeoutMs);
             PostDone(J_STATUS, h);
         }
         catch (const std::exception &e)
@@ -6426,7 +6473,7 @@ void RequestLiveMetrics(bool allRequests)
         try
         {
             MayaHttp api(Configuration(g_root, profile));
-            result = api.Get(allRequests ? L"/metrics?requests=all" : L"/metrics");
+            result = api.Get(allRequests ? L"/metrics?requests=all" : L"/metrics", NativeMetricsRequestTimeoutMs);
         }
         catch (const MayaHttpError &e)
         {
@@ -7699,8 +7746,8 @@ void UpdateGreeting()
     {
         const auto modelName = g_health.value("model", std::string());
         const auto status = g_health.value("status", std::string());
-        const bool activeModel = g_online && status == "ok" && !modelName.empty() &&
-            modelName != "unknown" && modelName != "unloaded" && g_health.value("model_loaded", true);
+        const bool activeModel = g_online && status == "ok" && NativeMayaHealthReportsLoadedModel(g_health) &&
+            !modelName.empty() && modelName != "unknown" && modelName != "unloaded";
         ShowWindow(g_modelSidebar, activeModel ? SW_SHOW : SW_HIDE);
         if (!activeModel)
             SetText(g_modelSidebar, L"");
@@ -7725,11 +7772,14 @@ void UpdateGreeting()
     if (g_greetingModel)
     {
         const auto model = g_health.value("model_label", g_health.value("model", std::string()));
+        const auto status = g_health.value("status", std::string());
+        const bool mayaReady = g_online && status == "ok";
+        const bool modelLoaded = NativeMayaHealthReportsLoadedModel(g_health);
         const auto connectionStatus = NativeApiConnectionText(g_apiConnection);
         SetText(g_greetingModel, NativeGreetingModelCard(W(model),
             (unsigned long long)g_health.value("max_context", 0LL), g_health.value("images", false),
-            g_online && g_health.value("status", std::string()) == "ok",
-            *connectionStatus ? connectionStatus : nullptr));
+            mayaReady && modelLoaded, *connectionStatus ? connectionStatus : nullptr,
+            mayaReady && !modelLoaded ? L"Model not loaded" : nullptr));
         ShowWindow(g_greetingModel, empty ? SW_SHOW : SW_HIDE);
     }
     const auto &ideas = NativeChatIdeas(g_turboData.value("on", false));
@@ -9142,51 +9192,48 @@ void DrawResponsiveNeonPanel(HDC dc, RECT r, COLORREF edge = C_CYAN, int radius 
     DrawNeonPanel(dc, NativeResponsivePaintRect(r), edge, radius);
 }
 
-std::pair<std::wstring, COLORREF> ModelAvatarStyle(const std::string &identity)
-{
-    std::string name = identity;
-    std::transform(name.begin(), name.end(), name.begin(),
-        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    if (name.find("qwen") != std::string::npos) return {L"Q", RGB(255, 142, 64)};
-    if (name.find("deepseek") != std::string::npos) return {L"D", RGB(91, 111, 255)};
-    if (name.find("glm") != std::string::npos || name.find("z.ai") != std::string::npos) return {L"Z", RGB(164, 125, 255)};
-    if (name.find("minimax") != std::string::npos) return {L"M", RGB(240, 91, 153)};
-    if (name.find("hunyuan") != std::string::npos || name.find("hy4") != std::string::npos) return {L"H", RGB(51, 166, 255)};
-    if (name.find("llama") != std::string::npos) return {L"L", RGB(87, 190, 133)};
-    if (name.find("gemma") != std::string::npos) return {L"G", RGB(115, 154, 255)};
-    if (name.find("mistral") != std::string::npos) return {L"M", RGB(255, 174, 76)};
-    if (name.find("phi") != std::string::npos) return {L"Φ", RGB(184, 130, 255)};
-    if (identity.empty()) return {L"M", C_CYAN};
-    return {W(identity.substr(0, 1)), C_CYAN};
-}
-
 void DrawModelBrandAvatar(HDC dc, const RECT &icon, const std::string &identity)
 {
-    std::string lowered = identity;
-    std::transform(lowered.begin(), lowered.end(), lowered.begin(),
-        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    if (lowered.find("deepseek") != std::string::npos && g_deepseekIcon)
+    const int brand = NativeModelBrandIconIndex(identity);
+    if (brand >= 0 && g_modelBrandIcons[brand])
     {
         const int size = std::min(icon.right - icon.left, icon.bottom - icon.top);
-        DrawIconEx(dc, icon.left, icon.top, g_deepseekIcon, size, size, 0, nullptr, DI_NORMAL);
+        DrawIconEx(dc, icon.left, icon.top, g_modelBrandIcons[brand], size, size, 0, nullptr, DI_NORMAL);
         return;
     }
-    const auto [glyph, edge] = ModelAvatarStyle(identity);
     HBRUSH brush = CreateSolidBrush(C_CARD3);
-    HPEN pen = CreatePen(PS_SOLID, 2, edge);
+    HPEN pen = CreatePen(PS_SOLID, 2, C_CYAN);
     const auto oldBrush = SelectObject(dc, brush);
     const auto oldPen = SelectObject(dc, pen);
     RoundRect(dc, icon.left, icon.top, icon.right, icon.bottom, 12, 12);
+    const int size = std::min(icon.right - icon.left, icon.bottom - icon.top);
+    const int inset = std::max(5, size / 4);
+    const RECT chip{icon.left + inset, icon.top + inset, icon.right - inset, icon.bottom - inset};
+    const auto oldChipBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    Rectangle(dc, chip.left, chip.top, chip.right, chip.bottom);
+    for (int i = 1; i <= 3; ++i)
+    {
+        const int x = chip.left + (chip.right - chip.left) * i / 4;
+        const int y = chip.top + (chip.bottom - chip.top) * i / 4;
+        MoveToEx(dc, x, icon.top + 2, nullptr); LineTo(dc, x, chip.top);
+        MoveToEx(dc, x, chip.bottom, nullptr); LineTo(dc, x, icon.bottom - 2);
+        MoveToEx(dc, icon.left + 2, y, nullptr); LineTo(dc, chip.left, y);
+        MoveToEx(dc, chip.right, y, nullptr); LineTo(dc, icon.right - 2, y);
+    }
+    SelectObject(dc, oldChipBrush);
     SelectObject(dc, oldBrush);
     SelectObject(dc, oldPen);
     DeleteObject(brush);
     DeleteObject(pen);
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, edge);
-    const auto oldFont = SelectObject(dc, g_bold);
-    DrawTextW(dc, glyph.c_str(), -1, const_cast<RECT *>(&icon),
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    if (oldFont) SelectObject(dc, oldFont);
+}
+
+void DestroyModelBrandIcons()
+{
+    for (auto &icon : g_modelBrandIcons)
+    {
+        if (icon) DestroyIcon(icon);
+        icon = nullptr;
+    }
 }
 
 void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
@@ -9269,13 +9316,8 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
     }
 
     RECT icon{card.left + 14, card.top + 16, card.left + 58, card.top + 60};
-    std::string avatarIdentity = title;
-    if (model && model->is_object())
-    {
-        for (const char *key : {"family", "repo", "id"})
-            if (model->contains(key) && (*model)[key].is_string())
-                avatarIdentity += " " + (*model)[key].get<std::string>();
-    }
+    const std::string avatarIdentity = model && model->is_object()
+        ? NativeModelBrandIdentity(title, *model) : title;
     DrawModelBrandAvatar(dc, icon, avatarIdentity);
 
     const int textLeft = card.left + 70;
@@ -9910,6 +9952,7 @@ void DrawMonitorBrokerCard(HDC dc, const RECT &card)
     const bool brokerProcess = MayaBrokerProcessPresent();
     const auto state = g_brokerData.value("state", std::string());
     const bool privateMaya = g_brokerData.value("maya_private", false);
+    const bool stale = g_brokerStatusStale;
     const bool ready = brokerProcess && state == "ready";
     const bool recovery = brokerProcess && (state == "failed" || privateMaya && state != "ready");
     DrawNeonPanel(dc, card, C_CYAN, 16);
@@ -9921,7 +9964,10 @@ void DrawMonitorBrokerCard(HDC dc, const RECT &card)
     SetTextColor(dc, C_MUTED);
     SelectObject(dc, g_small);
     RECT note{card.left + 18, card.top + 11, card.right - 18, card.top + 32};
-    DrawTextW(dc, L"Read-only · refreshed while Monitor is open", -1, &note,
+    const auto noteText = stale ? L"Last status read failed · retrying"
+        : g_brokerStatusPollInFlight ? L"Refreshing Broker status…"
+        : L"Read-only · updated every 2 sec while Monitor is visible";
+    DrawTextW(dc, noteText, -1, &note,
               DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 
     const bool mediaReady = g_brokerData.value("media_runtime_ready", false);
@@ -9934,8 +9980,9 @@ void DrawMonitorBrokerCard(HDC dc, const RECT &card)
     const std::string model = g_brokerData.value("model", std::string());
     struct Cell { const wchar_t *label; std::wstring value; COLORREF color; };
     const Cell cells[] = {
-        {L"SERVICE", recovery ? L"Recovery needed" : ready ? L"Ready" : brokerProcess ? L"Starting" : L"Stopped",
-         recovery ? C_WARN : ready ? C_GREEN_TEXT : C_MUTED},
+        {L"SERVICE", stale ? (brokerProcess ? L"Status stale" : L"Unavailable")
+             : recovery ? L"Recovery needed" : ready ? L"Ready" : brokerProcess ? L"Starting" : L"Stopped",
+         stale || recovery ? C_WARN : ready ? C_GREEN_TEXT : C_MUTED},
         {L"MEDIA RUNTIME", mediaReady ? L"Installed" : L"Missing",
          mediaReady ? C_GREEN_TEXT : C_WARN},
         {L"MEDIA LEASE", !mediaLeaseKnown ? L"Unknown" : mediaLease ? L"In use" : L"Idle",
@@ -10712,6 +10759,49 @@ void InvalidateMonitorThroughput(HWND h)
     }
 }
 
+// Request growth changes only the trailing card and its scroll range; avoid relaying out the full window.
+void UpdateMonitorRequestCardLayout(HWND h)
+{
+    if (!h || g_page != MONITOR || !g_monitorRequests) return;
+    RECT client{};
+    if (!GetClientRect(h, &client)) return;
+
+    const int pageX = SidebarContentLeft();
+    const auto bounds = MonitorPageBoundsFor(pageX, std::max(0, (int)client.right - pageX - 28));
+    const auto rows = MonitorGpuRows(g_metrics);
+    const bool expanded = g_monitorGpuOpen >= 0;
+    const size_t requestRows = (size_t)std::max(0, ListView_GetItemCount(g_monitorRequests));
+    const int contentTop = MonitorPageContentTop(bounds.width, g_metrics);
+    const int scrollLimit = MonitorPageScrollLimit(contentTop, bounds.width, rows.size(), expanded,
+                                                    client.bottom - 22, requestRows);
+    const int previousScroll = g_monitorScrollY;
+    g_pageScrollLimit = scrollLimit;
+    g_monitorScrollY = std::clamp<int>((int)g_monitorScrollY, 0, scrollLimit);
+
+    const int pageTop = contentTop - g_monitorScrollY;
+    const int actionsTop = MonitorGpuActionsTop(pageTop, bounds.width, rows.size(), expanded);
+    const int textY = actionsTop + 40;
+    const bool showAll = g_allRequests || MonitorInteger(g_metrics, "requests_kept") > 12;
+    const int pageHeaderTop = NativePageUsesGenericScroll() ? NativePageGenericContentTop : NativeLayoutReferenceTop;
+    const bool headerVisible = textY >= pageHeaderTop && textY + 30 <= client.bottom;
+    const int paintedTextY = NativeResponsivePaintY(textY - 4);
+    const int dirtyTop = previousScroll != g_monitorScrollY
+        ? NativeLayoutReferenceTop : std::clamp<int>(paintedTextY, 0, (int)client.bottom);
+    const RECT dirty{bounds.left, dirtyTop, bounds.left + bounds.width, client.bottom};
+    NativeLayoutTransition transition(&dirty);
+
+    Place(g_monitorRequestsHeading, bounds.left + 2, textY,
+          std::max(80, bounds.width - (showAll ? 160 : 4)), 24);
+    Place(g_requestToggle, bounds.left + std::max(0, bounds.width - 152), textY - 4, 148, 30);
+    ShowWindow(g_monitorRequestsHeading, headerVisible ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_requestToggle, headerVisible && showAll ? SW_SHOW : SW_HIDE);
+
+    const int64_t requestHeight64 = std::max<int64_t>(MonitorRequestCardHeight,
+        (int64_t)requestRows * MonitorRequestCardHeight);
+    const int requestHeight = (int)std::min<int64_t>(requestHeight64, std::numeric_limits<int>::max());
+    Place(g_monitorRequests, bounds.left, textY + 30, bounds.width, requestHeight);
+}
+
 bool UpdateMonitorVramHitExpiryTimer()
 {
     if (!g_hwnd) return false;
@@ -10736,6 +10826,7 @@ void UpdateMonitorView(const Json *previousMetrics = nullptr, const Json *previo
 {
     const bool vramHitExpired = UpdateMonitorVramHitExpiryTimer();
     g_monitorPrefillPeak = UpdateMonitorPrefillPeak(g_metrics, g_monitorPrefillPeakState);
+    bool requestCountChanged = false;
     if (g_monitorRequests)
     {
         const auto requestRows = [](const Json &metrics) -> const Json *
@@ -10743,21 +10834,30 @@ void UpdateMonitorView(const Json *previousMetrics = nullptr, const Json *previo
             return metrics.is_object() && metrics.contains("requests") ? &metrics["requests"] : nullptr;
         };
         const Json *currentRequests = requestRows(g_metrics);
-        const Json *oldRequests = previousMetrics ? requestRows(*previousMetrics) : nullptr;
-        const bool requestsChanged = !previousMetrics ||
-            (currentRequests ? (!oldRequests || *currentRequests != *oldRequests) : oldRequests != nullptr);
         const int count = currentRequests && currentRequests->is_array()
             ? (int)std::min<size_t>(currentRequests->size(), (size_t)std::numeric_limits<int>::max()) : 0;
         const int previousCount = ListView_GetItemCount(g_monitorRequests);
-        if (requestsChanged || previousCount != count)
+        const bool countChanged = previousCount != count;
+        requestCountChanged = countChanged;
+        // Maya prepends the active/newest request; older rows are immutable. Compare only that
+        // row and the list size instead of deep-comparing every historical request on the UI thread.
+        const bool latestRequestChanged = !previousMetrics ||
+            !MonitorPageMetricEqual(MonitorPageLatestRequest(*previousMetrics), MonitorPageLatestRequest(g_metrics));
+        const bool requestsChanged = countChanged || latestRequestChanged;
+        if (requestsChanged)
         {
-            ListView_SetItemCountEx(g_monitorRequests, count, LVSICF_NOSCROLL);
-            if (count > 0) ListView_RedrawItems(g_monitorRequests, 0, count - 1);
-            InvalidateRect(g_monitorRequests, nullptr, FALSE);
-            if (g_page == MONITOR && previousCount != count)
+            if (countChanged) ListView_SetItemCountEx(g_monitorRequests, count, LVSICF_NOSCROLL);
+            if (g_page == MONITOR && IsWindowVisible(g_monitorRequests) && count > 0)
             {
-                NativeLayoutTransition transition;
-                Layout();
+                const int top = std::max(0, ListView_GetTopIndex(g_monitorRequests));
+                if (countChanged)
+                {
+                    const int visible = std::max(1, ListView_GetCountPerPage(g_monitorRequests));
+                    const int last = std::min(count - 1, top + visible - 1);
+                    if (top <= last) ListView_RedrawItems(g_monitorRequests, top, last);
+                }
+                else if (top == 0)
+                    ListView_RedrawItems(g_monitorRequests, 0, 0);
             }
         }
     }
@@ -10794,11 +10894,16 @@ void UpdateMonitorView(const Json *previousMetrics = nullptr, const Json *previo
             const RECT dirty{region.left, region.top, region.right, region.bottom};
             InvalidateRect(g_hwnd, &dirty, FALSE);
         }
-        else if (previousMetrics && MonitorWarnings(*previousMetrics) != MonitorWarnings(g_metrics))
+        else
         {
-            const RECT dirty{bounds.left, NativeLayoutReferenceTop - g_monitorScrollY, bounds.left + bounds.width,
-                             monitorContentTop - g_monitorScrollY};
-            InvalidateRect(g_hwnd, &dirty, FALSE);
+            if (requestCountChanged)
+                UpdateMonitorRequestCardLayout(g_hwnd);
+            if (previousMetrics && MonitorWarnings(*previousMetrics) != MonitorWarnings(g_metrics))
+            {
+                const RECT dirty{bounds.left, NativeLayoutReferenceTop - g_monitorScrollY, bounds.left + bounds.width,
+                                 monitorContentTop - g_monitorScrollY};
+                InvalidateRect(g_hwnd, &dirty, FALSE);
+            }
         }
         const auto regions = MonitorPageRefreshRegionsFor(
             bounds.left, monitorContentTop - g_monitorScrollY, bounds.width, rows.size(), fold && g_monitorGpuOpen >= 0,
@@ -11206,7 +11311,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         SetTimer(h, 1, NativeStatusPollIntervalMs(false), nullptr);
         SetTimer(h, 2, g_metricsPollIntervalMs, nullptr);
         SetTimer(h, 10, 10000, nullptr);
-        SetTimer(h, 14, 10000, nullptr);
+        SetTimer(h, NativeBrokerStatusPollTimerId, 2000, nullptr);
         LoadStatusData();
         return 0;
     }
@@ -11220,7 +11325,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             g_statusPollIntervalMs = pollInterval;
             SetTimer(h, 1, g_statusPollIntervalMs, nullptr);
         }
-        UpdateMetricsPollTimer(w == SIZE_MINIMIZED, GetForegroundWindow() == h);
+        UpdateMetricsPollTimer(w == SIZE_MINIMIZED);
         Layout();
         UpdateComposerHeight();
         if (w == SIZE_MINIMIZED && g_minimizeToTray && g_trayIconAdded)
@@ -11264,7 +11369,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     }
     if (m == WM_ACTIVATE)
-        UpdateMetricsPollTimer(IsIconic(h) != FALSE, LOWORD(w) != WA_INACTIVE);
+        UpdateMetricsPollTimer(IsIconic(h) != FALSE);
     if (g_pageScrollLimit > 0 &&
         (m == WM_MOUSEWHEEL || (m == WM_VSCROLL && l == 0) ||
          (m == WM_KEYDOWN && (w == VK_NEXT || w == VK_PRIOR))))
@@ -12308,7 +12413,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 : d->rcItem.left + (d->rcItem.right - d->rcItem.left - iconSize) / 2;
             const int iconY = d->rcItem.top + (d->rcItem.bottom - d->rcItem.top - iconSize) / 2;
             RECT avatar{iconX, iconY, iconX + iconSize, iconY + iconSize};
-            DrawModelBrandAvatar(d->hDC, avatar, Utf8(label));
+            DrawModelBrandAvatar(d->hDC, avatar, NativeModelBrandIdentity(Utf8(label), g_health));
             if (g_sidebarOpen)
             {
                 RECT modelText = d->rcItem;
@@ -12509,8 +12614,13 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     g_brokerSwitchPendingAfterStatus, g_brokerModeSwitchOperation))
                 LoadStatusData();
         }
-        if (w == 2 && g_busy == J_NONE)
+        if (w == 2)
+        {
+            // Re-arm from the response handler; this avoids fixed-cadence
+            // retries piling up behind a slow metrics response.
+            KillTimer(h, 2);
             RequestLiveMetrics(MonitorRequestsQueryAll(g_page == MONITOR, g_allRequests));
+        }
         if (w == 13)
         {
             if (UpdateMonitorVramHitExpiryTimer()) InvalidateMonitorThroughput(h);
@@ -12570,12 +12680,13 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                                                  g_mcpPollInFlight.load()))
             BeginJob(J_MCP, nullptr, true);
         if (w == 10) CheckForUpdatesIfNeeded();
-        if (w == 14)
+        if (w == NativeBrokerStatusPollTimerId)
         {
-            if (g_page == MONITOR && MayaBrokerProcessPresent() && g_busy == J_NONE &&
+            if (g_page == MONITOR && IsWindowVisible(h) && !IsIconic(h) &&
+                MayaBrokerProcessPresent() && (g_busy == J_NONE || g_busy == J_CHAT) &&
                 g_modelSettingsRequestInFlight == J_NONE && !g_mcpPollInFlight.load() &&
-                !BrokerModeSwitchTransitionActive() && !g_updateWatching)
-                BeginBrokerRequest(Json{{"operation", "status"}});
+                !BrokerModeSwitchTransitionActive() && !g_updateWatching && !g_brokerStatusPollInFlight)
+                BeginJob(J_BROKER_STATUS, L"broker", true);
             else
                 InvalidateMonitorBrokerCard(h);
             return 0;
@@ -12678,38 +12789,29 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     {
         std::unique_ptr<Json> metrics((Json *)l);
         g_metricsInFlight = false;
-        if (metrics->is_object() && metrics->contains("poll_error"))
+        if (!NativeMetricsPayloadIsObject(*metrics) || metrics->contains("poll_error"))
         {
             const auto previousConnection = g_apiConnection;
             g_apiConnection = NativeApiConnectionAfterMetricsPoll(
-                g_apiConnection, g_metricPollFailures, metrics->value("http_status", 0u), false);
-            UpdateMetricsPollTimer(IsIconic(h) != FALSE, GetForegroundWindow() == h);
+                g_apiConnection, g_metricPollFailures, NativeMetricsHttpStatusOrZero(*metrics), false);
+            UpdateMetricsPollTimer(IsIconic(h) != FALSE);
             if (previousConnection != g_apiConnection)
             {
                 SetText(g_status, StatusText());
                 UpdateGreeting();
             }
             CompletePendingBrokerSwitchAfterMetrics(false);
+            ResetMetricsPollTimerAfterFailure();
             return 0;
         }
         const auto previousConnection = g_apiConnection;
         g_apiConnection = NativeApiConnectionAfterMetricsPoll(g_apiConnection, g_metricPollFailures, 0, true);
-        UpdateMetricsPollTimer(IsIconic(h) != FALSE, GetForegroundWindow() == h);
-        if (!NativeMetricsPayloadIsObject(*metrics))
-        {
-            if (previousConnection != g_apiConnection)
-            {
-                SetText(g_status, StatusText());
-                UpdateGreeting();
-            }
-            CompletePendingBrokerSwitchAfterMetrics(false);
-            return 0;
-        }
         const auto previousRows = MonitorGpuRows(g_metrics).size();
         const bool previousExpanded = g_monitorGpuOpen >= 0;
         Json previousMetrics = std::move(g_metrics);
         g_metrics = std::move(*metrics);
         ReconcileMonitorGpuRows(previousRows, previousExpanded);
+        UpdateMetricsPollTimer(IsIconic(h) != FALSE);
         if (g_page == ABOUT) UpdateAboutFacts();
         if (g_chat >= 0 && g_chat < (int)g_chats.size() && g_chats[g_chat].id == g_jobChatId &&
             g_metrics.contains("live") && g_metrics["live"].is_object())
@@ -13439,7 +13541,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 return 0;
             g_allRequests = !g_allRequests;
             UpdateMonitorView(&g_metrics, &g_health);
-            if (g_busy == J_NONE) BeginJob(J_REFRESH);
+            BeginJob(J_REFRESH, nullptr, true);
             return 0;
         }
         if (id == 153)
@@ -14516,6 +14618,21 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     if (m == WM_DONE)
     {
         std::unique_ptr<Done> d((Done *)l);
+        if (d->job == J_BROKER_STATUS)
+        {
+            g_brokerStatusPollInFlight = false;
+            const auto responseError = d->error.empty() && d->value.contains("error") &&
+                d->value["error"].is_string() ? d->value["error"].get<std::string>() : d->error;
+            if (responseError.empty() && d->value.is_object() && !d->value.empty())
+            {
+                g_brokerData = std::move(d->value);
+                g_brokerStatusStale = false;
+            }
+            else
+                g_brokerStatusStale = true;
+            InvalidateMonitorBrokerCard(h);
+            return 0;
+        }
         if (d->job == J_MCP)
         {
             g_mcpPollInFlight = false;
@@ -14901,12 +15018,13 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 const auto previousConnection = g_apiConnection;
                 const auto status = NativeMetricsHttpStatusOrZero(d->value);
                 g_apiConnection = NativeApiConnectionAfterMetricsPoll(g_apiConnection, g_metricPollFailures, status, false);
-                UpdateMetricsPollTimer(IsIconic(h) != FALSE, GetForegroundWindow() == h);
+                UpdateMetricsPollTimer(IsIconic(h) != FALSE);
                 if (previousConnection != g_apiConnection)
                 {
                     SetText(g_status, StatusText());
                     UpdateGreeting();
                 }
+                ResetMetricsPollTimerAfterFailure();
             }
             if (d->job == J_REFRESH && g_page == MONITOR && UpdateMonitorVramHitExpiryTimer())
                 InvalidateMonitorThroughput(h);
@@ -15329,17 +15447,19 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             break;
         case J_REFRESH: {
             g_metricsInFlight = false;
-            if (!NativeMetricsPayloadIsObject(d->value))
+            if (!NativeMetricsPayloadIsObject(d->value) || d->value.contains("poll_error"))
             {
                 const auto previousConnection = g_apiConnection;
-                g_apiConnection = NativeApiConnectionAfterMetricsPoll(g_apiConnection, g_metricPollFailures, 0, true);
-                UpdateMetricsPollTimer(IsIconic(h) != FALSE, GetForegroundWindow() == h);
+                g_apiConnection = NativeApiConnectionAfterMetricsPoll(
+                    g_apiConnection, g_metricPollFailures, NativeMetricsHttpStatusOrZero(d->value), false);
+                UpdateMetricsPollTimer(IsIconic(h) != FALSE);
                 if (previousConnection != g_apiConnection)
                 {
                     SetText(g_status, StatusText());
                     UpdateGreeting();
                 }
                 CompletePendingBrokerSwitchAfterMetrics(false);
+                ResetMetricsPollTimerAfterFailure();
                 break;
             }
             const auto previousRows = MonitorGpuRows(g_metrics).size();
@@ -15348,8 +15468,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             {
                 const auto previousConnection = g_apiConnection;
                 g_apiConnection = NativeApiConnectionAfterMetricsPoll(g_apiConnection, g_metricPollFailures, 0, true);
-                UpdateMetricsPollTimer(IsIconic(h) != FALSE, GetForegroundWindow() == h);
                 g_metrics = std::move(d->value);
+                UpdateMetricsPollTimer(IsIconic(h) != FALSE);
                 UpdateSavingsSidebar();
                 ReconcileMonitorGpuRows(previousRows, previousExpanded);
                 if (g_page == ABOUT) UpdateAboutFacts();
@@ -15362,7 +15482,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (g_page == MONITOR) UpdateMonitorView(&previousMetrics);
             CompletePendingBrokerSwitchAfterMetrics(true);
             if (MonitorAllRequestsIncomplete(g_metrics, g_allRequests))
-                BeginJob(J_REFRESH);
+                RequestLiveMetrics(MonitorRequestsQueryAll(g_page == MONITOR, g_allRequests));
             break;
         }
         case J_REPORT:
@@ -16242,7 +16362,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     g_worker = dir / L"MayaManagerWorker.exe";
     g_mayaIconLarge = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(101), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
     g_mayaIconSmall = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(101), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
-    g_deepseekIcon = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(102), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR);
+    for (int i = 0; i < (int)std::size(g_modelBrandIcons); ++i)
+        g_modelBrandIcons[i] = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(102 + i), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
     wchar_t local[32768]{};
     DWORD localLen = GetEnvironmentVariableW(L"LOCALAPPDATA", local, 32768);
     g_userData = localLen && localLen < 32768 ? local : L".";
@@ -16279,7 +16400,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     {
         if (g_mayaIconLarge) DestroyIcon(g_mayaIconLarge);
         if (g_mayaIconSmall) DestroyIcon(g_mayaIconSmall);
-        if (g_deepseekIcon) DestroyIcon(g_deepseekIcon);
+        DestroyModelBrandIcons();
         return 1;
     }
     g_sidebarIconFont = CreateFontW(20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -16314,7 +16435,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     {
         if (g_mayaIconLarge) DestroyIcon(g_mayaIconLarge);
         if (g_mayaIconSmall) DestroyIcon(g_mayaIconSmall);
-        if (g_deepseekIcon) DestroyIcon(g_deepseekIcon);
+        DestroyModelBrandIcons();
         if (g_sidebarIconFont) DeleteObject(g_sidebarIconFont);
         if (g_sidebarIconCompactFont) DeleteObject(g_sidebarIconCompactFont);
         if (g_sidebarModelFont) DeleteObject(g_sidebarModelFont);
@@ -16350,7 +16471,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     if (g_gdiplusToken) GdiplusShutdown(g_gdiplusToken);
     if (g_mayaIconLarge) DestroyIcon(g_mayaIconLarge);
     if (g_mayaIconSmall) DestroyIcon(g_mayaIconSmall);
-    if (g_deepseekIcon) DestroyIcon(g_deepseekIcon);
+    DestroyModelBrandIcons();
     if (g_sidebarIconFont) DeleteObject(g_sidebarIconFont);
     if (g_sidebarIconCompactFont) DeleteObject(g_sidebarIconCompactFont);
     if (g_sidebarModelFont) DeleteObject(g_sidebarModelFont);

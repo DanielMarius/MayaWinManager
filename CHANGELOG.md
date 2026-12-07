@@ -8,9 +8,12 @@ Each section describes the user-facing changes in a tagged release and how to us
 
 - Chat follows live reasoning and answer output when the reader is already at the bottom, while preserving manual scroll when they read above. The composer starts compact and grows only for typed new lines.
 - Model cards use family-specific avatars, the loaded-model sidebar follows Maya's active model, and Monitor shows read-only Broker and media-runtime telemetry.
+- Monitor change detection now reads metrics by reference instead of copying the request-history array on the UI thread, reducing stutter when “Show all” is active.
 - The header reports the active runtime and the destination of the switch button; the startup-mode selector is moved into the Broker page.
-- About and Updates continues to show Maya's current upstream release notes dynamically, including new upstream news such as v1.2.1, instead of pinning stale release text.
+- About and Updates fetches the latest Maya release notes dynamically instead of pinning a release snapshot.
 - Broker now forwards a saved Hugging Face token only across redirects that remain on the exact huggingface.co origin. CDN/storage redirects and lookalike hosts receive no account token; offline regression cases cover both.
+- The isolated Broker smoke suite now covers the still-image vision-review request contract and passes 12 synthetic checks without contacting Maya or starting a media backend.
+- For generated still images, Broker optionally performs a separate, tool-free local Maya vision request when the active model reports vision enabled, then returns its description with the MCP result and gallery link. Maya's current MCP adapter still does not pass image pixels to the original agent turn, and the follow-up request can require another prompt read; video-frame inspection remains unsupported.
 - Fresh-install hardware preflight now reports DXGI-enumerated hardware GPU adapters with dedicated VRAM and shared-memory capacity. It clearly distinguishes capacity from free VRAM and leaves CUDA compatibility to Maya's dependency check.
 - The preflight also identifies the Windows release/build and CPU model from local registry data.
 - The Windows installer now asks for the Maya root (default `C:\Program Files\Maya`) and installs the Manager under `MayaWinManager`, preserving the existing root when upgrading from the previous installer layout.
@@ -19,17 +22,28 @@ Each section describes the user-facing changes in a tagged release and how to us
 
 ### Changed
 
-- GitHub Actions runs native builds and offline checks for relevant source pushes to `dev`, `beta`, and `main`; release ZIP/installer packaging runs only for `v*` tags or an explicit manual workflow request. Documentation-only commits remain excluded.
+- GitHub Actions runs native builds and offline checks for relevant source pushes to `dev`, `beta`, and `main`; release ZIP/installer packaging runs only for `v*` tags or an explicit manual workflow request. Version tags publish the unsigned ZIP and installer as GitHub releases; documentation-only commits remain excluded.
 - The optional CUDA media backend detects the installed NVIDIA GPUs' compute capabilities, verifies each target against the selected Toolkit, and separates build caches by Toolkit version and SM set.
 - Updated the README for v0.0.5 with the opt-in Broker flow, Hugging Face and local-model handling, artifact gallery, and the limits of Maya KV/context restoration.
 
 ### Fixed
 
+- The active native Manager embeds the same recognizable publisher marks used by Maya's web catalog for DeepSeek, Qwen, GLM/Z.ai, MiniMax and Hy4, plus official InclusionAI and Thinking Machines marks. Catalog, installed-model and current-model cards resolve the mark from provider metadata instead of showing initials; unknown families use a neutral generic mark.
+- The native Monitor uses a single-flight, completion-rearmed `/metrics` poll: it waits one second while visible and idle or 500 ms during an active request, and backs off while hidden or minimized. A slow response no longer leaves the repeating timer poised to fire another request immediately on completion. GPU-panel invalidation includes `hardware.gpus` sensor readings; failed reads keep the last good telemetry visible, and Recent Requests updates only its changed rows and scroll range. `/health` has a 3 s timeout.
+- The Chat greeting now distinguishes an online Maya API from a loaded model. Maya's `unloaded` health flag controls the loaded-model sidebar and the card reports “Model not loaded” while the engine is reachable without an active model.
+- The native regression runner now fails on every nonzero Windows process exit, including assertion-crash status codes; Monitor fixtures cover the current collapsed and expanded GPU-card geometry.
+- Broker telemetry now refreshes every two seconds while the Monitor is visible, including during chat generation. It uses a separate single-flight background worker and repaints only the Broker card; failed reads are labeled stale while retrying.
+- Broker telemetry now uses its own timer ID. It previously shared Maya's restart timer ID, so the restart handler swallowed the two-second status poll and left Monitor showing startup defaults.
+- Maya model reload after media work now has a 15-minute response window, matching the engine startup allowance; a slower reload no longer gets reported as a failed restoration after a fixed 30-second wait.
+- Expanded-request catch-up now uses the same non-blocking single-flight metrics poll. An in-progress request in “Show all” no longer starts a foreground Worker job or holds the Manager busy while the list catches up.
+- Broker media-generation, catalog, and stop transitions now close API request admission atomically, so requests already handed to Maya drain before the lease or stop gate is committed and racing requests are rejected.
 - Broker runtime, Hugging Face downloads, and gallery reads/writes now reject a junction or reparse point anywhere from the volume or share root through the configured data root.
 - Chat previews, gallery selection, gallery listings, and MCP image attachments now resolve only existing regular files beneath a validated gallery path; reparse-point metadata and media files are skipped.
 - Broker runtime, gallery, asset, log, and media paths now fail closed on junctions or other reparse points in Broker-managed directory components.
 - Broker shutdown failures now retain the service lock while private Maya is still owned, expose a retryable failure state, and prevent Win-Manager from waiting 15 minutes or reporting Maya-only mode prematurely.
+- Maya update checks now preserve the Broker's plain-string HTTP 423 media-gate message and fall back to a read-only GitHub release check. The Manager reports the installed version accurately while keeping installation blocked until the Broker releases its lease.
 - If a Broker-owned media server cannot be stopped, Broker retains its process handle and keeps Maya's API gated. Win-Manager can retry the media shutdown, verify Maya's prior loaded state, and then restore Maya instead of leaving the session permanently stranded.
+- Broker media and catalog failures before the initial model-state snapshot no longer treat an already-unloaded Maya model as a failed restoration. Broker returns to ready only after its private Maya process is still owned and healthy with a valid loaded-state flag; after a snapshot, the previous state must match or the API stays gated. Early cancellation text no longer claims Maya was restored when no handoff began.
 - Program Files installs now resolve gallery previews, Chat image/video links, and gallery-to-Chat attachments from Broker's `UserData` folder.
 - Fresh Program Files Maya installs now place the mutable Maya engine and model data in `MayaWinManager\UserData\MayaEngine`. A one-time Worker helper grants the requesting user's data rights only to `UserData`, leaving the Manager executables protected.
 
@@ -59,6 +73,7 @@ Each section describes the user-facing changes in a tagged release and how to us
 - Hardened transient Hugging Face, Broker, and Maya control authorization headers: build them in wipe-on-destruction buffers, avoid token-bearing concatenation temporaries, and clear the buffers after the request is sent.
 - Hardened resumable Hugging Face downloads by validating the complete `Content-Range` start, end, and total against the selected file before accepting resumed bytes.
 - Anchored relative Broker build paths to the Win-Manager repository and reject output paths outside its `builds/` directory.
+- Match Broker private-runtime ownership against the exact selected config path, and include Broker profiles in the native regression fixtures. The live acceptance check also reports MCP JSON-RPC `result.isError` separately from transport errors.
 - Updated Chat thought toggles to replace the affected disclosure range in place while preserving the transcript viewport, selection, and other message links.
 - Kept the header visible while page content and the Settings submenu scroll beneath it; reduced full-page redraws during navigation and live monitor refresh.
 - Reworked the Monitor cards and legends for throughput, context, expert placement, GPU and VRAM use, and recent requests.
@@ -80,7 +95,7 @@ Each section describes the user-facing changes in a tagged release and how to us
 
 - Built and verified the x64 candidate; PE checks found no browser-runtime imports.
 - Built a separate native Broker candidate; its x64 PE checks passed and the live Broker was not replaced.
-- The final candidate validation passed all 11 Broker offline smoke targets and all three native Manager regression fixtures. The Broker checks cover HF account/asset policy and integrity, authenticated API redirect validation, loopback HTTP/SSE proxy, MCP cancellation, gallery metadata, and Broker/UI policy. An isolated Worker fixture reported host hardware and accepted a synthetic Maya --check; it did not install or run Project Maya. No Maya or media workload was used.
+- The final candidate validation passed all 12 Broker offline smoke targets and all four native Manager regression fixtures. The Broker checks cover HF account/asset policy and integrity, authenticated API redirect validation, loopback HTTP/SSE proxy, MCP cancellation, gallery metadata, vision request validation, and Broker/UI policy. An isolated Worker fixture reported host hardware and accepted a synthetic Maya --check; it did not install or run Project Maya. No Maya or media workload was used.
 - The authenticated HF check listed 275 repositories and read a 36-file tree at a pinned revision, then downloaded only an 806-byte tokenizer configuration file. Its Hub Git SHA-1 matched, and the download manifest contained no token field; no model weights were downloaded or loaded.
 - Verified Hide thoughts in the live Chat: it collapses only the selected block, leaves other disclosures collapsed, and preserves later tool/media messages.
 - Updated and tested the Comfy preflight against the official Windows requirements. The current official installer download is Authenticode-valid and signed by Drip Artificial Inc; it was not run.

@@ -14,6 +14,11 @@ constexpr bool BrokerShouldRestoreLoadedMaya(bool mayaWasLoaded, bool unloadAtte
     return mayaWasLoaded && unloadAttempted && mediaStopped;
 }
 
+constexpr bool BrokerMayaStateRecovered(bool originalStateKnown, bool mayaWasLoaded,
+                                         bool currentStateKnown, bool mayaIsLoaded) noexcept {
+    return currentStateKnown && (!originalStateKnown || mayaWasLoaded == mayaIsLoaded);
+}
+
 template <typename Profile>
 Profile BrokerProfileWithSlotRetention(Profile profile) {
     if (!profile.is_object())

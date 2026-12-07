@@ -32,24 +32,28 @@ int main()
     const fs::path telemetry = root / L"serve" / L"telemetry.py";
     const fs::path standardProfile = root / L"maya-ds4.json";
     const fs::path abliteratedProfile = root / L"maya-ds4-abliterated.json";
+    const fs::path brokerProfile = root / L"WinManager" / L"Broker" / L"runtime" / L"maya-ds4-abliterated.json";
     const fs::path otherProfile = root / L"other.json";
 
-    assert(MayaRuntimeIsServer(root, basePython, FakeProcess(venvPython, ScriptCommand(venvPython, server, &standardProfile))));
-    assert(MayaRuntimeIsServer(root, basePython, FakeProcess(basePython, ScriptCommand(basePython, server, &abliteratedProfile))));
-    assert(!MayaRuntimeIsServer(root, basePython, FakeProcess(root / L"elsewhere" / L"python.exe",
+    assert(MayaRuntimeIsServer(root, basePython, standardProfile, FakeProcess(venvPython, ScriptCommand(venvPython, server, &standardProfile))));
+    assert(MayaRuntimeIsServer(root, basePython, abliteratedProfile, FakeProcess(basePython, ScriptCommand(basePython, server, &abliteratedProfile))));
+    assert(MayaRuntimeIsServer(root, basePython, brokerProfile, FakeProcess(basePython, ScriptCommand(basePython, server, &brokerProfile))));
+    assert(!MayaRuntimeIsServer(root, basePython, standardProfile, FakeProcess(root / L"elsewhere" / L"python.exe",
                                                                ScriptCommand(venvPython, server, &standardProfile))));
-    assert(!MayaRuntimeIsServer(root, basePython, FakeProcess(venvPython,
+    assert(!MayaRuntimeIsServer(root, basePython, standardProfile, FakeProcess(venvPython,
         ScriptCommand(venvPython, root / L"elsewhere" / L"server.py", &standardProfile))));
     auto duplicateConfig = ScriptCommand(venvPython, server, &standardProfile) + L" --config " + Quote(otherProfile);
-    assert(!MayaRuntimeIsServer(root, basePython, FakeProcess(venvPython, duplicateConfig)));
-    assert(!MayaRuntimeIsServer(root, basePython, FakeProcess(venvPython, ScriptCommand(venvPython, server, &otherProfile))));
+    assert(!MayaRuntimeIsServer(root, basePython, standardProfile, FakeProcess(venvPython, duplicateConfig)));
+    assert(!MayaRuntimeIsServer(root, basePython, standardProfile, FakeProcess(venvPython, ScriptCommand(venvPython, server, &otherProfile))));
 
-    assert(MayaRuntimeIsSupervisor(root, basePython, FakeProcess(basePython, ScriptCommand(basePython, supervisor, &standardProfile))));
-    assert(MayaRuntimeIsSupervisor(root, basePython,
+    assert(MayaRuntimeIsSupervisor(root, basePython, standardProfile, FakeProcess(basePython, ScriptCommand(basePython, supervisor, &standardProfile))));
+    assert(MayaRuntimeIsSupervisor(root, basePython, abliteratedProfile,
         FakeProcess(venvPython, ScriptCommand(venvPython, supervisor, &abliteratedProfile))));
-    assert(!MayaRuntimeIsSupervisor(root, basePython,
+    assert(MayaRuntimeIsSupervisor(root, basePython, brokerProfile,
+        FakeProcess(basePython, ScriptCommand(basePython, supervisor, &brokerProfile))));
+    assert(!MayaRuntimeIsSupervisor(root, basePython, standardProfile,
         FakeProcess(basePython, ScriptCommand(basePython, root / L"elsewhere" / L"maya.py", &standardProfile))));
-    assert(!MayaRuntimeIsSupervisor(root, basePython,
+    assert(!MayaRuntimeIsSupervisor(root, basePython, standardProfile,
         FakeProcess(basePython, ScriptCommand(basePython, supervisor, &otherProfile))));
 
     assert(MayaRuntimeIsChild(root, basePython, FakeProcess(root / L"build" / L"maya-ds4.exe", L"engine child")));

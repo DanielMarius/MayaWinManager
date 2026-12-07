@@ -119,6 +119,12 @@ END
 $nativeRc = @"
 101 ICON "$($build.Replace('\','/'))/Maya.ico"
 102 ICON "$($build.Replace('\','/'))/DeepSeek.ico"
+103 ICON "$($build.Replace('\','/'))/Qwen.ico"
+104 ICON "$($build.Replace('\','/'))/GLM.ico"
+105 ICON "$($build.Replace('\','/'))/MiniMax.ico"
+106 ICON "$($build.Replace('\','/'))/Hy4.ico"
+107 ICON "$($build.Replace('\','/'))/InclusionAI.ico"
+108 ICON "$($build.Replace('\','/'))/ThinkingMachines.ico"
 1 24 "$($manifestPath.Replace('\','/'))"
 $versionBlock
 "@
@@ -141,7 +147,19 @@ cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /
 if errorlevel 1 exit /b 1
 "$build\IconBuilder.exe" "$build\Maya.ico" "$source\assets\maya-icon-192.png"
 if errorlevel 1 exit /b 1
-"$build\IconBuilder.exe" "$build\DeepSeek.ico" "$source\assets\deepseek-icon.png"
+"$build\IconBuilder.exe" "$build\DeepSeek.ico" "$source\assets\provider-icons\logo-deepseek.png"
+if errorlevel 1 exit /b 1
+"$build\IconBuilder.exe" "$build\Qwen.ico" "$source\assets\provider-icons\logo-qwen.png"
+if errorlevel 1 exit /b 1
+"$build\IconBuilder.exe" "$build\GLM.ico" "$source\assets\provider-icons\logo-glm.png"
+if errorlevel 1 exit /b 1
+"$build\IconBuilder.exe" "$build\MiniMax.ico" "$source\assets\provider-icons\logo-minimax.png"
+if errorlevel 1 exit /b 1
+"$build\IconBuilder.exe" "$build\Hy4.ico" "$source\assets\provider-icons\logo-hy4.png"
+if errorlevel 1 exit /b 1
+"$build\IconBuilder.exe" "$build\InclusionAI.ico" "$source\assets\provider-icons\logo-inclusionai.png"
+if errorlevel 1 exit /b 1
+"$build\IconBuilder.exe" "$build\ThinkingMachines.ico" "$source\assets\provider-icons\logo-thinkingmachines.png"
 if errorlevel 1 exit /b 1
 rc /nologo /fo "$build\MayaNative.res" "$nativeRcPath"
 if errorlevel 1 exit /b 1

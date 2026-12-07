@@ -37,6 +37,7 @@
 #include "model_leftover.h"
 #include "model_details.h"
 #include "model_catalog.h"
+#include "model_profile_discovery.h"
 #include "model_switch_result.h"
 #include "model_switch_watch.h"
 #include "thought_display.h"
@@ -53,6 +54,7 @@
 #include "chat_attachments.h"
 #include "video_player_policy.h"
 #include "status_poll.h"
+#include "model_brand.h"
 #include "context_stops.h"
 #include "context_warning.h"
 #include "chat_stream_policy.h"
@@ -661,11 +663,23 @@ int main()
     assert(NativeStatusUiNeedsRefresh(false, false, true));
     assert(!NativeStatusUiNeedsRefresh(false, false, false));
     assert(NativeMetricsPollIntervalMs(false, true, false) == 1000u);
-    assert(NativeMetricsPollIntervalMs(false, true, false, false) == 10000u);
+    assert(NativeMetricsPollIntervalMs(false, true, false, false) == 5000u);
     assert(NativeMetricsPollIntervalMs(false, false, false) == 10000u);
     assert(NativeMetricsPollIntervalMs(true, true, false) == 5000u);
-    assert(NativeMetricsPollIntervalMs(false, true, true) == 10000u);
+    assert(NativeMetricsPollIntervalMs(false, true, true) == 1000u);
     assert(NativeMetricsPollIntervalMs(true, false, true) == 30000u);
+    assert(NativeModelListCanUseLocalProfiles(423));
+    assert(!NativeModelListCanUseLocalProfiles(401));
+    assert(!NativeModelListCanUseLocalProfiles(500));
+    assert(NativeModelBrandIconIndex("DeepSeek V4.1 Flash") == 0);
+    assert(NativeModelBrandIconIndex("Qwen3.8 Flash Next / CYBER-FROST") == 1);
+    assert(NativeModelBrandIconIndex("Z.ai GLM-5.3-Flash") == 2);
+    assert(NativeModelBrandIconIndex("MiniMax M2") == 3);
+    assert(NativeModelBrandIconIndex("Tencent Hunyuan") == 4);
+    assert(NativeModelBrandIconIndex("unbranded-local-model") == -1);
+    const auto providerMetadata = NativeModelBrandIdentity("local-profile",
+        Json{{"publisher", "Z.ai"}, {"model", "GLM-5.3-Flash"}});
+    assert(NativeModelBrandIconIndex(providerMetadata) == 2);
     assert(NativeBudgetSupported(Json{{"supported", true}}));
     assert(!NativeBudgetSupported(Json{{"supported", false}}));
     assert(!NativeBudgetSupported(Json::object()) && !NativeBudgetSupported(Json{{"supported", "true"}}));
@@ -3104,6 +3118,7 @@ int main()
            monitorLayoutRefresh.right == 1262 && monitorLayoutRefresh.bottom == 900);
     const auto wideRefresh = MonitorPageRefreshRegionsFor(10, 150, 900, 1, false);
     const auto stackedRefresh = MonitorPageRefreshRegionsFor(10, 150, 835, 5, false);
+    const auto stackedExpandedRefresh = MonitorPageRefreshRegionsFor(10, 150, 835, 5, true);
     const auto wideGpuHover = MonitorGpuPanelRegionFor(10, 150, 900, 1, false);
     const auto stackedGpuHover = MonitorGpuPanelRegionFor(10, 150, 835, 5, true);
     const auto contextOnlyRefresh = MonitorPageRefreshRegionsFor(10, 150, 900, 1, false,
@@ -3121,8 +3136,11 @@ int main()
            stackedRefresh[1].top == 552 && stackedRefresh[1].bottom == 862 &&
            stackedRefresh[2].top == 898 && stackedRefresh[2].bottom == 1118 &&
             stackedRefresh[3].top == 1296 && stackedRefresh[3].bottom == 1360 &&
-            stackedRefresh[4].top == 1366 && stackedRefresh[4].bottom == 1772 &&
-            stackedRefresh[5].top == 1780 && stackedRefresh[5].bottom == 1996);
+            stackedRefresh[4].top == 1366 && stackedRefresh[4].bottom == 1726 &&
+            stackedRefresh[5].top == 1734 && stackedRefresh[5].bottom == 1950);
+    assert(stackedExpandedRefresh.size() == 6 && stackedExpandedRefresh[4].top == 1366 &&
+           stackedExpandedRefresh[4].bottom == 1772 && stackedExpandedRefresh[5].top == 1780 &&
+           stackedExpandedRefresh[5].bottom == 1996);
     assert(contextOnlyRefresh.size() == 1 && contextOnlyRefresh[0].top == 530 &&
            contextOnlyRefresh[0].bottom == 750);
     const Json monitorRefreshBaseline{
@@ -3183,13 +3201,15 @@ int main()
     assert(decodeSpeedRefresh.throughput && !decodeSpeedRefresh.rightNow &&
            !decodeSpeedRefresh.context && !decodeSpeedRefresh.tiers && !decodeSpeedRefresh.gpu &&
            !decodeSpeedRefresh.hardware);
-    assert(MonitorGpuMapTop(150, 900) == 846 && MonitorGpuActionsTop(150, 900, 1, false) == 1192 &&
-           MonitorGpuRowAt(50, 890, 10, MonitorGpuMapTop(150, 900), 100, 3, -1) == 0);
-    assert(MonitorPageContentBottom(150, 900, 1, false) == 1384 &&
-           MonitorPageContentBottom(150, 900, 1, false, 12) == 2262 &&
-           MonitorPageScrollLimit(150, 900, 1, false, 800) == 584 &&
-           MonitorPageScrollLimit(150, 900, 1, false, 1020) == 364 &&
-           MonitorPageScrollLimit(150, 835, 1, false, 800) == 952);
+    const int wideGpuMapTop = MonitorGpuMapTop(150, 900);
+    assert(wideGpuMapTop == 998 && MonitorGpuActionsTop(150, 900, 1, false) == 1344 &&
+           MonitorGpuRowAt(50, 1040, 10, wideGpuMapTop, 100, 3, -1) == 0 &&
+           MonitorGpuRowAt(50, 890, 10, wideGpuMapTop, 100, 3, -1) == -1);
+    assert(MonitorPageContentBottom(150, 900, 1, false) == 1536 &&
+           MonitorPageContentBottom(150, 900, 1, false, 12) == 2414 &&
+           MonitorPageScrollLimit(150, 900, 1, false, 800) == 736 &&
+           MonitorPageScrollLimit(150, 900, 1, false, 1020) == 516 &&
+           MonitorPageScrollLimit(150, 835, 1, false, 800) == 1104);
     const Json readingMetrics{{"live", {{"state", "reading"}, {"prompt_read", 40}, {"prompt_total", 80}}}};
     const Json writingMetrics{{"live", {{"state", "generating"}, {"generated", 120}, {"max_tokens", 100}}}};
     const Json readingCountMissing{{"live", {{"state", "reading"}, {"prompt_total", 80}}}};

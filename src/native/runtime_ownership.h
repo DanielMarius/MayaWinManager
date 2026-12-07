@@ -1,7 +1,6 @@
 #pragma once
 #include "../config.h"
 #include <algorithm>
-#include <array>
 #include <cwctype>
 #include <shellapi.h>
 
@@ -11,11 +10,6 @@ struct Process {
     std::wstring exe, command;
     bool server{};
 };
-
-inline std::array<std::filesystem::path, 2> MayaRuntimeProfiles(const std::filesystem::path &root)
-{
-    return {root / L"maya-ds4.json", root / L"maya-ds4-abliterated.json"};
-}
 
 inline bool MayaProcessRunsScript(const std::wstring &command, const std::filesystem::path &script,
                                  const std::filesystem::path *config = nullptr)
@@ -41,14 +35,11 @@ inline bool MayaProcessRunsScript(const std::wstring &command, const std::filesy
 }
 
 inline bool MayaRuntimeIsServer(const std::filesystem::path &root, const std::filesystem::path &python,
-                                const Process &process)
+                                const std::filesystem::path &config, const Process &process)
 {
     const auto venvPython = root / L".venv" / L"Scripts" / L"python.exe";
-    const auto profiles = MayaRuntimeProfiles(root);
     return (SamePath(process.exe, venvPython.wstring()) || SamePath(process.exe, python.wstring())) &&
-           std::any_of(profiles.begin(), profiles.end(), [&](const auto &config) {
-               return MayaProcessRunsScript(process.command, root / L"serve" / L"server.py", &config);
-           });
+           MayaProcessRunsScript(process.command, root / L"serve" / L"server.py", &config);
 }
 
 inline bool MayaRuntimeIsChild(const std::filesystem::path &root, const std::filesystem::path &python,
@@ -61,14 +52,11 @@ inline bool MayaRuntimeIsChild(const std::filesystem::path &root, const std::fil
 }
 
 inline bool MayaRuntimeIsSupervisor(const std::filesystem::path &root, const std::filesystem::path &python,
-                                    const Process &process)
+                                    const std::filesystem::path &config, const Process &process)
 {
     const auto venvPython = root / L".venv" / L"Scripts" / L"python.exe";
-    const auto profiles = MayaRuntimeProfiles(root);
     return (SamePath(process.exe, python.wstring()) || SamePath(process.exe, venvPython.wstring())) &&
-           std::any_of(profiles.begin(), profiles.end(), [&](const auto &config) {
-               return MayaProcessRunsScript(process.command, root / L"maya.py", &config);
-           });
+           MayaProcessRunsScript(process.command, root / L"maya.py", &config);
 }
 
 inline bool MayaRuntimeProcessIdentityMatches(const Process &expected, bool observationValid,
