@@ -8,7 +8,7 @@
 - Route explicit web searches ahead of weather forecasts and avoid treating technical temperature or weather-balloon questions as forecasts.
 - Distinguish concrete search instructions from questions about available tools.
 - Verify the signed build, isolated update and lifecycle fixtures, and live search and no-tool chat. Maya v1.2.19 remains loaded with the 1214 model.
-- Verify the configured Hugging Face account can list repositories and download a small public safetensors file with matching Git blob, size and recorded SHA-256. Private or gated access remains unverified.
+- Verify the configured Hugging Face account can list repositories and download a small public safetensors file with a matching Git blob digest and size. A gated Llama file returned HTTP 403; private repository access remains unverified.
 
 ### v0.0.8-dev Rev 62 — Windows automation verification
 
