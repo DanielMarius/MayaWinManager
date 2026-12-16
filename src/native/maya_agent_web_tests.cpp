@@ -301,6 +301,14 @@ int main(int argc, char **argv)
     const auto parallelArguments = MayaAgentRequiredBuiltInToolArguments(parallelMessages, "web_search");
     assert((parallelArguments["queries"].get<std::vector<std::string>>() ==
             std::vector<std::string>{"Project Maya latest GitHub release", "Project Maya Win-Manager repository"}));
+    const Json batchMessages = Json::array({Json{{"role", "user"},
+        {"content", "Search the web in one batch for two queries: Project Maya GitHub latest release and IANA reserved domains. Cite the URLs for both. Keep the answer brief."}}});
+    const auto batchArguments = MayaAgentRequiredBuiltInToolArguments(batchMessages, "web_search");
+    assert((batchArguments["queries"].get<std::vector<std::string>>() ==
+            std::vector<std::string>{"Project Maya GitHub latest release", "IANA reserved domains"}));
+    assert((MayaAgentExplicitParallelSearchQueries("Three queries: Alpha; Beta AND Gamma.") ==
+            std::vector<std::string>{"Alpha", "Beta", "Gamma"}));
+    assert(MayaAgentExplicitParallelSearchQueries("Three queries: Alpha and Beta.").empty());
     assert(MayaAgentExplicitParallelSearchQueries("Search for research and development").empty());
     const Json caseSensitiveUrl = Json::array({Json{{"role", "user"},
         {"content", "Read this page: https://example.com/CaseSensitive/Release"}}});
@@ -355,6 +363,18 @@ int main(int argc, char **argv)
         {"content", "Click this page: https://example.com/form"}}})));
     assert(!MayaAgentShouldForceBrowserOpen(Json::array({Json{{"role", "user"},
         {"content", "Do not open this page: https://example.com/private"}}})));
+    const Json explicitFetch = Json::array({Json{{"role", "user"},
+        {"content", "Use web_fetch exactly once to read https://www.iana.org/domains/reserved. Give its page title and a one-sentence summary."}}});
+    assert(MayaAgentRequiredBuiltInToolForPrompt(explicitFetch) == "web_fetch");
+    assert((MayaAgentRequiredBuiltInToolArguments(explicitFetch, "web_fetch") ==
+            Json{{"url", "https://www.iana.org/domains/reserved"}}));
+    assert(!MayaAgentPromptExplicitlyRequestsWebFetch("do not use web_fetch for https://example.com/"));
+    const Json searchThenFetch = Json::array({Json{{"role", "user"},
+        {"content", "Use web_search to find the release, then use web_fetch to read https://example.com/release."}}});
+    assert(MayaAgentRequiredBuiltInToolForPrompt(searchThenFetch) == "web_search");
+    const Json fetchLatest = Json::array({Json{{"role", "user"},
+        {"content", "Use web_fetch to read https://example.com/latest-release and summarize the latest release."}}});
+    assert(MayaAgentRequiredBuiltInToolForPrompt(fetchLatest) == "web_fetch");
     const Json explicitSearchWithUrl = Json::array({Json{{"role", "user"},
         {"content", "Search online for this release: https://github.com/mw00/project-maya/releases"}}});
     assert(!MayaAgentShouldForceBrowserOpen(explicitSearchWithUrl));

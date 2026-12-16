@@ -1,5 +1,25 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 56 — Search and fetch ordering
+
+- Start explicit search-then-fetch requests with web_search.
+- Preserve explicit web_fetch selection for page-reading requests that mention current facts.
+
+### v0.0.8-dev Rev 55 — MCP test stability
+
+- Read accepted local HTTP fixture connections in blocking mode and report failures for diagnosis.
+- Verify explicit page fetching, batched search and approved workspace code creation in the signed Manager.
+
+### v0.0.8-dev Rev 54 — Explicit page fetching
+
+- Honor explicit web_fetch requests ahead of the generic public-page browser reader.
+- Add regression coverage for the requested URL and the no-fetch directive.
+
+### v0.0.8-dev Rev 53 — Explicit search batches
+
+- Recognize requests for two or three named searches in a batch and run the queries concurrently.
+- Show the individual query subjects in compact tool cards.
+
 ### v0.0.8-dev Rev 52 — Readable browser results
 
 - Display browser snapshots as readable page text and numbered interactive elements in expanded tool details.

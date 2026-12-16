@@ -1,5 +1,23 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 56 — Search followed by fetch — 2026-12-16
+
+- [x] Preserve explicit search-first requests when a prompt also names web_fetch. Explicit fetch still takes priority over an implicit request for current facts.
+- [x] Signed Rev 56 passed all 14 native regression groups. Live Manager chat executed web_search followed by web_fetch, returned the IANA page title and source, and recorded both successful tool results. Maya remained online and idle after the check.
+
+## v0.0.8-dev Rev 55 — Page-fetch routing and test stability — 2026-12-16
+
+- [x] Signed Rev 53 returned both requested searches in one tool call, with both query results recorded.
+- [x] Signed Rev 55 routed the explicit web_fetch request to the requested tool and returned the IANA page title and summary. Rev 54's first native regression run hit an intermittent local MCP HTTP fixture failure; a direct retry passed. Rev 55 reads accepted fixture sockets in blocking mode and reports failures.
+- [x] All 14 native regression groups and the isolated Worker update fixture passed. The previous GitHub Windows build completed successfully.
+- [x] Visually checked Chat, composer wrapping, Chat Defaults, Usage and About. A bounded workspace test listed sample.cpp; an approved workspace_create produced the requested greet.cpp in a new test folder. Restored the original empty workspace setting.
+- [x] Win-Manager's update check and upstream GitHub both report Maya v1.2.19. Health reports the 1214 model loaded with vision and 262,144 context. The historical load failure referenced the old Maya-XS model path; the current launch uses Documents\\Maya. Three tracked upstream edits remain preserved.
+- [ ] Broker live handoff, artifact generation and authenticated HF transfer remain paused pending explicit authorization. No Broker lifecycle action was taken for these checks.
+
+## v0.0.8-dev Rev 53 — Explicit search batches — 2026-12-16
+
+The signed Manager returned both requested searches in one tool call, with both query results recorded.
+
 ## v0.0.8-dev Rev 52 — Readable browser results — 2026-12-16
 
 Rev 51 visually verified saved chats and tool disclosure. Decode browser snapshots for the expanded display while preserving the original Agent result. Verify the signed build and native tests.

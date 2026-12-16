@@ -290,10 +290,39 @@ inline bool MayaAgentShouldForceBrowserNavigate(const Json &messages)
     return false;
 }
 
+inline bool MayaAgentPromptExplicitlyRequestsWebFetch(const std::string &prompt)
+{
+    if (prompt.find("https://") == std::string::npos) return false;
+    static constexpr const char *negations[] = {
+        "don't use web_fetch", "do not use web_fetch", "never use web_fetch",
+        "don't call web_fetch", "do not call web_fetch", "never call web_fetch",
+        "without using web_fetch", "without calling web_fetch"
+    };
+    for (const char *phrase : negations)
+        if (prompt.find(phrase) != std::string::npos) return false;
+    static constexpr const char *directives[] = {
+        "use web_fetch", "call web_fetch", "invoke web_fetch", "run web_fetch", "execute web_fetch"
+    };
+    for (const char *phrase : directives)
+    {
+        const auto at = prompt.find(phrase);
+        if (at == std::string::npos) continue;
+        const auto end = at + std::char_traits<char>::length(phrase);
+        if (end == prompt.size() || (prompt[end] != '_' && !std::isalnum(static_cast<unsigned char>(prompt[end]))))
+            return true;
+    }
+    return false;
+}
+
 inline std::string MayaAgentRequiredBuiltInToolForPrompt(const Json &messages)
 {
+    const auto prompt = MayaAgentLastUserPrompt(messages);
+    const bool explicitFetch = MayaAgentPromptExplicitlyRequestsWebFetch(prompt);
+    const bool explicitSearch = MayaAgentPromptRequestsExplicitOnlineSearch(prompt) && MayaAgentShouldForceWebSearch(messages);
+    if (explicitFetch && !explicitSearch) return "web_fetch";
     if (MayaAgentShouldForceWeatherForecast(messages)) return "weather_forecast";
     if (MayaAgentShouldForceWebSearch(messages)) return "web_search";
+    if (explicitFetch) return "web_fetch";
     if (MayaAgentShouldForceBrowserNavigate(messages)) return "browser_navigate";
     if (MayaAgentShouldForceBrowserOpen(messages)) return "browser_open";
     if (MayaAgentShouldForceWebFetch(messages)) return "web_fetch";
@@ -515,20 +544,27 @@ inline std::vector<std::string> MayaAgentExplicitParallelSearchQueries(const std
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) {
         return static_cast<char>(std::tolower(ch));
     });
-    for (const std::string marker : {"queries in parallel:", "searches in parallel:", "parallel queries:", "parallel searches:"})
+    struct Marker { const char *text; std::size_t count; };
+    static constexpr Marker markers[] = {
+        {"two queries:", 2}, {"three queries:", 3}, {"2 queries:", 2}, {"3 queries:", 3},
+        {"two searches:", 2}, {"three searches:", 3}, {"2 searches:", 2}, {"3 searches:", 3},
+        {"queries in parallel:", 0}, {"searches in parallel:", 0}, {"parallel queries:", 0}, {"parallel searches:", 0}
+    };
+    for (const auto &marker : markers)
     {
-        const auto at = lower.find(marker);
+        const auto at = lower.find(marker.text);
         if (at == std::string::npos) continue;
-        const auto start = at + marker.size();
+        const auto start = at + std::char_traits<char>::length(marker.text);
         auto end = prompt.find_first_of("\r\n", start);
         const auto sentenceEnd = prompt.find(". ", start);
         if (sentenceEnd != std::string::npos && (end == std::string::npos || sentenceEnd < end)) end = sentenceEnd;
         const auto list = prompt.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        const auto lowerList = lower.substr(start, list.size());
         std::vector<std::string> queries;
         std::size_t pos = 0;
         while (pos < list.size())
         {
-            auto split = list.find(" and ", pos);
+            auto split = lowerList.find(" and ", pos);
             const auto semicolon = list.find(';', pos);
             const auto pipe = list.find(" | ", pos);
             if (semicolon != std::string::npos && (split == std::string::npos || semicolon < split)) split = semicolon;
@@ -539,7 +575,8 @@ inline std::vector<std::string> MayaAgentExplicitParallelSearchQueries(const std
             if (split == std::string::npos) break;
             pos = split + (list[split] == ';' ? 1 : (list[split] == ' ' && list.compare(split, 3, " | ") == 0 ? 3 : 5));
         }
-        return queries.size() >= 2 ? queries : std::vector<std::string>{};
+        return queries.size() >= 2 && (!marker.count || queries.size() == marker.count)
+            ? queries : std::vector<std::string>{};
     }
     return {};
 }

@@ -497,7 +497,14 @@ inline std::wstring McpCompactText(const Json &event)
             const auto value = arguments.find(key);
             return value != arguments.end() && value->is_string() ? value->get<std::string>() : std::string();
         };
-        if (toolName == "web_search") inputSummary = argumentText("query");
+        if (toolName == "web_search")
+        {
+            inputSummary = argumentText("query");
+            if (inputSummary.empty() && arguments.contains("queries") && arguments["queries"].is_array())
+                for (const auto &query : arguments["queries"])
+                    if (query.is_string())
+                        inputSummary += (inputSummary.empty() ? "" : " | ") + query.get<std::string>();
+        }
         else if (toolName == "weather_forecast") inputSummary = argumentText("location");
         else if (toolName == "web_fetch" || toolName == "browser_navigate" || toolName == "browser_open")
             inputSummary = argumentText("url");

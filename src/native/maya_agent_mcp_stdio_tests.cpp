@@ -345,6 +345,14 @@ private:
                 Sleep(10);
                 continue;
             }
+            // The listener is nonblocking for shutdown. Read each accepted request in blocking mode.
+            u_long blocking = 0;
+            if (ioctlsocket(client, FIONBIO, &blocking) != 0)
+            {
+                failed_ = true;
+                closesocket(client);
+                continue;
+            }
             DWORD timeoutMs = 4000;
             setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char *>(&timeoutMs), sizeof(timeoutMs));
             Handle(client);
@@ -373,6 +381,11 @@ void CheckStreamableHttp(const std::string &mode)
     Pool pool;
     pool.Configure(normalized);
     const auto tools = pool.ListEnabledTools(normalized, cancelled, &warnings);
+    if (!warnings.empty() || tools.size() != 1)
+    {
+        std::cerr << "Streamable HTTP fixture " << mode << ": tools=" << tools.size() << '\n';
+        for (const auto &warning : warnings) std::cerr << warning << '\n';
+    }
     assert(warnings.empty() && tools.size() == 1 && tools[0].first == "remote" && tools[0].second["name"] == "echo_tool");
     const auto response = pool.CallTool("remote", "echo_tool", Json{{"query", " hello "}}, cancelled);
     assert(response.contains("id") && response["result"]["content"][0]["text"] == "echo: hello ");
