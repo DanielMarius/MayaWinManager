@@ -1,5 +1,11 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 61 — Windows application controls — 2026-12-16
+
+- [x] Add opt-in native Windows UI Automation tools with per-call approval and control identity checks.
+- [x] Build a locally signed x64 candidate.
+- [ ] Verify live interaction with supported accessibility controls. The tools do not inject global input or capture the full desktop.
+
 ## v0.0.8-dev Rev 60 — Interactive public pages — 2026-12-16
 
 - [x] Allow public pages to run scripts and load public assets in the private Agent browser. Restrict cross-origin data requests, frame navigation and form submissions to approved interactions.

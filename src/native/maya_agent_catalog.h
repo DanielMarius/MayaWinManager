@@ -19,6 +19,7 @@ enum class Kind
     toolDiscovery,
     web,
     workspace,
+    desktop,
     skill,
     broker,
     externalMcp
@@ -26,7 +27,7 @@ enum class Kind
 
 inline bool RequiresPerCallApproval(Kind kind, const std::string &name = {}) noexcept
 {
-    return kind == Kind::broker || kind == Kind::externalMcp ||
+    return kind == Kind::broker || kind == Kind::externalMcp || kind == Kind::desktop ||
            (kind == Kind::web && (name == "browser_click" || name == "browser_type")) ||
            (kind == Kind::workspace && (name == "workspace_edit" || name == "workspace_create" || name == "workspace_run"));
 }
@@ -95,6 +96,13 @@ inline const std::vector<PluginCatalogEntry> &PluginCatalog()
          "Windows x64", {"Broker enabled and ready"},
          {"media catalog", "media generation", "artifact gallery"},
          {"approved media request", "write generated artifact to Broker gallery"}, false, true},
+        {"maya.desktop", "Windows application controls", PluginKind::nativeTool,
+         "Inspect and operate accessible Windows application controls with individual approval.",
+         "Maya Win-Manager source", "0.0.8-dev", "Compiled into the Manager executable.",
+         "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
+         "Windows x64", {"Windows UI Automation", "explicit opt-in"},
+         {"desktop_windows", "desktop_inspect", "desktop_invoke", "desktop_set_text"},
+         {"approved access to application titles and controls", "approved control actions"}, false, true},
         {"maya.agent-skills", "Portable Agent Skills", PluginKind::skill,
          "Load selected SKILL.md instructions into Maya Agent context; imported scripts are not run.",
          "Repository skills/ or user-selected folder", "Agent Skills SKILL.md",

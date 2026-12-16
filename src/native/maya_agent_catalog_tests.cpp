@@ -2,6 +2,7 @@
 #include "maya_agent_catalog.h"
 #include "maya_agent.h"
 #include "agent_workspace.h"
+#include "maya_agent_desktop.h"
 #include "chat_preferences.h"
 #include <cassert>
 #include <iostream>
@@ -21,7 +22,16 @@ int main()
     using namespace maya_agent_catalog;
     std::string failure;
     const auto &plugins = PluginCatalog();
-    assert(plugins.size() == 8);
+    assert(plugins.size() == 9);
+    assert(FindPluginCatalogEntry("maya.desktop"));
+    assert(RequiresPerCallApproval(Kind::desktop));
+    assert(maya_agent_desktop::ToolSchemas().size() == 4);
+    assert(maya_agent_desktop::ArgumentsValid("desktop_windows", Json::object()));
+    assert(maya_agent_desktop::ArgumentsValid("desktop_invoke", Json{{"window","1 | Test"},{"index",0},{"label","OK"}}));
+    assert(!maya_agent_desktop::ArgumentsValid("desktop_set_text", Json{{"window","1 | Test"},{"index",0},{"label","Password"},{"text","secret"}}));
+    assert(!maya_agent_desktop::ArgumentsValid("desktop_inspect", Json{{"window",std::string("a\0b",3)}}));
+    assert(!NormalizeHarnessChatSettings().value("desktop", true));
+    assert(NormalizeHarnessChatSettings(Json{{"desktop",true}}).value("desktop", false));
     assert(ValidatePluginCatalog(plugins));
     assert(FindPluginCatalogEntry("maya.web-research"));
     assert(FindPluginCatalogEntry("maya.vision"));
@@ -65,7 +75,11 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
     invalidPlugins[1].id = invalidPlugins[0].id;
     assert(!ValidatePluginCatalog(invalidPlugins, &failure));
     invalidPlugins = plugins;
-    invalidPlugins[5].requiresApproval = false;
+    const auto connector = std::find_if(invalidPlugins.begin(), invalidPlugins.end(), [](const auto &entry) {
+        return entry.kind == PluginKind::mcpConnector;
+    });
+    assert(connector != invalidPlugins.end());
+    connector->requiresApproval = false;
     assert(!ValidatePluginCatalog(invalidPlugins, &failure));
 
     assert(McpServerId("Drakula") == "drakula");

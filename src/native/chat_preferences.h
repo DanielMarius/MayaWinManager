@@ -43,7 +43,7 @@ inline std::wstring ChatSavedProfile(const Json &prefs)
 inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
 {
     Json result{{"runtime", "maya-agent"}, {"workspace", ""}, {"tool_approval", "ask"},
-                {"reasoning", "model"}, {"mcp", false}, {"web_search", true}, {"searxng_url", ""},
+                {"reasoning", "model"}, {"mcp", false}, {"web_search", true}, {"desktop", false}, {"searxng_url", ""},
                 {"mcp_servers", Json::array()}};
     if (!settings.is_object()) return result;
     if (settings.contains("runtime") && settings["runtime"].is_string())
@@ -66,7 +66,7 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
         if (reasoning == "low" || reasoning == "high" || reasoning == "max")
             result["reasoning"] = reasoning;
     }
-    for (const auto *key : {"mcp", "web_search"})
+    for (const auto *key : {"mcp", "web_search", "desktop"})
         if (settings.contains(key) && settings[key].is_boolean()) result[key] = settings[key];
     if (settings.contains("searxng_url") && settings["searxng_url"].is_string())
     {

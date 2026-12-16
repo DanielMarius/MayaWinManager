@@ -31,6 +31,7 @@
 #include "maya_agent_webview.h"
 #include "agent_skills.h"
 #include "agent_workspace.h"
+#include "maya_agent_desktop.h"
 #include "maya_agent_mcp.h"
 #include "maya_agent_mcp_stdio.h"
 #include "pull_status.h"
@@ -221,7 +222,7 @@ constexpr int NativeHarnessRuntimeId = 350, NativeHarnessWorkspaceId = 351, Nati
               NativeWebSearchKeyEditId = 358, NativeWebSearchKeySaveId = 359, NativeWebSearchKeyClearId = 360,
               NativeHarnessSkillsId = 361, NativeHarnessSearxngLabelId = 362,
               NativeHarnessSearxngUrlId = 363, NativeBraveSearchKeyEditId = 364,
-              NativeBraveSearchKeySaveId = 365, NativeBraveSearchKeyClearId = 366;
+              NativeBraveSearchKeySaveId = 365, NativeBraveSearchKeyClearId = 366, NativeHarnessDesktopId = 367;
 constexpr UINT NativeAgentSkillMenuFirstId = 11200, NativeAgentSkillMenuAddId = 11240;
 constexpr UINT NativeAgentMcpMenuFirstId = 11300, NativeAgentMcpMenuImportId = 11324;
 constexpr UINT NativeAgentPluginCatalogFirstId = 11400;
@@ -584,7 +585,7 @@ HWND g_headerLayer{}, g_nav[10]{}, g_sidebarToggle{}, g_navTooltip{}, g_buttonTo
     g_samplingReset{}, g_samplingStatus{}, g_sharedDefaultsCheck{}, g_sharedDefaultsSummary{}, g_clearDataButton{},
     g_harnessTitle{}, g_harnessRuntime{}, g_harnessWorkspace{}, g_harnessBrowse{}, g_harnessReasoning{},
     g_harnessSearxngLabel{}, g_harnessSearxngUrl{},
-    g_harnessApproval{}, g_harnessMcp{}, g_harnessWebSearch{}, g_harnessSkillsButton{}, g_harnessSave{}, g_harnessStatus{},
+    g_harnessApproval{}, g_harnessMcp{}, g_harnessWebSearch{}, g_harnessDesktop{}, g_harnessSkillsButton{}, g_harnessSave{}, g_harnessStatus{},
     g_aboutFacts{}, g_aboutReport{}, g_aboutReportCopy{}, g_updateSummary{}, g_updateNotes{}, g_updateInstall{}, g_dataInfo{},
     g_authorCredit{}, g_authorGithub{}, g_authorHuggingFace{},
     g_mayaProjectCredit{}, g_mayaCreatorGithub{}, g_mayaCreatorHuggingFace{}, g_mayaComaintainerGithub{},
@@ -1086,7 +1087,7 @@ LRESULT CALLBACK CheckboxPaintSubclassProc(HWND control, UINT message, WPARAM wP
         const bool checked = SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED;
         const int controlHeight = (int)(client.bottom - client.top);
         const bool switchStyle = control == g_sharedDefaultsCheck || control == g_harnessMcp ||
-                                 control == g_harnessWebSearch;
+                                 control == g_harnessWebSearch || control == g_harnessDesktop;
         if (switchStyle)
         {
             wchar_t label[512]{};
@@ -1179,7 +1180,7 @@ void RefreshCheckboxThemes()
 {
     for (HWND control : {g_toolsCheck, g_showThinkingCheck, g_windowsStartupCheck,
                          g_autoStartMayaCheck, g_minimizeToTrayCheck, g_sharedDefaultsCheck,
-                         g_harnessMcp, g_harnessWebSearch, g_ablate})
+                         g_harnessMcp, g_harnessWebSearch, g_harnessDesktop, g_ablate})
         ApplyCheckboxTheme(control);
     for (const auto &field : g_modelSettingFields)
         if (field.kind == ModelSettingField::BOOLEAN)
@@ -3536,6 +3537,8 @@ void LoadHarnessChatControls()
     if (g_harnessWebSearch)
         SendMessageW(g_harnessWebSearch, BM_SETCHECK,
                      settings.value("web_search", false) ? BST_CHECKED : BST_UNCHECKED, 0);
+    if (g_harnessDesktop) SendMessageW(g_harnessDesktop, BM_SETCHECK,
+        settings.value("desktop", false) ? BST_CHECKED : BST_UNCHECKED, 0);
     const auto model = g_health.value("model", std::string());
     std::wstring status = ChatUsesHarness(settings)
         ? L"New chats use Maya Agent with the selected Maya model. Enabled built-in web and skill tools run automatically; Broker and connected MCP tools ask first."
@@ -4176,6 +4179,7 @@ bool SaveHarnessChatSettingsFromControls()
                   {"tool_approval", approval == 1 ? "deny" : "ask"},
                   {"mcp", SendMessageW(g_harnessMcp, BM_GETCHECK, 0, 0) == BST_CHECKED},
                   {"web_search", SendMessageW(g_harnessWebSearch, BM_GETCHECK, 0, 0) == BST_CHECKED},
+                  {"desktop", SendMessageW(g_harnessDesktop, BM_GETCHECK, 0, 0) == BST_CHECKED},
                   {"agent_skills", g_harnessPrefs.value("agent_skills", Json::array())},
                   {"mcp_servers", g_harnessPrefs.value("mcp_servers", Json::array())}};
         next = NormalizeHarnessChatSettings(next);
@@ -8663,6 +8667,13 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                         throw std::runtime_error("Maya Agent skill catalog rejected a built-in schema: " + failure);
                 }
             }
+            if (toolsAllowed && harnessSettings.value("desktop", false))
+                for (const auto &schema : maya_agent_desktop::ToolSchemas())
+                {
+                    std::string failure;
+                    if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::desktop, "windows", {}, &failure))
+                        throw std::runtime_error("Maya Agent Windows catalog rejected a built-in schema: " + failure);
+                }
             if (toolsAllowed && !harnessSettings.value("workspace", std::string()).empty())
             {
                 for (const auto &schema : maya_agent_workspace::ToolSchemas())
@@ -8772,6 +8783,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                 std::size_t webSearchQueries = 0, webPageReads = 0;
                 std::set<std::string> readPageUrls;
                 std::unique_ptr<maya_agent_browser::Session> browserSession;
+                std::unique_ptr<maya_agent_desktop::Session> desktopSession;
                 if (agentToolsEnabled)
                 {
                     MayaAgentSetRequiredToolChoice(body, requiredToolForPrompt);
@@ -8977,6 +8989,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                             registeredTool->kind == maya_agent_catalog::Kind::toolDiscovery;
                         const bool webTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::web;
                         const bool workspaceTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::workspace;
+                        const bool desktopTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::desktop;
                         const bool skillTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::skill;
                         const bool brokerTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::broker;
                         const bool externalMcpTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::externalMcp;
@@ -8989,6 +9002,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (webTool && !maya_agent_browser::IsTool(call.name) && !MayaAgentWebToolArgumentsValid(call.name, arguments, &validationFailure))
                             result = "Tool arguments rejected: " + validationFailure;
+                        else if (desktopTool && !maya_agent_desktop::ArgumentsValid(call.name, arguments, &validationFailure))
+                            result = "Tool arguments rejected: " + validationFailure;
                         else if (workspaceTool && !maya_agent_workspace::ToolArgumentsValid(call.name, arguments, &validationFailure))
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (skillTool && !maya_agent_skills::ToolArgumentsValid(call.name, arguments, enabledSkills, &validationFailure))
@@ -8999,7 +9014,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (externalMcpTool && (!arguments.is_object() || arguments.dump().size() > 24 * 1024))
                             result = "MCP tool arguments must be a JSON object no larger than 24 KiB.";
-                        else if (!discoveryTool && !webTool && !workspaceTool && !skillTool && !brokerTool && !externalMcpTool)
+                        else if (!discoveryTool && !webTool && !workspaceTool && !desktopTool && !skillTool && !brokerTool && !externalMcpTool)
                             result = "Maya Agent rejected an unregistered tool.";
                         else if (harnessSettings.value("tool_approval", std::string("ask")) == "deny")
                             result = "Tool call denied by the saved Maya Agent policy.";
@@ -9016,6 +9031,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                                     approvalReason = "Maya Agent asks Maya Broker to generate media. Broker temporarily switches runtimes and then restores Maya.";
                                 else if (maya_agent_browser::NeedsApproval(call.name))
                                     approvalReason = "Maya Agent asks to interact with the public browser page. Review the action and arguments before allowing it.";
+                                else if (desktopTool)
+                                    approvalReason = "Maya Agent requests access to Windows application controls. Review the exact tool and arguments before allowing it.";
                                 else if (workspaceTool)
                                     approvalReason = "Maya Agent requests a workspace change or command. Review the complete arguments before allowing it.";
                                 else if (externalMcpTool)
@@ -9078,6 +9095,12 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                                             : promptEndpoint;
                                         result = MayaAgentExecuteWebTool(call.name, arguments, g_agentToolHandle, g_cancelled,
                                             searxngEndpoint, !promptEndpoint.empty(), &g_agentWebBatchHandles);
+                                        succeeded = true;
+                                    }
+                                    else if (desktopTool)
+                                    {
+                                        if (!desktopSession) desktopSession = std::make_unique<maya_agent_desktop::Session>();
+                                        result = desktopSession->Execute(call.name, arguments).dump(2);
                                         succeeded = true;
                                     }
                                     else if (workspaceTool)
@@ -9736,7 +9759,7 @@ void SetPageControls()
                    g_samplingEffortSegments[6], g_sharedDefaultsCheck, g_sharedDefaultsSummary,
                    g_harnessTitle, g_harnessRuntime, g_harnessWorkspace, g_harnessBrowse, g_harnessReasoning,
                    g_harnessSearxngLabel, g_harnessSearxngUrl,
-                   g_harnessApproval, g_harnessMcp, g_harnessWebSearch, g_harnessSkillsButton, g_harnessSave, g_harnessStatus,
+                   g_harnessApproval, g_harnessMcp, g_harnessWebSearch, g_harnessDesktop, g_harnessSkillsButton, g_harnessSave, g_harnessStatus,
                    g_samplingSave, g_samplingReset, g_samplingStatus, g_clearDataButton, g_shortcutsButton,
                    g_usage, g_usagePeriodButtons[0], g_usagePeriodButtons[1], g_usagePeriodButtons[2],
                    g_usagePeriodButtons[3], g_usageReset, g_savings, g_savingsRefresh, g_savingsReset,
@@ -9902,7 +9925,7 @@ void SetPageControls()
                         g_chatDefaultsModelsButton, g_chatDefaultsPortHelp,
                        g_harnessTitle, g_harnessRuntime, g_harnessWorkspace, g_harnessBrowse, g_harnessReasoning,
                        g_harnessSearxngLabel, g_harnessSearxngUrl,
-                       g_harnessApproval, g_harnessMcp, g_harnessWebSearch, g_harnessSkillsButton, g_harnessSave, g_harnessStatus})
+                       g_harnessApproval, g_harnessMcp, g_harnessWebSearch, g_harnessDesktop, g_harnessSkillsButton, g_harnessSave, g_harnessStatus})
             if (h) SetPageControlVisible(h, SW_SHOW);
         UpdateSamplingSegmentControls();
         SetText(g_settingsSave, L"Apply context / port");
@@ -10616,17 +10639,18 @@ void Layout()
         Place(g_harnessWebSearch, innerX + checkW + checkGap, harnessY + 109, checkW, 26);
         Place(g_harnessSkillsButton, innerX + 2 * checkW + 2 * checkGap, harnessY + 106, skillsW, 32);
         const int searchLabelW = std::min(170, std::max(120, innerW / 4));
-        Place(g_harnessSearxngLabel, innerX, harnessY + 142, searchLabelW, 32);
-        Place(g_harnessSearxngUrl, innerX + searchLabelW + 8, harnessY + 142,
+        Place(g_harnessDesktop, innerX, harnessY + 142, std::min(250, innerW), 26);
+        Place(g_harnessSearxngLabel, innerX, harnessY + 176, searchLabelW, 32);
+        Place(g_harnessSearxngUrl, innerX + searchLabelW + 8, harnessY + 176,
               std::max(1, innerW - searchLabelW - 8), 32);
         const int harnessSaveWidth = std::min(224, std::max(164, innerW / 3));
         const int harnessSaveGap = 12;
-        Place(g_harnessStatus, innerX, harnessY + 180,
+        Place(g_harnessStatus, innerX, harnessY + 214,
               std::max(1, innerW - harnessSaveWidth - harnessSaveGap), 34);
-        Place(g_harnessSave, innerX + innerW - harnessSaveWidth, harnessY + 180,
+        Place(g_harnessSave, innerX + innerW - harnessSaveWidth, harnessY + 214,
               harnessSaveWidth, 34);
 
-        const int footerY = bodyY + 1066;
+        const int footerY = bodyY + 1100;
         const int footerLeft = innerX, footerWidth = innerW, footerGap = 10;
         const int saveWidth = std::min(148, std::max(1, (footerWidth - 2 * footerGap) / 4));
         const int resetWidth = std::min(206, std::max(1, (footerWidth - saveWidth - 2 * footerGap) / 2));
@@ -12445,6 +12469,9 @@ void CreateUi()
     g_harnessWebSearch = CreateWindowW(L"BUTTON", L"Enable web search", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
         0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeHarnessWebSearchId, g_inst, nullptr);
     StyleNativeToggle(g_harnessWebSearch);
+    g_harnessDesktop = CreateWindowW(L"BUTTON", L"Enable Windows controls · asks first", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
+        0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeHarnessDesktopId, g_inst, nullptr);
+    StyleNativeToggle(g_harnessDesktop);
     g_harnessSearxngLabel = CreateWindowW(L"STATIC", L"SearXNG fallback URL · optional", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
         0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeHarnessSearxngLabelId, g_inst, nullptr);
     g_harnessSearxngUrl = Edit(L"", ES_AUTOHSCROLL, NativeHarnessSearxngUrlId);
@@ -12507,7 +12534,7 @@ void CreateUi()
           g_nav[5], g_samplingPreset, g_samplingEffort, g_samplingSave, g_samplingReset, g_samplingStatus, g_sharedDefaultsCheck,
           g_sharedDefaultsSummary, g_harnessTitle, g_harnessRuntime, g_harnessWorkspace, g_harnessBrowse,
           g_harnessSearxngLabel, g_harnessSearxngUrl,
-          g_harnessReasoning, g_harnessApproval, g_harnessMcp, g_harnessWebSearch, g_harnessSkillsButton, g_harnessSave, g_harnessStatus,
+          g_harnessReasoning, g_harnessApproval, g_harnessMcp, g_harnessWebSearch, g_harnessDesktop, g_harnessSkillsButton, g_harnessSave, g_harnessStatus,
           g_connectAuth, g_connectInfo, g_connectKeyLabel, g_connectKey, g_connectKeySave, g_connectKeyClear,
           g_webSearchProviderLabel, g_webSearchProviderKey, g_webSearchProviderSave, g_webSearchProviderClear,
           g_braveSearchProviderLabel, g_braveSearchProviderKey, g_braveSearchProviderSave, g_braveSearchProviderClear,
@@ -15672,8 +15699,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             DrawResponsiveNeonPanel(dc, {contentX, bodyY + 662, contentX + bodyW, bodyY + 836}, C_CARD_EDGE, 16);
             const int harnessY = bodyY + 842;
-            DrawResponsiveNeonPanel(dc, {contentX, harnessY, contentX + bodyW, harnessY + 190}, C_CYAN, 16);
-            const int footerY = bodyY + 1060;
+            DrawResponsiveNeonPanel(dc, {contentX, harnessY, contentX + bodyW, harnessY + 258}, C_CYAN, 16);
+            const int footerY = bodyY + 1094;
             DrawResponsiveNeonPanel(dc, {contentX, footerY, contentX + bodyW, footerY + 90}, C_CARD_EDGE, 14);
         }
         else if (g_page == CONNECT)
@@ -17280,7 +17307,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             SetText(g_harnessStatus, L"Maya Agent settings changed. Save them before using this chat runtime.");
             return 0;
         }
-        if ((id == NativeHarnessMcpId || id == NativeHarnessWebSearchId) && HIWORD(w) == BN_CLICKED)
+        if ((id == NativeHarnessMcpId || id == NativeHarnessWebSearchId || id == NativeHarnessDesktopId) && HIWORD(w) == BN_CLICKED)
         {
             SetText(g_harnessStatus, L"Maya Agent settings changed. Save them before using this chat runtime.");
             return 0;

@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 61 — Windows application controls
+
+- Add optional Windows accessibility tools for listing windows, inspecting controls, invoking supported controls and setting text with approval.
+- Verify target process and control identity before actions. Password controls are excluded.
+
 ### v0.0.8-dev Rev 60 — Interactive public pages
 
 - Support scripts and public page assets in the private Agent browser.
