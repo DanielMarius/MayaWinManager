@@ -1,5 +1,25 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 68 — Managed update recovery
+
+- Restore Maya after a partial shutdown failure when no verified Maya processes or occupied port remain. Avoid starting a second instance when ownership or port status is uncertain.
+- Update Maya to v1.2.21 through Win-Manager and verify the loaded 1214 model and idle API.
+- Verify offline Broker smoke tests and native service integration with a mock Maya runtime. Live GPU handoff remains pending.
+
+### v0.0.8-dev Rev 67 — Official release lookup
+
+- Resolve a specific Project Maya release through the upstream GitHub Releases API and verify the returned tag and URL.
+- Verify live web search and fetch, parallel research and a two-day weather forecast.
+
+### v0.0.8-dev Rev 66 — Shutdown race
+
+- Wait for verified Windows Maya processes to finish exiting in ownership order. Keep genuine access failures visible.
+
+### v0.0.8-dev Rev 65 — Post-update chat recovery
+
+- Keep read-only health checks out of the foreground job slot so Chat remains usable after a managed update.
+- Rev 64 fixes a race when a verified Maya child exits during shutdown. The managed update to Maya v1.2.20 then completed with the 1214 model loaded and vision enabled.
+
 ### v0.0.8-dev Rev 63 — Startup and tool routing
 
 - Wait for a loaded model before reporting Start or Restart complete, with an elapsed-time indicator during startup.

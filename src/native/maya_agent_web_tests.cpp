@@ -157,6 +157,11 @@ int main(int argc, char **argv)
     assert(MayaAgentIsProjectMayaLatestReleaseQuery("What is the most recent Project Maya release?"));
     assert(!MayaAgentIsProjectMayaLatestReleaseQuery("Show the Project Maya v1.2.16 release"));
     assert(!MayaAgentIsProjectMayaLatestReleaseQuery("Find the latest Qwen model release"));
+    assert(MayaAgentProjectMayaReleaseTag("Use web_search for the official Project Maya v1.2.21 release") == "v1.2.21");
+    assert(MayaAgentProjectMayaReleaseTag("mw00/project-maya release tag 1.2.16") == "v1.2.16");
+    assert(MayaAgentProjectMayaReleaseTag("Project Maya releases v1.2.20 and v1.2.21").empty());
+    assert(MayaAgentProjectMayaReleaseTag("Qwen release v1.2.21").empty());
+    assert(MayaAgentProjectMayaReleaseTag("Project Maya v1.2.21.4 release").empty());
     assert(MayaAgentIsGitHubRepositoryQuery("Find Maya Win-Manager repository on GitHub"));
     assert(MayaAgentIsGitHubRepositoryQuery("Search GitHub for the MayaWinManager repo"));
     assert(!MayaAgentIsGitHubRepositoryQuery("Find the newest Project Maya release on GitHub"));
@@ -190,6 +195,15 @@ int main(int argc, char **argv)
     assert(mayaReleaseFormatted.find("v1.2.16") != std::string::npos);
     assert(mayaReleaseFormatted.find("2026-12-13T14:18:21Z") != std::string::npos);
     assert(mayaReleaseFormatted.find("https://github.com/mw00/project-maya/releases/tag/v1.2.16") != std::string::npos);
+    const auto requestedRelease = MayaAgentProjectMayaLatestReleaseFormat(mayaReleaseFixture, "v1.2.16");
+    assert(requestedRelease.find("Requested release:") != std::string::npos);
+    assert(requestedRelease.find("/releases/tags/v1.2.16") != std::string::npos);
+    try
+    {
+        MayaAgentProjectMayaLatestReleaseFormat(mayaReleaseFixture, "v1.2.17");
+        assert(false && "A different release tag must be rejected.");
+    }
+    catch (const std::runtime_error &) {}
     try
     {
         MayaAgentProjectMayaLatestReleaseFormat(Json{{"name", "Fake"}, {"tag_name", "v1.0"},

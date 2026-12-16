@@ -1552,6 +1552,33 @@ std::string StartupFailureClass(const std::vector<StartupLogSnapshot> &logs)
     return {};
 }
 
+// Recover a partially stopped runtime before reporting an update failure.
+void StopMayaForUpdate(MayaRuntime &runtime, const Configuration &config, const std::string &current)
+{
+    try { runtime.Stop(); }
+    catch (const std::exception &stopError)
+    {
+        std::string recovery;
+        try
+        {
+            if (runtime.Ready()) recovery = " Maya is still responding.";
+            else if (runtime.Owned().empty() && runtime.PortAvailable())
+            {
+                runtime.Start();
+                recovery = WaitForHealthyModel(config, current, 300000)
+                    ? " Maya was restored on the previous version."
+                    : " Maya restarted, but did not become healthy within five minutes.";
+            }
+            else recovery = " Maya processes or the configured port remain occupied. No second instance was started.";
+        }
+        catch (const std::exception &restartError)
+        {
+            recovery = " Maya recovery failed: " + std::string(restartError.what());
+        }
+        throw std::runtime_error("Maya could not finish stopping: " + std::string(stopError.what()) + recovery);
+    }
+}
+
 Json ManagedArchiveUpdate(const std::filesystem::path &root, const Configuration &config,
                           const std::filesystem::path &profile, const Json &update, bool wasOnline)
 {
@@ -1576,7 +1603,7 @@ Json ManagedArchiveUpdate(const std::filesystem::path &root, const Configuration
             throw std::runtime_error(MayaUpdateOwnershipBlocker(runtime.Ready()));
         if (!wasOnline && ownedBeforeStop)
             throw std::runtime_error("Maya is running but its model is unavailable. The archive update was not started.");
-        if (ownedBeforeStop) runtime.Stop();
+        if (ownedBeforeStop) StopMayaForUpdate(runtime, config, current);
         CoUninitialize();
     }
     catch (...)
@@ -1715,7 +1742,7 @@ Json ManagedUpdate(const std::filesystem::path &root, const Configuration &confi
             throw std::runtime_error(MayaUpdateOwnershipBlocker(runtime.Ready()));
         if(!wasOnline && ownedBeforeStop)
             throw std::runtime_error("Maya started after preflight; the update was not started.");
-        if(ownedBeforeStop) runtime.Stop();
+        if(ownedBeforeStop) StopMayaForUpdate(runtime, config, MayaUpdateStringOr(update, "current", ""));
         CoUninitialize();
     } catch(...) { CoUninitialize(); throw; }
 

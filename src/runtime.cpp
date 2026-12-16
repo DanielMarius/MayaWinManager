@@ -316,11 +316,28 @@ std::wstring MayaRuntime::Stop() {
         if(WaitForMultipleObjects(static_cast<DWORD>(wait.size()),wait.data(),TRUE,150000)==WAIT_OBJECT_0)
             return L"Maya stopped gracefully.";
     }
-    for(auto& h:handles) if(h->process.server && WaitForSingleObject(h->handle,0)==WAIT_TIMEOUT)
-        if(!TerminateProcess(h->handle,0)) throw std::runtime_error("Windows could not stop the Maya server.");
-    WaitForMultipleObjects(static_cast<DWORD>(wait.size()),wait.data(),TRUE,8000);
-    for(auto& h:handles) if(WaitForSingleObject(h->handle,0)==WAIT_TIMEOUT)
-        if(!TerminateProcess(h->handle,0)) throw std::runtime_error("Windows could not stop a verified Maya child.");
+    // Windows venv launchers and job objects can stop several processes together.
+    // Stop the deepest server first, and wait for each handle to signal before continuing.
+    const auto depth = [&](const Process &process) {
+        size_t result=0;
+        DWORD parent=process.parent;
+        while(result<owned.size()) {
+            const auto found=std::find_if(owned.begin(),owned.end(),[&](const Process &p){return p.id==parent;});
+            if(found==owned.end()) break;
+            ++result; parent=found->parent;
+        }
+        return result;
+    };
+    std::stable_sort(handles.begin(),handles.end(),[&](const auto &a,const auto &b) {
+        if(a->process.server!=b->process.server) return a->process.server;
+        return depth(a->process)>depth(b->process);
+    });
+    for(auto& h:handles) {
+        try { MayaStopVerifiedProcess(h->handle); }
+        catch(const std::exception &error) {
+            throw std::runtime_error(std::string(error.what())+" PID "+std::to_string(h->process.id)+".");
+        }
+    }
     if(WaitForMultipleObjects(static_cast<DWORD>(wait.size()),wait.data(),TRUE,10000)!=WAIT_OBJECT_0)
         throw std::runtime_error("Maya has not finished stopping. Restart was cancelled.");
     return L"Maya stopped.";

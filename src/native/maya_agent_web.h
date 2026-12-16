@@ -1127,7 +1127,45 @@ inline bool MayaAgentIsProjectMayaLatestReleaseQuery(const std::string &query)
     return projectMaya && releaseIntent;
 }
 
-inline std::string MayaAgentProjectMayaLatestReleaseFormat(const Json &payload)
+inline std::string MayaAgentProjectMayaReleaseTag(const std::string &query)
+{
+    std::string lower;
+    lower.reserve(query.size());
+    for (unsigned char ch : query) lower.push_back(static_cast<char>(std::tolower(ch)));
+    const bool project = lower.find("project maya") != std::string::npos ||
+                         lower.find("project-maya") != std::string::npos;
+    const bool release = lower.find("release") != std::string::npos ||
+                         lower.find("tag") != std::string::npos ||
+                         lower.find("changelog") != std::string::npos;
+    if (!project || !release) return {};
+    std::string tag;
+    for (size_t i = 0; i < lower.size(); ++i)
+    {
+        if (i && (std::isalnum(static_cast<unsigned char>(lower[i-1])) ||
+                  lower[i-1] == '_' || lower[i-1] == '.')) continue;
+        size_t start = i;
+        if (lower[start] == 'v') ++start;
+        size_t end = start;
+        bool valid = true;
+        for (int part = 0; part < 3; ++part)
+        {
+            const size_t digits = end;
+            while (end < lower.size() && std::isdigit(static_cast<unsigned char>(lower[end]))) ++end;
+            if (end == digits || end - digits > 5) { valid = false; break; }
+            if (part != 2 && (end >= lower.size() || lower[end++] != '.')) { valid = false; break; }
+        }
+        if (!valid || (end < lower.size() && (std::isalnum(static_cast<unsigned char>(lower[end])) ||
+            lower[end] == '_' || (lower[end] == '.' && end + 1 < lower.size() &&
+            std::isdigit(static_cast<unsigned char>(lower[end+1])))))) continue;
+        const std::string found = "v" + lower.substr(start, end - start);
+        if (!tag.empty() && tag != found) return {};
+        tag = found;
+        i = end - 1;
+    }
+    return tag;
+}
+
+inline std::string MayaAgentProjectMayaLatestReleaseFormat(const Json &payload, const std::string &requestedTag = {})
 {
     if (!payload.is_object())
         throw std::runtime_error("GitHub returned an invalid Project Maya release object.");
@@ -1143,21 +1181,22 @@ inline std::string MayaAgentProjectMayaLatestReleaseFormat(const Json &payload)
     const bool safeTag = !tag.empty() && std::all_of(tag.begin(), tag.end(), [](unsigned char ch) {
         return std::isalnum(ch) || ch == '.' || ch == '_' || ch == '-' || ch == '+';
     });
-    if (tag.empty() || tag.size() > 128 || published.empty() ||
+    if ((!requestedTag.empty() && tag != requestedTag) || tag.empty() || tag.size() > 128 || published.empty() ||
         !safeTag || url != std::string(releasePrefix) + tag || !MayaAgentIsPublicHttpsUrl(url))
         throw std::runtime_error("GitHub's latest Project Maya release is missing a valid tag, publication date, or official release URL.");
     std::ostringstream out;
     out << "Official Project Maya release from GitHub's Releases API.\n"
-        << "Latest release: " << (name.empty() ? tag : name) << " (" << tag << ")\n"
+        << (requestedTag.empty() ? "Latest release: " : "Requested release: ") << (name.empty() ? tag : name) << " (" << tag << ")\n"
         << "Published: " << published << "\n"
         << "Official release page: " << url << "\n"
-        << "API source: https://api.github.com/repos/mw00/project-maya/releases/latest\n"
+        << "API source: https://api.github.com/repos/mw00/project-maya/releases/"
+        << (requestedTag.empty() ? "latest" : "tags/" + requestedTag) << "\n"
         << "This result comes directly from the upstream repository's release metadata, not a search snippet.\n";
     return MayaAgentBoundWebResult(out.str());
 }
 
 inline std::string MayaAgentProjectMayaLatestReleaseSearch(
-    std::atomic<HINTERNET> &active, const std::atomic_bool &cancelled)
+    std::atomic<HINTERNET> &active, const std::atomic_bool &cancelled, const std::string &requestedTag = {})
 {
     if (cancelled.load()) throw std::runtime_error("Maya Agent web request was cancelled.");
     MayaAgentWebHandle session(WinHttpOpen(L"Maya Win-Manager Maya Agent",
@@ -1167,8 +1206,10 @@ inline std::string MayaAgentProjectMayaLatestReleaseSearch(
         throw std::runtime_error("Maya Agent could not set the GitHub release lookup timeout.");
     MayaAgentWebHandle connection(WinHttpConnect(session.Get(), L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0));
     if (!connection.Get()) throw std::runtime_error("Maya Agent could not connect to GitHub's Releases API.");
+    const std::wstring releasePath = Wide("/repos/mw00/project-maya/releases/" +
+        (requestedTag.empty() ? std::string("latest") : "tags/" + requestedTag));
     const auto requestHandle = WinHttpOpenRequest(connection.Get(), L"GET",
-        L"/repos/mw00/project-maya/releases/latest", nullptr, WINHTTP_NO_REFERER,
+        releasePath.c_str(), nullptr, WINHTTP_NO_REFERER,
         WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     if (!requestHandle) throw std::runtime_error("Maya Agent could not create the GitHub release lookup request.");
     MayaAgentWebRequest request(requestHandle, active);
@@ -1211,7 +1252,7 @@ inline std::string MayaAgentProjectMayaLatestReleaseSearch(
     }
     const auto payload = Json::parse(response, nullptr, false);
     if (payload.is_discarded()) throw std::runtime_error("GitHub returned malformed Project Maya release metadata.");
-    return MayaAgentProjectMayaLatestReleaseFormat(payload);
+    return MayaAgentProjectMayaLatestReleaseFormat(payload, requestedTag);
 }
 
 inline bool MayaAgentIsGitHubRepositoryQuery(const std::string &query)
@@ -1515,6 +1556,9 @@ inline std::string MayaAgentTavilySearch(const std::string &query, int maxResult
     if (query.size() < 2 || query.size() > 512 || query.find('\0') != std::string::npos)
         throw std::runtime_error("Maya Agent search query must be 2–512 characters.");
     maxResults = std::clamp(maxResults, 1, 8);
+    const auto requestedTag = MayaAgentProjectMayaReleaseTag(query);
+    if (!useExplicitSearxngFallback && !requestedTag.empty())
+        return MayaAgentProjectMayaLatestReleaseSearch(active, cancelled, requestedTag);
     if (!useExplicitSearxngFallback && MayaAgentIsProjectMayaLatestReleaseQuery(query))
         return MayaAgentProjectMayaLatestReleaseSearch(active, cancelled);
     const bool tavilyConfigured = HasMayaWebSearchApiKey();

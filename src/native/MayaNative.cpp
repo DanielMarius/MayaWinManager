@@ -4683,6 +4683,7 @@ void UpdateGreeting();
 void LoadChatDefaultsControls();
 void Layout();
 void BeginJob(Job job, const wchar_t *action = nullptr, bool backgroundPoll = false);
+void LoadStatusData();
 void BeginManagerUpdateCheck(bool background = true);
 void RequestModelsWhenIdle(bool background);
 void CheckForUpdatesIfNeeded();
@@ -7511,6 +7512,12 @@ void WorkerJob(Job job, std::wstring action, bool backgroundPoll, std::string in
 }
 void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
 {
+    // Health checks are read-only and single-flight. Never reserve the foreground job slot.
+    if (job == J_STATUS)
+    {
+        LoadStatusData();
+        return;
+    }
     // Metrics are read-only and single-flight; a slow poll must not block chat or the window controls.
     const bool managerUpdateRoutine = job == J_MANAGER_UPDATE_CHECK || job == J_MANAGER_UPDATE_STAGE;
     const bool backgroundRoutine = job == J_REFRESH || managerUpdateRoutine || (backgroundPoll &&

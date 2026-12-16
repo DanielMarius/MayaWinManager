@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cwctype>
 #include <shellapi.h>
+#include <stdexcept>
+#include <string>
 
 struct Process {
     DWORD id{}, parent{};
@@ -57,6 +59,22 @@ inline bool MayaRuntimeIsSupervisor(const std::filesystem::path &root, const std
     const auto venvPython = root / L".venv" / L"Scripts" / L"python.exe";
     return (SamePath(process.exe, python.wstring()) || SamePath(process.exe, venvPython.wstring())) &&
            MayaProcessRunsScript(process.command, root / L"maya.py", &config);
+}
+
+inline void MayaStopVerifiedProcess(HANDLE process, DWORD timeoutMs = 150000)
+{
+    const DWORD state = WaitForSingleObject(process, 0);
+    if (state == WAIT_OBJECT_0) return;
+    if (state != WAIT_TIMEOUT)
+        throw std::runtime_error("Windows could not inspect a verified Maya process.");
+    const BOOL requested = TerminateProcess(process, 0);
+    const DWORD error = requested ? ERROR_SUCCESS : GetLastError();
+    if (!requested && error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error("Windows could not stop a verified Maya process (error " + std::to_string(error) + ").");
+    // A redirector or job can be terminating while its handle is still unsignaled.
+    // Wait for completion before attempting to terminate another member of the tree.
+    if (WaitForSingleObject(process, timeoutMs) == WAIT_OBJECT_0) return;
+    throw std::runtime_error("A verified Maya process did not stop (Windows error " + std::to_string(error) + ").");
 }
 
 inline bool MayaRuntimeProcessIdentityMatches(const Process &expected, bool observationValid,

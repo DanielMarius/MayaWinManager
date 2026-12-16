@@ -1,5 +1,22 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 68 — Managed update and live Agent verification — 2026-12-17
+
+- [x] Update Maya through Win-Manager to v1.2.21 and verify the loaded 1214 model, vision, 262,144-token context and idle API.
+- [x] Fix the verified Windows process shutdown race. Recover a partially stopped runtime when no owned processes or occupied port remain.
+- [x] Verify live Agent search and fetch, parallel searches and fetches, and the Oradea two-day forecast.
+- [x] Verify the signed candidate with native regressions and isolated Worker update fixtures. Keep one Manager open and Maya running.
+- [x] Run offline Broker smoke tests and the native service integration with a mock Maya runtime.
+- [ ] Live GPU media generation and handoff remain pending explicit authorization and the required local media backend and weights. Private Hugging Face repository access remains unverified.
+
+## v0.0.8-dev Rev 65 — Post-update chat recovery — 2026-12-17
+
+- [x] Update Maya to v1.2.20 through Win-Manager and verify the loaded 1214 model, vision, 262,144-token context and idle API.
+- [x] Fix the verified-process stop race that prevented the first update attempt. Rev 64 covers already-exited and genuinely inaccessible processes.
+- [x] Route read-only health checks outside the foreground job slot. A post-update status check could otherwise leave Chat Send disabled.
+- [ ] Verify the signed Rev 65 candidate, native regressions and live Agent chat after the update. Keep Maya running during Manager verification.
+- [ ] Live Broker handoff remains pending separate authorization. Offline Broker and public Hugging Face checks are recorded in Rev 63.
+
 ## v0.0.8-dev Rev 63 — Startup and tool routing — 2026-12-16
 
 - [x] Verify upstream v1.2.19, the active 1214 model and API health. The update reached the tagged revision; the recorded early status check preceded the eventual startup.

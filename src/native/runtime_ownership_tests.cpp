@@ -22,8 +22,58 @@ Process FakeProcess(const fs::path &exe, std::wstring command)
     return {1, 0, 1, exe.wstring(), std::move(command), false};
 }
 
-int main()
+struct FixtureProcess
 {
+    PROCESS_INFORMATION process{};
+    explicit FixtureProcess(bool wait)
+    {
+        wchar_t exe[32768]{};
+        assert(GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe))) > 0);
+        std::wstring command = L"\"" + std::wstring(exe) + (wait ? L"\" --wait" : L"\" --exit");
+        STARTUPINFOW startup{}; startup.cb = sizeof(startup);
+        const BOOL started = CreateProcessW(exe, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                                             nullptr, nullptr, &startup, &process);
+        if (!started) throw std::runtime_error("Could not start the owned process fixture.");
+        CloseHandle(process.hThread);
+    }
+    ~FixtureProcess()
+    {
+        if (!process.hProcess) return;
+        if (WaitForSingleObject(process.hProcess, 0) == WAIT_TIMEOUT)
+        {
+            TerminateProcess(process.hProcess, 1);
+            WaitForSingleObject(process.hProcess, 5000);
+        }
+        CloseHandle(process.hProcess);
+    }
+};
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && std::string(argv[1]) == "--wait") { Sleep(10000); return 0; }
+    if (argc == 2 && std::string(argv[1]) == "--exit") return 0;
+    {
+        FixtureProcess exited(false);
+        if (WaitForSingleObject(exited.process.hProcess, 5000) != WAIT_OBJECT_0)
+            throw std::runtime_error("The owned exit fixture did not finish.");
+        MayaStopVerifiedProcess(exited.process.hProcess);
+    }
+    {
+        FixtureProcess running(true);
+        HANDLE limited = nullptr;
+        if (!DuplicateHandle(GetCurrentProcess(), running.process.hProcess, GetCurrentProcess(), &limited,
+                             SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, 0))
+            throw std::runtime_error("Could not create the limited fixture handle.");
+        bool denied = false;
+        try { MayaStopVerifiedProcess(limited, 100); }
+        catch (const std::runtime_error&) { denied = true; }
+        CloseHandle(limited);
+        if (!denied || WaitForSingleObject(running.process.hProcess, 0) != WAIT_TIMEOUT)
+            throw std::runtime_error("A genuine termination denial must remain an error.");
+        MayaStopVerifiedProcess(running.process.hProcess);
+        if (WaitForSingleObject(running.process.hProcess, 5000) != WAIT_OBJECT_0)
+            throw std::runtime_error("The owned running fixture did not stop.");
+    }
     const fs::path root = L"C:\\Fixture\\Maya";
     const fs::path venvPython = root / L".venv" / L"Scripts" / L"python.exe";
     const fs::path basePython = L"C:\\Python311\\python.exe";
