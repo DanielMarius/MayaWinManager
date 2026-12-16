@@ -48,6 +48,7 @@
 #include "about_report.h"
 #include "keyboard_shortcuts.h"
 #include "startup_question.h"
+#include "startup_watch.h"
 #include "chat_scroll.h"
 #include "chat_markdown.h"
 #include "chat_code_actions.h"
@@ -703,7 +704,7 @@ int main()
     assert(NativeManagerTitle(L"1.1.50", false, 0) == L"Strata Engine | Maya 1.1.50 | Vision OFF | Context unavailable");
     assert(NativeManagerTitle(L"1.2.18", true, 262144, L"0.0.8", L"dev",
                               NativeManagerBuildRevision) ==
-           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8-dev Rev 62 | Vision ON | 262K Context");
+           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8-dev Rev 63 | Vision ON | 262K Context");
     assert((NativeChatRecentOrder({10, 30, 20, 30}) == std::vector<int>{1, 3, 2, 0}));
     assert((NativeChatRecentOrder({}) == std::vector<int>{}));
     const DWORD wrappedCodeStyle = MayaCodeViewerEditStyle(true);
@@ -1144,6 +1145,13 @@ int main()
     auto malformedFresh = freshReady;
     malformedFresh["ready"] = "true";
     assert(!MayaFreshInstallCanStart(malformedFresh));
+    assert(!MayaHealthModelReady(Json()));
+    assert(!MayaHealthModelReady(Json{{"model", "test"}, {"status", "reloading"}}));
+    assert(!MayaHealthModelReady(Json{{"model", "test"}, {"status", "ok"}, {"unloaded", true}}));
+    assert(!MayaHealthModelReady(Json{{"model", "test"}, {"unloaded", nullptr}}));
+    assert(MayaHealthModelReady(Json{{"model", "test"}, {"status", "ok"}, {"unloaded", false}}));
+    assert(MayaStartupProgressText(false, 83) == L"Starting Maya · waiting for the model · 01:23 elapsed");
+    assert(MayaStartupProgressText(true, 5) == L"Restarting Maya · waiting for the model · 00:05 elapsed");
     assert(MayaUpdateWatchStep(true, "1.1.51", "1.1.51", false, "ready") == MayaUpdateWatchState::COMPLETE);
     assert(MayaUpdateWatchStep(false, "", "1.1.51", true, "") == MayaUpdateWatchState::WAITING);
     assert(MayaUpdateWatchStep(true, "1.1.50", "1.1.51", false, "updating") == MayaUpdateWatchState::WAITING);

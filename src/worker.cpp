@@ -1,6 +1,7 @@
 #include "runtime.h"
 #include "authenticode.h"
 #include "native/update_endpoint.h"
+#include "native/startup_watch.h"
 #include "native/update_preflight.h"
 #include "native/update_preserve.h"
 #include "native/github_repo.h"
@@ -70,8 +71,7 @@ bool HealthHasModel(const Json& health) {
         !health["model"].get<std::string>().empty();
 }
 bool HealthModelReady(const Json& health) {
-    return HealthHasModel(health) && (!health.contains("unloaded") ||
-        (health["unloaded"].is_boolean() && !health["unloaded"].get<bool>()));
+    return MayaHealthModelReady(health);
 }
 void WaitForMayaIdle(const Configuration &config, DWORD timeoutMs=1800000) {
     const auto deadline=GetTickCount64()+timeoutMs;
@@ -92,7 +92,7 @@ bool WaitForHealthyModel(const Configuration &config, const std::string &version
     const auto deadline=GetTickCount64()+timeoutMs;
     while(GetTickCount64()<deadline) {
         const auto health=Health(config);
-        if(HealthModelReady(health) && health.value("version",std::string())==version) return true;
+        if(HealthModelReady(health) && (version.empty() || health.value("version",std::string())==version)) return true;
         Sleep(1000);
     }
     return false;
@@ -2257,15 +2257,10 @@ int wmain(int argc,wchar_t** argv) {
             CoUninitialize();
         }
         auto health=Health(config);
-        if(action==L"restart") {
-            auto deadline=std::chrono::steady_clock::now()+std::chrono::minutes(10);
-            while(!HealthModelReady(health) &&
-                std::chrono::steady_clock::now()<deadline) {
-                std::this_thread::sleep_for(std::chrono::seconds(1));
-                health=Health(config);
-            }
-            if(!HealthModelReady(health))
-                throw std::runtime_error("Maya did not finish loading within 10 minutes.");
+        if(action==L"start" || action==L"restart") {
+            if(!WaitForHealthyModel(config,{},1200000))
+                throw std::runtime_error("Maya was started, but its model did not become ready within 20 minutes. Check the Maya startup log before retrying.");
+            health=Health(config);
         }
         bool online=HealthHasModel(health);
         result["online"]=online;

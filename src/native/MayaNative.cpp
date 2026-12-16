@@ -63,6 +63,7 @@
 #include "native_edit_text.h"
 #include "tab_navigation.h"
 #include "startup_question.h"
+#include "startup_watch.h"
 #include "chat_scroll.h"
 #include "chat_markdown.h"
 #include "chat_code_actions.h"
@@ -7492,7 +7493,7 @@ void WorkerJob(Job job, std::wstring action, bool backgroundPoll, std::string in
                 : job == J_UPDATE_CHECK ? 20U * 60U * 1000U
                 : job == J_MANAGER_UPDATE_CHECK ? 45000
                 : job == J_MANAGER_UPDATE_STAGE ? 8U * 60U * 1000U
-                : job == J_RESTART ? 660000 : job == J_UPDATE_START ? 8U * 60U * 60U * 1000U
+                : (job == J_START || job == J_RESTART) ? 25U * 60U * 1000U : job == J_UPDATE_START ? 8U * 60U * 60U * 1000U
                 : job == J_COMFY_PACKAGE && action == L"comfy-install" ? 45U * 60U * 1000U
                 : (job == J_BROKER || job == J_BROKER_STATUS)
                     ? NativeBrokerWorkerTimeoutMs(brokerOperation) : 180000;
@@ -7571,11 +7572,11 @@ void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
     if (job == J_MANAGER_UPDATE_STAGE && g_managerUpdateSummary)
         SetText(g_managerUpdateSummary, L"Downloading and verifying the Win-Manager installer…");
     if (managerUpdateRoutine) EnableWindow(g_managerUpdateAction, FALSE);
-    if (job == J_RESTART)
+    if (job == J_START || job == J_RESTART)
     {
         g_restartStartedAt = GetTickCount64();
         SetTimer(g_hwnd, NativeRestartTimerId, 1000, nullptr);
-        SetText(g_status, L"Restarting Maya… 00:00 elapsed");
+        SetText(g_status, MayaStartupProgressText(job == J_RESTART, 0));
     }
     if (job == J_BROKER || job == J_BROKER_STATUS)
     {
@@ -8638,7 +8639,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
         const auto activeModel = health.value("model", std::string());
         AddNativeChatDefaultThinkBudget(body, health, g_samplingPrefs, activeModel,
                                         U(ChatThinking(chat)), chat.thinkingPicked, chat.thinkingFor);
-        if (mayaAgentRuntime)
+        if (mayaAgentRuntime && !MayaAgentPromptForbidsTools(MayaAgentLastUserPrompt(msgs)))
         {
             const bool toolsAllowed = harnessSettings.value("tool_approval", std::string("ask")) != "deny";
             Json toolSchemas = Json::array();
@@ -8740,7 +8741,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
             }
             if (mayaAgentRuntime)
             {
-                const bool agentToolsAllowed = harnessSettings.value("tool_approval", std::string("ask")) != "deny";
+                const bool agentToolsAllowed = harnessSettings.value("tool_approval", std::string("ask")) != "deny" &&
+                    !MayaAgentPromptForbidsTools(MayaAgentLastUserPrompt(body["messages"]));
                 std::size_t externalMcpToolCount = 0;
                 if (agentToolsAllowed)
                 {
@@ -8762,8 +8764,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                         MayaAgentAppendExternalMcpPolicy(body["messages"]);
                     }
                 }
-                MayaAgentAppendSystemPolicy(body["messages"]);
-                if (brokerMcpEnabled) maya_agent_mcp::AppendBrokerPolicy(body["messages"]);
+                if (agentToolsAllowed) MayaAgentAppendSystemPolicy(body["messages"]);
+                if (brokerMcpEnabled && agentToolsAllowed) maya_agent_mcp::AppendBrokerPolicy(body["messages"]);
                 const auto enabledSkills = maya_agent_skills::Enabled(agentSkills);
                 maya_agent_skills::AppendCatalogPolicy(body["messages"], enabledSkills);
                 auto enabledAgentTools = agentToolCatalog.Names();
@@ -16927,16 +16929,13 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (w == NativeRestartTimerId)
         {
-            if (g_busy != J_RESTART || !g_restartStartedAt)
+            if ((g_busy != J_START && g_busy != J_RESTART) || !g_restartStartedAt)
             {
                 KillTimer(h, NativeRestartTimerId);
                 return 0;
             }
             const auto elapsed = (GetTickCount64() - g_restartStartedAt) / 1000;
-            wchar_t label[96]{};
-            swprintf_s(label, L"Restarting Maya… %02llu:%02llu elapsed",
-                       (unsigned long long)(elapsed / 60), (unsigned long long)(elapsed % 60));
-            SetText(g_status, label);
+            SetText(g_status, MayaStartupProgressText(g_busy == J_RESTART, elapsed));
             return 0;
         }
         if (w == NativeUpdateProgressTimerId)
@@ -19335,7 +19334,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             EnableWindow(g_managerUpdateAction, TRUE);
         if (d->job == J_TURBO_INFO) g_turboInfoInFlight = false;
         if (d->job != J_TOKENS) UpdateModelSwitchButton();
-        if (d->job == J_RESTART)
+        if (d->job == J_START || d->job == J_RESTART)
         {
             KillTimer(h, NativeRestartTimerId);
             g_restartStartedAt = 0;
@@ -19734,7 +19733,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             else if (NativePollShowsError(d->backgroundPoll,
                                           d->job == J_STATUS || d->job == J_REFRESH || d->job == J_PULL_STATUS ||
                                               d->job == J_MODELS) &&
-                     !(d->job == J_STATUS && (g_busy == J_UPDATE_START || g_updateWatching)))
+                     !(d->job == J_STATUS && (g_busy == J_START || g_busy == J_RESTART || g_busy == J_UPDATE_START || g_updateWatching)))
                 SetText(g_status, W(d->error));
             if (d->job == J_STATUS && (g_busy == J_UPDATE_START || g_updateWatching))
             {
@@ -19959,6 +19958,13 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             const Json previousHealth = g_health;
             const Json currentHealth = HarnessChatHealthSnapshot(d->value);
+            if ((g_busy == J_START || g_busy == J_RESTART || g_updateWatching) && !MayaHealthModelReady(currentHealth))
+            {
+                SetText(g_status, g_updateWatching
+                    ? MayaUpdateProgressText(W(g_updateTarget), (GetTickCount64() - g_updateStartedAt) / 1000, true, true)
+                    : MayaStartupProgressText(g_busy == J_RESTART, (GetTickCount64() - g_restartStartedAt) / 1000));
+                break;
+            }
             const auto previousMaxContext = (uint64_t)std::max<int64_t>(0, MonitorInteger(g_health, "max_context"));
             g_health = currentHealth;
             const bool healthChanged = NativeStatusUiFingerprint(previousHealth) !=

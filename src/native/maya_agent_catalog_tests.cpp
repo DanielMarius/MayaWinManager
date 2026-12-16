@@ -270,6 +270,23 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
         {"content", "What is the latest Maya release?"}}})));
     assert(!MayaAgentShouldForceWebSearch(Json::array({Json{{"role", "user"},
         {"content", "What is web_search and how does web search work?"}}})));
+    const auto routingPrompt = [](const char *text) {
+        return Json::array({Json{{"role", "user"}, {"content", text}}});
+    };
+    const auto balloon = routingPrompt("Use web_search in this session to find news about a weather balloon in Romania.");
+    assert(!MayaAgentPromptAsksToolCapability(MayaAgentLastUserPrompt(balloon)));
+    assert(MayaAgentRequiredBuiltInToolForPrompt(balloon) == "web_search");
+    assert(MayaAgentRequiredBuiltInToolForPrompt(routingPrompt("Search online for weather in Oradea.")) == "web_search");
+    assert(MayaAgentRequiredBuiltInToolForPrompt(routingPrompt("What is the weather in Oradea today?")) == "weather_forecast");
+    assert(!MayaAgentShouldForceWeatherForecast(routingPrompt("What is the GPU temperature in the monitor?")));
+    assert(!MayaAgentShouldForceWeatherForecast(routingPrompt("What is a weather balloon?")));
+    assert(!MayaAgentShouldForceWeatherForecast(routingPrompt("Explain how weather forecasts work.")));
+    assert(!MayaAgentShouldForceWeatherForecast(routingPrompt("What is the revenue forecast for next year?")));
+    const auto noTools = routingPrompt("Do not use any tools. Search for current weather in Oradea.");
+    assert(MayaAgentPromptForbidsTools(MayaAgentLastUserPrompt(noTools)));
+    assert(MayaAgentRequiredBuiltInToolForPrompt(noTools).empty());
+    assert(MayaAgentForcedToolForPrompt(noTools, {"web_search", "weather_forecast"}).empty());
+    assert(MayaAgentRequiredToolForPrompt(catalog, noTools, {"web_search", "weather_forecast"}).empty());
     const Json forecastPrompt = Json::array({Json{{"role", "user"},
         {"content", "Tell me the forecast for tomorrow in Oradea."}}});
     assert(MayaAgentForcedToolForPrompt(forecastPrompt, {"web_search", "weather_forecast"}) == "weather_forecast");

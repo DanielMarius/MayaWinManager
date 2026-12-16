@@ -1,5 +1,13 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 63 — Startup and tool routing — 2026-12-16
+
+- [x] Verify upstream v1.2.19, the active 1214 model and API health. The update reached the tagged revision; the recorded early status check preceded the eventual startup.
+- [x] Wait for a loaded model on Start and Restart and show elapsed startup time. Reject transient updating or reloading health responses as ready.
+- [x] Correct tool routing for explicit search, weather questions and no-tool requests.
+- [x] Signed Rev 63 passed all 14 native regression groups, the isolated Worker update and lifecycle fixtures, and live Manager search and no-tool chat. One signed Manager remains open. Maya stayed online.
+- [ ] Complete remaining Broker live acceptance when explicitly authorized. Preserve the running engine in the meantime.
+
 ## v0.0.8-dev Rev 62 — Windows automation verification — 2026-12-16
 
 - [x] A controlled Windows UI Automation fixture passed listing, inspecting, setting text and invoking a button.

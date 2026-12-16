@@ -56,8 +56,30 @@ inline std::string MayaAgentLastUserPrompt(const Json &messages)
     return prompt;
 }
 
+inline bool MayaAgentPromptForbidsTools(const std::string &prompt)
+{
+    static constexpr const char *phrases[] = {
+        "do not use tools", "don't use tools", "do not use any tools", "don't use any tools",
+        "do not use a tool", "don't use a tool", "without tools", "without using tools",
+        "use no tools", "no tool calls", "do not call tools", "don't call tools"
+    };
+    for (const char *phrase : phrases)
+        if (prompt.find(phrase) != std::string::npos) return true;
+    return false;
+}
+
 inline bool MayaAgentPromptAsksToolCapability(const std::string &prompt)
 {
+    // A concrete search instruction still applies when it mentions this chat or session.
+    static constexpr const char *directives[] = {
+        "use web_search", "call web_search", "invoke web_search", "run web_search",
+        "search online for ", "search the web for ", "search the internet for ", "look up "
+    };
+    const bool explanatory = prompt.find("how to use ") != std::string::npos ||
+        prompt.find("how does ") != std::string::npos || prompt.find("what is ") != std::string::npos;
+    if (!explanatory)
+        for (const char *directive : directives)
+            if (prompt.find(directive) != std::string::npos) return false;
     const bool asksAvailability = prompt.find("available") != std::string::npos ||
         prompt.find("enabled") != std::string::npos || prompt.find("access") != std::string::npos ||
         prompt.find("what tools do you have") != std::string::npos ||
@@ -155,7 +177,8 @@ inline bool MayaAgentPromptConfiguresSearchFallback(const std::string &prompt)
 inline bool MayaAgentShouldForceWeatherForecast(const Json &messages)
 {
     const auto prompt = MayaAgentLastUserPrompt(messages);
-    if (MayaAgentPromptAsksToolCapability(prompt)) return false;
+    if (MayaAgentPromptForbidsTools(prompt) || MayaAgentPromptAsksToolCapability(prompt) ||
+        MayaAgentPromptRequestsExplicitOnlineSearch(prompt)) return false;
     static constexpr const char *negations[] = {
         "don't use tools", "do not use tools", "don't use a tool", "do not use a tool",
         "don't search", "do not search", "don't browse", "do not browse",
@@ -163,19 +186,31 @@ inline bool MayaAgentShouldForceWeatherForecast(const Json &messages)
     };
     for (const char *phrase : negations)
         if (prompt.find(phrase) != std::string::npos) return false;
+    // Weather in a news headline or a technical term is not a local forecast request.
+    static constexpr const char *nonForecast[] = {
+        "weather balloon", "weather station", "weather radar", "weather satellite",
+        "what is weather", "what is a weather", "how does weather", "how do weather",
+        "how weather", "explain weather", "weather forecast work", "cpu temperature",
+        "gpu temperature", "processor temperature", "graphics temperature"
+    };
+    for (const char *term : nonForecast)
+        if (prompt.find(term) != std::string::npos) return false;
     static constexpr const char *weatherTerms[] = {
-        "weather", "forecast", "temperature", "meteo", "vreme", "prognoz", "temperatur",
-        "raining", "rainfall", "snowing", "will it rain", "will it snow", "plou", "ninso"
+        "weather", "meteo", "vremea", "prognoza meteo", "raining", "rainfall", "snowing",
+        "will it rain", "will it snow", "plou", "ninso", "outdoor temperature", "outside temperature"
     };
     for (const char *term : weatherTerms)
         if (prompt.find(term) != std::string::npos) return true;
-    return false;
+    const bool forecast = prompt.find("forecast") != std::string::npos || prompt.find("prognoz") != std::string::npos;
+    const bool localTime = prompt.find("today") != std::string::npos || prompt.find("tomorrow") != std::string::npos ||
+        prompt.find("this week") != std::string::npos || prompt.find(" in ") != std::string::npos;
+    return (forecast || prompt.find("temperature in ") != std::string::npos) && localTime;
 }
 
 inline bool MayaAgentShouldForceWebSearch(const Json &messages)
 {
     const auto prompt = MayaAgentLastUserPrompt(messages);
-    if (MayaAgentPromptAsksToolCapability(prompt)) return false;
+    if (MayaAgentPromptForbidsTools(prompt) || MayaAgentPromptAsksToolCapability(prompt)) return false;
     static constexpr const char *negations[] = {
         "don't use tools", "do not use tools", "don't use a tool", "do not use a tool",
         "don't search", "do not search", "don't browse", "do not browse",
@@ -317,9 +352,11 @@ inline bool MayaAgentPromptExplicitlyRequestsWebFetch(const std::string &prompt)
 inline std::string MayaAgentRequiredBuiltInToolForPrompt(const Json &messages)
 {
     const auto prompt = MayaAgentLastUserPrompt(messages);
+    if (MayaAgentPromptForbidsTools(prompt)) return {};
     const bool explicitFetch = MayaAgentPromptExplicitlyRequestsWebFetch(prompt);
     const bool explicitSearch = MayaAgentPromptRequestsExplicitOnlineSearch(prompt) && MayaAgentShouldForceWebSearch(messages);
     if (explicitFetch && !explicitSearch) return "web_fetch";
+    if (explicitSearch) return "web_search";
     if (MayaAgentShouldForceWeatherForecast(messages)) return "weather_forecast";
     if (MayaAgentShouldForceWebSearch(messages)) return "web_search";
     if (explicitFetch) return "web_fetch";
@@ -720,6 +757,7 @@ inline std::string MayaAgentExplicitlyRequestedTool(const Json &messages,
 inline std::string MayaAgentForcedToolForPrompt(const Json &messages,
                                                  const std::set<std::string> &availableTools)
 {
+    if (MayaAgentPromptForbidsTools(MayaAgentLastUserPrompt(messages))) return {};
     const auto requiredBuiltIn = MayaAgentRequiredBuiltInToolForPrompt(messages);
     if (!requiredBuiltIn.empty() && availableTools.count(requiredBuiltIn)) return requiredBuiltIn;
     const auto workspaceTool = MayaAgentWorkspaceToolForPrompt(messages);
@@ -894,6 +932,7 @@ inline std::string MayaAgentRequiredToolForPrompt(
     const maya_agent_catalog::Registry &catalog, const Json &messages,
     const std::set<std::string> &availableTools)
 {
+    if (MayaAgentPromptForbidsTools(MayaAgentLastUserPrompt(messages))) return {};
     auto required = MayaAgentForcedToolForPrompt(messages, availableTools);
     if (!required.empty()) return required;
 

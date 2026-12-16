@@ -1,5 +1,14 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 63 — Startup and tool routing
+
+- Wait for a loaded model before reporting Start or Restart complete, with an elapsed-time indicator during startup.
+- Keep transient health responses from marking a starting or updating model ready.
+- Honor explicit requests to avoid tools, including omitting tool schemas for that turn.
+- Route explicit web searches ahead of weather forecasts and avoid treating technical temperature or weather-balloon questions as forecasts.
+- Distinguish concrete search instructions from questions about available tools.
+- Verify the signed build, isolated update and lifecycle fixtures, and live search and no-tool chat. Maya v1.2.19 remains loaded with the 1214 model.
+
 ### v0.0.8-dev Rev 62 — Windows automation verification
 
 - Add an optional interactive regression fixture for Windows accessibility actions.
