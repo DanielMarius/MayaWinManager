@@ -10639,7 +10639,7 @@ void Layout()
         Place(g_harnessWebSearch, innerX + checkW + checkGap, harnessY + 109, checkW, 26);
         Place(g_harnessSkillsButton, innerX + 2 * checkW + 2 * checkGap, harnessY + 106, skillsW, 32);
         const int searchLabelW = std::min(170, std::max(120, innerW / 4));
-        Place(g_harnessDesktop, innerX, harnessY + 142, std::min(250, innerW), 26);
+        Place(g_harnessDesktop, innerX, harnessY + 142, std::min(360, innerW), 26);
         Place(g_harnessSearxngLabel, innerX, harnessY + 176, searchLabelW, 32);
         Place(g_harnessSearxngUrl, innerX + searchLabelW + 8, harnessY + 176,
               std::max(1, innerW - searchLabelW - 8), 32);

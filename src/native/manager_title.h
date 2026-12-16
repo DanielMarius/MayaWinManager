@@ -1,7 +1,7 @@
 #pragma once
 #include <string>
 
-inline constexpr const wchar_t NativeManagerBuildRevision[] = L"Rev 61";
+inline constexpr const wchar_t NativeManagerBuildRevision[] = L"Rev 62";
 
 inline std::wstring NativeManagerTitle(const std::wstring &version, bool images, long long maxContext,
                                        const std::wstring &managerVersion = L"",

@@ -8,6 +8,7 @@
 #include <wrl.h>
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <filesystem>
 #include <stdexcept>
 #include <map>
@@ -80,7 +81,10 @@ inline bool ArgumentsValid(const std::string &name, const Json &args, std::strin
 }
 inline void Check(HRESULT hr, const char *message)
 {
-    if (FAILED(hr)) throw std::runtime_error(message);
+    if (FAILED(hr)) {
+        char code[32]{}; snprintf(code, sizeof(code), " (HRESULT 0x%08lX)", static_cast<unsigned long>(hr));
+        throw std::runtime_error(std::string(message) + code);
+    }
 }
 struct Apartment
 {

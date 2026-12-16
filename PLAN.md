@@ -1,10 +1,16 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 62 — Windows automation verification — 2026-12-16
+
+- [x] A controlled Windows UI Automation fixture passed listing, inspecting, setting text and invoking a button.
+- [x] Add an opt-in interactive regression fixture and widen the Windows controls label.
+- [x] Verify the locally signed x64 candidate. All 14 native regression groups and the opt-in interactive Windows fixture passed. The fixture runs in its own hidden test process.
+
 ## v0.0.8-dev Rev 61 — Windows application controls — 2026-12-16
 
 - [x] Add opt-in native Windows UI Automation tools with per-call approval and control identity checks.
 - [x] Build a locally signed x64 candidate.
-- [ ] Verify live interaction with supported accessibility controls. The tools do not inject global input or capture the full desktop.
+- [x] Verify supported accessibility controls using a test-owned window. The tools do not inject global input or capture the full desktop.
 
 ## v0.0.8-dev Rev 60 — Interactive public pages — 2026-12-16
 

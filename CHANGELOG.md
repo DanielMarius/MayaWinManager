@@ -1,5 +1,11 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 62 — Windows automation verification
+
+- Add an optional interactive regression fixture for Windows accessibility actions.
+- Widen the Windows controls toggle and include HRESULT details in automation errors.
+- Run the optional Windows UI Automation regression fixture in an interactive session, with bounded retries for window initialization.
+
 ### v0.0.8-dev Rev 61 — Windows application controls
 
 - Add optional Windows accessibility tools for listing windows, inspecting controls, invoking supported controls and setting text with approval.
