@@ -6,7 +6,8 @@
 - [x] Wait for a loaded model on Start and Restart and show elapsed startup time. Reject transient updating or reloading health responses as ready.
 - [x] Correct tool routing for explicit search, weather questions and no-tool requests.
 - [x] Signed Rev 63 passed all 14 native regression groups, the isolated Worker update and lifecycle fixtures, and live Manager search and no-tool chat. One signed Manager remains open. Maya stayed online.
-- [ ] Complete remaining Broker live acceptance when explicitly authorized. Preserve the running engine in the meantime.
+- [x] A read-only signed Broker check listed 275 repositories through the configured Hugging Face account. Downloaded a 520,212-byte public safetensors file with that account, verified its Git blob digest and size, and confirmed the local SHA-256 against its provenance manifest. No token was returned.
+- [ ] Complete Broker handoff and restoration against the live Maya engine, and verify private or gated Hugging Face access when explicitly authorized. Preserve the running engine in the meantime.
 
 ## v0.0.8-dev Rev 62 — Windows automation verification — 2026-12-16
 
