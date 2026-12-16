@@ -1,5 +1,8 @@
 #pragma once
 #include "http.h"
+#include "maya_agent_mcp_config.h"
+#include <algorithm>
+#include <string>
 #include <vector>
 
 inline int ChatThemeComboIndex(const std::string &theme)
@@ -37,12 +40,92 @@ inline std::wstring ChatSavedProfile(const Json &prefs)
     return L"maya-ds4-abliterated.json";
 }
 
+inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
+{
+    Json result{{"runtime", "maya-agent"}, {"workspace", ""}, {"tool_approval", "ask"},
+                {"reasoning", "model"}, {"mcp", false}, {"web_search", true}, {"searxng_url", ""},
+                {"mcp_servers", Json::array()}};
+    if (!settings.is_object()) return result;
+    if (settings.contains("runtime") && settings["runtime"].is_string())
+    {
+        const auto runtime = settings["runtime"].get<std::string>();
+        result["runtime"] = runtime == "harness" || runtime == "maya-agent" ? "maya-agent" : "maya";
+    }
+    if (settings.contains("workspace") && settings["workspace"].is_string())
+    {
+        const auto workspace = settings["workspace"].get<std::string>();
+        if (workspace.size() <= 32767 && workspace.find('\0') == std::string::npos)
+            result["workspace"] = workspace;
+    }
+    if (settings.contains("tool_approval") && settings["tool_approval"].is_string() &&
+        settings["tool_approval"] == "deny")
+        result["tool_approval"] = "deny";
+    if (settings.contains("reasoning") && settings["reasoning"].is_string())
+    {
+        const auto reasoning = settings["reasoning"].get<std::string>();
+        if (reasoning == "low" || reasoning == "high" || reasoning == "max")
+            result["reasoning"] = reasoning;
+    }
+    for (const auto *key : {"mcp", "web_search"})
+        if (settings.contains(key) && settings[key].is_boolean()) result[key] = settings[key];
+    if (settings.contains("searxng_url") && settings["searxng_url"].is_string())
+    {
+        const auto endpoint = settings["searxng_url"].get<std::string>();
+        if (endpoint.size() <= 512 && endpoint.find('\0') == std::string::npos &&
+            endpoint.find_first_of("\r\n") == std::string::npos)
+            result["searxng_url"] = endpoint;
+    }
+    result["mcp_servers"] = maya_agent_mcp_config::NormalizeServerSettings(
+        settings.contains("mcp_servers") ? settings["mcp_servers"] : Json::array());
+    if (settings.contains("agent_skills") && settings["agent_skills"].is_array())
+    {
+        Json selected = Json::array();
+        for (const auto &item : settings["agent_skills"])
+        {
+            if (!item.is_string() || selected.size() >= 32) continue;
+            const auto name = item.get<std::string>();
+            if (name.empty() || name.size() > 64 || name.front() == '-' || name.back() == '-' ||
+                name.find("--") != std::string::npos || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos ||
+                name.find('\0') != std::string::npos)
+                continue;
+            if (std::find(selected.begin(), selected.end(), item) == selected.end()) selected.push_back(item);
+        }
+        result["agent_skills"] = std::move(selected);
+    }
+    return result;
+}
+
+inline Json ChatHarnessSettings(const Json &prefs)
+{
+    if (!prefs.is_object()) return NormalizeHarnessChatSettings();
+    const auto key = prefs.contains("maya_agent") ? "maya_agent" : "harness";
+    return NormalizeHarnessChatSettings(prefs.contains(key) ? prefs[key] : Json::object());
+}
+
+inline Json ChatHarnessSettingsForRequest(const Json &defaults, const std::string &chatRuntime)
+{
+    auto settings = NormalizeHarnessChatSettings(defaults);
+    settings["runtime"] = chatRuntime == "harness" || chatRuntime == "maya-agent" ? "maya-agent" : "maya";
+    return settings;
+}
+
+inline bool ChatRuntimeUsesAgent(const std::string &runtime)
+{
+    return runtime == "harness" || runtime == "maya-agent";
+}
+
+inline bool ChatUsesHarness(const Json &settings)
+{
+    const auto runtime = NormalizeHarnessChatSettings(settings).value("runtime", std::string("maya"));
+    return ChatRuntimeUsesAgent(runtime);
+}
+
 inline Json ChatPreferences(const std::string &system, bool showThinking = true, const Json &sampling = Json::object(),
                             const std::string &theme = {}, const std::string &scheme = {},
                             const Json &turboSnapshot = nullptr, bool mcp = true,
                             const std::string &gpuOpen = {}, bool sidebarOpen = true,
                             const std::wstring &currentChat = {}, const std::string &modelId = {},
-                            const std::string &profile = {})
+                            const std::string &profile = {}, const Json &harnessSettings = Json::object())
 {
     Json prefs{{"system", system}, {"show_thinking", showThinking}};
     if (sampling.is_object() && !sampling.empty()) prefs["sampling"] = sampling;
@@ -55,6 +138,8 @@ inline Json ChatPreferences(const std::string &system, bool showThinking = true,
     if (!currentChat.empty()) prefs["current_chat"] = Utf8(currentChat);
     if (!modelId.empty()) prefs["model_id"] = modelId;
     if (!profile.empty()) prefs["profile"] = profile;
+    if (harnessSettings.is_object() && !harnessSettings.empty())
+        prefs["maya_agent"] = NormalizeHarnessChatSettings(harnessSettings);
     return prefs;
 }
 

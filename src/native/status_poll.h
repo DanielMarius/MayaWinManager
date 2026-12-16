@@ -64,21 +64,24 @@ constexpr bool NativeStatusUiNeedsRefresh(bool healthChanged, bool serverRecover
 
 constexpr unsigned NativeStatusPollIntervalMs(bool minimized) noexcept
 {
-    return minimized ? 10000u : 2000u;
+    // Health is stable configuration/status data. Poll it less aggressively than live metrics
+    // so routine checks do not compete with chat interaction or create needless UI churn.
+    return minimized ? 30000u : 10000u;
 }
 
 constexpr unsigned NativeMetricsPollIntervalMs(bool minimized, bool monitor, bool offline,
                                                bool monitorVisible = true, bool requestActive = false) noexcept
 {
     if (minimized) return offline ? 30000u : 5000u;
-    // Keep the idle cadence in step with Maya; halve the visible cadence only while a request
-    // is reading or generating. The metrics worker is single-flight, so polls never queue.
-    if (monitor) return monitorVisible && requestActive && !offline ? 500u : monitorVisible ? 1000u : 5000u;
+    // Keep Monitor repaint work out of a one-second loop, including while Maya is active.
+    // The metrics worker remains single-flight, so polls never queue.
+    if (monitor) return monitorVisible && !offline ? 2000u : monitorVisible ? 2000u : 5000u;
     return 10000u;
 }
 
 constexpr unsigned NativeMetricsRequestTimeoutMs = 3000u;
 constexpr unsigned NativeStatusRequestTimeoutMs = 3000u;
+constexpr unsigned NativeChatMetricsPollIntervalMs = 5000u;
 
 constexpr bool NativeJobShowsProgress(bool backgroundPoll, bool routineRefresh = false) noexcept
 {
@@ -90,7 +93,10 @@ constexpr bool NativePollShowsError(bool backgroundPoll, bool routinePoll = fals
     return !backgroundPoll && !routinePoll;
 }
 
-constexpr bool NativePollInvalidatesWindow(bool backgroundPoll, bool routineRefresh = false) noexcept
+constexpr bool NativePollInvalidatesWindow(bool backgroundPoll, bool routineRefresh = false,
+                                          bool chatPage = false, bool controlOnlyRefresh = false) noexcept
 {
-    return !backgroundPoll && !routineRefresh;
+    // Chat streams and child controls repaint themselves. Redrawing the full parent
+    // over the composer makes typing look like a page refresh.
+    return !backgroundPoll && !routineRefresh && !chatPage && !controlOnlyRefresh;
 }

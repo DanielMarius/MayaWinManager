@@ -1,14 +1,18 @@
-param([string]$OutputDirectory = '')
+param(
+    [string]$OutputDirectory = ''
+)
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) { $OutputDirectory = [IO.Path]::GetTempPath() }
-
 $version = (Get-Content -LiteralPath (Join-Path $repoRoot 'VERSION') -Raw).Trim()
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid Win-Manager VERSION: $version" }
+$channel = (Get-Content -LiteralPath (Join-Path $repoRoot 'CHANNEL') -Raw).Trim()
+. (Join-Path $repoRoot 'release-lane.ps1')
+Assert-MayaWinManagerReleaseLane -Version $version -Channel $channel -RefName $env:GITHUB_REF_NAME `
+    -RefType $env:GITHUB_REF_TYPE -RepoRoot $repoRoot
 
 $rootFiles = @(
-    'MayaNative.exe', 'MayaManagerWorker.exe', 'VERSION', 'LICENSE',
+    'MayaNative.exe', 'MayaManagerWorker.exe', 'VERSION', 'CHANNEL', 'LICENSE',
     'README.md', 'CHANGELOG.md', 'REQUIREMENTS.md'
 )
 $packageEntries = [System.Collections.Generic.List[object]]::new()
@@ -32,12 +36,12 @@ foreach ($name in @('MayaNative.exe', 'MayaManagerWorker.exe')) {
     }
 }
 
-$trackedSource = @(& git -C $repoRoot ls-files -- src/ Broker/src/ Broker/build.ps1 Broker/build-media.ps1)
+$trackedSource = @(& git -C $repoRoot ls-files -- src/ Broker/src/ Broker/build.ps1 Broker/build-media.ps1 skills/)
 if ($LASTEXITCODE -ne 0) { throw 'Git could not enumerate the tracked Manager and Broker source files.' }
 $trackedSource = @($trackedSource | Where-Object { ![string]::IsNullOrWhiteSpace($_) })
 if ($trackedSource.Count -eq 0) { throw 'No tracked Manager or Broker source files were found.' }
 foreach ($relative in $trackedSource) {
-    if ($relative -notmatch '^(src/|Broker/src/|Broker/build\.ps1$|Broker/build-media\.ps1$)') {
+    if ($relative -notmatch '^(src/|Broker/src/|Broker/build\.ps1$|Broker/build-media\.ps1$|skills/)') {
         throw "Unexpected release source path: $relative"
     }
     if ($relative -match '^Broker/(runtime|assets|bin|models|gallery|slots|logs)/|(^|/)(HF\.txt|config\.local\.json|mcp-config[^/]*\.json)$') {
@@ -70,7 +74,7 @@ $verify = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
 try {
     $names = @($verify.Entries | ForEach-Object { $_.FullName })
     if ($names.Count -ne $packageEntries.Count) { throw 'Release archive entry count does not match the package manifest.' }
-    foreach ($required in @('MayaNative.exe', 'MayaManagerWorker.exe', 'VERSION', 'LICENSE', 'README.md', 'CHANGELOG.md', 'REQUIREMENTS.md', 'src/third_party/nlohmann/json.hpp', 'Broker/src/main.cpp', 'Broker/build.ps1', 'Broker/build-media.ps1')) {
+    foreach ($required in @('MayaNative.exe', 'MayaManagerWorker.exe', 'VERSION', 'CHANNEL', 'LICENSE', 'README.md', 'CHANGELOG.md', 'REQUIREMENTS.md', 'src/third_party/nlohmann/json.hpp', 'src/third_party/webview2/LICENSE.txt', 'src/third_party/webview2/NOTICE.txt', 'src/native/webview2_sdk.ps1', 'src/native/maya_agent_webview.h', 'src/native/maya_agent.h', 'src/native/maya_agent_web.h', 'src/native/maya_agent_mcp.h', 'src/native/agent_skills.h', 'skills/README.md', 'skills/web-research/SKILL.md', 'skills/browser-mcp/SKILL.md', 'skills/maya-vision/SKILL.md', 'skills/broker-media/SKILL.md', 'Broker/src/main.cpp', 'Broker/build.ps1', 'Broker/build-media.ps1')) {
         if ($names -notcontains $required) { throw "Release archive is missing required content: $required" }
     }
     if ($names | Where-Object { $_ -match '^Broker/(runtime|assets|bin|models|gallery|slots|logs)/|(^|/)(HF\.txt|config\.local\.json|mcp-config[^/]*\.json)$' }) {
@@ -84,4 +88,4 @@ $hash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerI
 Write-Output "Release package: $archivePath"
 Write-Output "SHA256 sidecar: $checksumPath"
 Write-Output "SHA256: $hash"
-Write-Output "Files: $($packageEntries.Count); private runtime and generated media binaries excluded."
+Write-Output "Files: $($packageEntries.Count); native Maya Agent runtime; no DeepSeek Harness or Node runtime; private Broker models and generated media binaries excluded."

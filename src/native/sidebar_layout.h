@@ -25,6 +25,11 @@ inline bool NativeSidebarNavIndexIsSettingsChild(int navIndex) noexcept
     return navIndex == 4 || navIndex == 5 || navIndex == 6 || navIndex == 8;
 }
 
+inline bool NativeSidebarMenuVisibilityChanged(bool wasExpanded, bool isExpanded) noexcept
+{
+    return wasExpanded != isExpanded;
+}
+
 inline bool NativeSettingsMenuExpandedAfterClick(bool currentPageIsSettings,
                                                  bool currentlyExpanded) noexcept
 {

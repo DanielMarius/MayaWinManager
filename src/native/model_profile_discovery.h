@@ -19,11 +19,7 @@ constexpr bool NativeModelListCanUseLocalProfiles(unsigned httpStatus) noexcept
 
 inline bool NativeModelProfileName(const std::filesystem::path& path)
 {
-    const auto name = path.filename().wstring();
-    if (name.size() < 11 || name.compare(0, 5, L"maya-") != 0 ||
-        name.compare(name.size() - 5, 5, L".json") != 0)
-        return false;
-    return name.find(L".shared-settings.json") == std::wstring::npos;
+    return MayaModelProfileFilename(path.filename().wstring());
 }
 
 struct NativeModelProfileChoice
@@ -80,6 +76,25 @@ inline std::vector<NativeModelProfileChoice> NativeDiscoverModelProfiles(const s
                 choices[j].label += L" [" + std::filesystem::path(choices[j].file).stem().wstring() + L"]";
             }
     return choices;
+}
+
+inline std::string NativeRunningModelProfileFile(const Json& data)
+{
+    if (!data.is_object() || !data.contains("models") || !data["models"].is_array()) return {};
+    std::string runningFile;
+    for (const auto& model : data["models"])
+    {
+        if (!model.is_object() || !model.contains("running") || !model["running"].is_boolean() ||
+            !model["running"].get<bool>())
+            continue;
+        if (!model.contains("file") || !model["file"].is_string()) return {};
+        const auto file = model["file"].get<std::string>();
+        const std::filesystem::path path(file);
+        if (file.empty() || path.filename().string() != file || !NativeModelProfileName(path)) return {};
+        if (!runningFile.empty() && runningFile != file) return {};
+        runningFile = file;
+    }
+    return runningFile;
 }
 
 inline std::string NativeModelProfilePack(const Json& profile)

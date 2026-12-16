@@ -37,6 +37,21 @@ int main() {
                 content[1].value("type", std::string()) == "image_url" &&
                 content[1]["image_url"].value("url", std::string()) == "data:image/png;base64,AAAA",
                 "The still image was not attached as an OpenAI-compatible image part.");
+        const auto videoPrompt = MediaVideoReviewPrompt("A red kite over the lake", 3);
+        Require(videoPrompt.find("sampled frames") != std::string::npos &&
+                videoPrompt.find("do not claim details about unseen moments") != std::string::npos,
+                "The video review prompt does not limit claims to sampled frames.");
+        const auto videoRequest = MediaVisionChatRequest("deepseek-v4.1-flash", videoPrompt,
+            std::vector<std::string>{"data:image/jpeg;base64,AAAA", "data:image/jpeg;base64,BBBB",
+                                     "data:image/jpeg;base64,CCCC"});
+        const auto& videoContent = videoRequest["messages"][0]["content"];
+        Require(videoContent.is_array() && videoContent.size() == 4 &&
+                videoContent[1]["image_url"].value("url", std::string()) == "data:image/jpeg;base64,AAAA" &&
+                videoContent[3]["image_url"].value("url", std::string()) == "data:image/jpeg;base64,CCCC",
+                "The sampled video frames were not attached in order.");
+        RequireThrows([] { MediaVisionChatRequest("model", "review",
+            std::vector<std::string>(4, "data:image/jpeg;base64,AAAA")); },
+            "More than three video frames were accepted for vision review.");
         RequireThrows([] { MediaVisionChatRequest("model", "review", "data:image/gif;base64,AAAA"); },
                       "An unsupported image MIME type was accepted.");
         RequireThrows([] { MediaVisionReviewPrompt(std::string(8193, 'x')); },

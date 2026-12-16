@@ -11,6 +11,9 @@ on:
     paths:
       - '.github/workflows/windows-x64.yml'
       - 'build.ps1'
+      - 'package-release.ps1'
+      - 'release-lane.ps1'
+      - 'release-lane-tests.ps1'
       - 'src/**'
       - 'Broker/build.ps1'
       - 'Broker/build-media.ps1'
@@ -18,6 +21,7 @@ on:
       - 'Broker/tests/**'
       - 'installer/**'
       - 'VERSION'
+      - 'CHANNEL'
       - 'LICENSE'
   workflow_dispatch:
     inputs:
@@ -50,6 +54,19 @@ jobs:
         with:
           path: Maya-XS/WinManager
 
+      - name: Validate release lane policy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
+          Set-Location -LiteralPath $repo
+          & .\release-lane-tests.ps1
+          . .\release-lane.ps1
+          $version = (Get-Content -LiteralPath 'VERSION' -Raw).Trim()
+          $channel = (Get-Content -LiteralPath 'CHANNEL' -Raw).Trim()
+          Assert-MayaWinManagerReleaseLane -Version $version -Channel $channel -RefName $env:GITHUB_REF_NAME `
+            -RefType $env:GITHUB_REF_TYPE -RepoRoot $repo
+
       - name: Find Visual Studio x64 tools
         id: vs
         shell: pwsh
@@ -68,7 +85,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
           Set-Location -LiteralPath $repo
-          & .\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -BuildRoot 'builds\ci\manager' -CandidateOnly
+          # The workflow packages an unsigned artifact for a later release-signing step; do not launch it.
+          & .\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -BuildRoot 'builds\ci\manager' -CandidateOnly -AllowUnsigned
 
       - name: Build Broker
         shell: pwsh
@@ -76,7 +94,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
           Set-Location -LiteralPath $repo
-          & .\Broker\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -OutputRoot 'builds\ci\broker' -CandidateOnly
+          & .\Broker\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -OutputRoot 'builds\ci\broker' -CandidateOnly -AllowUnsigned
 
       - name: Run offline Broker smoke checks
         if: hashFiles('Maya-XS/WinManager/Broker/tests/run-offline-smokes.ps1') != ''
@@ -105,7 +123,10 @@ jobs:
           $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
           Set-Location -LiteralPath $repo
           $version = (Get-Content -LiteralPath 'VERSION' -Raw).Trim()
-          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION: $version" }
+          $channel = (Get-Content -LiteralPath 'CHANNEL' -Raw).Trim()
+          . .\release-lane.ps1
+          Assert-MayaWinManagerReleaseLane -Version $version -Channel $channel -RefName $env:GITHUB_REF_NAME `
+            -RefType $env:GITHUB_REF_TYPE -RepoRoot $repo
           $manager = Get-ChildItem -LiteralPath 'builds\ci\manager' -Directory -Filter '.build-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
           $broker = Get-ChildItem -LiteralPath 'builds\ci\broker' -Directory -Filter 'candidate-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
           if ($env:GITHUB_REF_NAME -eq 'dev') {
@@ -126,10 +147,10 @@ jobs:
           $portableBroker = Join-Path $portable 'builds\Broker'
           New-Item -ItemType Directory -Path $portableBroker -Force | Out-Null
           Copy-Item -LiteralPath (Join-Path $broker.FullName 'MayaBroker.exe') -Destination $portableBroker
-          foreach ($file in @('VERSION','LICENSE','README.md','CHANGELOG.md','REQUIREMENTS.md')) {
+          foreach ($file in @('VERSION','CHANNEL','LICENSE','README.md','CHANGELOG.md','REQUIREMENTS.md')) {
             if (Test-Path -LiteralPath $file -PathType Leaf) { Copy-Item -LiteralPath $file -Destination $portable }
           }
-          Copy-Item -LiteralPath 'build.ps1' -Destination $portable
+          Copy-Item -LiteralPath 'build.ps1','release-lane.ps1' -Destination $portable
           $portableBrokerSource = Join-Path $portable 'Broker'
           New-Item -ItemType Directory -Path $portableBrokerSource -Force | Out-Null
           Copy-Item -LiteralPath 'Broker\build.ps1','Broker\build-media.ps1' -Destination $portableBrokerSource -Force

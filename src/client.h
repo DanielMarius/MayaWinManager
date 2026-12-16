@@ -1,7 +1,9 @@
 #pragma once
 #include "config.h"
+#include "authenticode.h"
 inline Json RunWorker(const std::filesystem::path& executable,const std::filesystem::path& root,const wchar_t* action,DWORD timeoutMs=45000,
     const std::filesystem::path& profile=L"maya-ds4.json",const std::string& input={},size_t outputLimit=131072) {
+    if(!MayaAuthenticodeValid(executable)) throw std::runtime_error("Maya Win-Manager blocked its Worker because its local Authenticode signature is missing or untrusted.");
     SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};
     HANDLE read=nullptr,write=nullptr,inputRead=nullptr,inputWrite=nullptr,nullFile=INVALID_HANDLE_VALUE; PROCESS_INFORMATION process{};
     std::string output;

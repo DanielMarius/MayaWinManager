@@ -216,7 +216,7 @@ public:
         ThrowIfMcpCancelled(isCancelled);
         const auto files = Request("GET", L"/sdcpp/v1/model-files");
         ThrowIfMcpCancelled(isCancelled);
-        ValidateSelection(request.payload, recipes, files);
+        MediaValidateCatalogSelection(request.payload, recipes, files);
         const auto endpoint = request.mode == "image" ? L"/sdcpp/v1/img_gen" : L"/sdcpp/v1/vid_gen";
         const auto accepted = Request("POST", endpoint, &request.payload);
         if (!accepted.contains("id") || !accepted["id"].is_string())
@@ -260,68 +260,6 @@ public:
     }
 
 private:
-    static std::string FileCategory(const Json& file) {
-        if (file.contains("category") && file["category"].is_string())
-            return file["category"].get<std::string>();
-        return {};
-    }
-
-    static void ValidateSelection(const Json& request, const Json& recipes, const Json& files) {
-        const auto& selected = request.at("model");
-        const auto recipeId = selected.at("recipe").get<std::string>();
-        const Json* recipe = nullptr;
-        if (recipes.contains("recipes") && recipes["recipes"].is_array())
-            for (const auto& item : recipes["recipes"])
-                if (item.is_object() && item.value("id", std::string()) == recipeId) { recipe = &item; break; }
-        if (!recipe) throw std::runtime_error("The selected media recipe is not present in the installed catalog.");
-        if (!files.contains("files") || !files["files"].is_array())
-            throw std::runtime_error("The media server did not provide a model-file catalog.");
-
-        std::map<std::string, const Json*> available;
-        for (const auto& item : files["files"])
-            if (item.is_object() && item.contains("id") && item["id"].is_string())
-                available.emplace(item["id"].get<std::string>(), &item);
-        std::map<std::string, std::vector<std::string>> slots;
-        if (recipe->contains("slots") && (*recipe)["slots"].is_array()) {
-            for (const auto& slot : (*recipe)["slots"]) {
-                if (!slot.is_object() || !slot.contains("id") || !slot["id"].is_string()) continue;
-                std::vector<std::string> categories;
-                if (slot.contains("categories") && slot["categories"].is_array())
-                    for (const auto& category : slot["categories"])
-                        if (category.is_string()) categories.push_back(category.get<std::string>());
-                if (categories.empty() && slot.contains("category") && slot["category"].is_string())
-                    categories.push_back(slot["category"].get<std::string>());
-                slots.emplace(slot["id"].get<std::string>(), std::move(categories));
-            }
-        }
-        const auto& mappings = selected.at("models");
-        for (auto it = mappings.begin(); it != mappings.end(); ++it) {
-            const auto slot = slots.find(it.key());
-            const auto file = available.find(it.value().get<std::string>());
-            if (slot == slots.end() || file == available.end())
-                throw std::runtime_error("A selected media model file or component slot is not in the installed catalog.");
-            const auto category = FileCategory(*file->second);
-            if (!slot->second.empty() && std::find(slot->second.begin(), slot->second.end(), category) == slot->second.end())
-                throw std::runtime_error("A selected media model file does not match its recipe component category.");
-        }
-        for (const auto& [id, categories] : slots) {
-            const bool required = [&] {
-                for (const auto& slot : (*recipe)["slots"])
-                    if (slot.is_object() && slot.value("id", std::string()) == id) return slot.value("required", false);
-                return false;
-            }();
-            if (required && !mappings.contains(id))
-                throw std::runtime_error("A required media recipe component is not selected: " + id);
-        }
-        if (request.contains("lora") && request["lora"].is_array()) {
-            for (const auto& lora : request["lora"]) {
-                const auto path = lora.value("path", std::string());
-                const auto file = available.find(path);
-                if (file == available.end() || FileCategory(*file->second) != "loras")
-                    throw std::runtime_error("A selected LoRA is not present in the installed media catalog.");
-            }
-        }
-    }
 };
 
 struct MediaRunResult {

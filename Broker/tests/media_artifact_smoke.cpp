@@ -88,16 +88,35 @@ int wmain(int argc, wchar_t** argv) {
                     std::string(videoBytes.begin(), videoBytes.end()),
                 "The saved video artifact bytes changed.");
 
+        const std::vector<BYTE> aviBytes{'R', 'I', 'F', 'F', 0x01, 0x02, 0x03, 0x04,
+                                         'A', 'V', 'I', ' '};
+        const Json aviJob{{"id", "offline-avi"}, {"status", "completed"},
+            {"result", Json{{"mime_type", "video/x-msvideo"}, {"b64_json", Base64(aviBytes)},
+                            {"fps", 8}, {"frame_count", 3}}}};
+        const auto avi = store.Save("video", request, aviJob);
+        Require(avi.value("mime_type", std::string()) == "video/x-msvideo" &&
+                avi.value("fps", 0) == 8 && avi.value("frame_count", 0) == 3,
+                "The AVI artifact metadata was incomplete.");
+        Require(avi.value("sha256", std::string()) == Hash(aviBytes),
+                "The stored AVI artifact SHA-256 did not match its bytes.");
+        const auto aviFile = std::filesystem::u8path(avi.value("file", std::string()));
+        Require(aviFile.filename() == aviFile && aviFile.extension() == L".avi",
+                "The AVI artifact filename was not a safe gallery filename.");
+        Require(ReadBytes(galleryRoot / aviFile) ==
+                    std::string(aviBytes.begin(), aviBytes.end()),
+                "The saved AVI artifact bytes changed.");
+
         const auto listed = store.List();
-        Require(listed.is_array() && listed.size() == 2,
-                "The gallery did not list both persisted artifacts.");
+        Require(listed.is_array() && listed.size() == 3,
+                "The gallery did not list all persisted artifacts.");
         const auto hasId = [&listed](const std::string& id) {
             return std::any_of(listed.begin(), listed.end(), [&id](const Json& item) {
                 return item.value("id", std::string()) == id;
             });
         };
-        Require(hasId(image.value("id", std::string())) && hasId(video.value("id", std::string())),
-                "The gallery listing did not preserve the saved artifact IDs.");
+        Require(hasId(image.value("id", std::string())) && hasId(video.value("id", std::string())) &&
+                hasId(avi.value("id", std::string())),
+                "The gallery listing did not preserve all saved artifact IDs.");
 
         const auto linkedDataRoot = std::filesystem::path(argv[1]);
         const auto externalTarget = std::filesystem::path(argv[2]);

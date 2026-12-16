@@ -1,5 +1,6 @@
 #pragma once
 
+#include "authenticode.h"
 #include <windows.h>
 #include <winhttp.h>
 #include <aclapi.h>
@@ -105,7 +106,7 @@ inline DWORD MayaBootstrapHttp(const wchar_t *host, const std::wstring &path,
     MayaBootstrapHttpHandle request(WinHttpOpenRequest(connection.value, L"GET", path.c_str(), nullptr,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
     if (!request.value) throw std::runtime_error("Cannot create the Project Maya download request.");
-    const wchar_t headers[] = L"User-Agent: MayaWinManager/0.0.5\r\nAccept: application/vnd.github+json\r\n";
+    const wchar_t headers[] = L"User-Agent: MayaWinManager/0.0.6-dev\r\nAccept: application/vnd.github+json\r\n";
     if (!WinHttpAddRequestHeaders(request.value, headers, static_cast<DWORD>(-1L), WINHTTP_ADDREQ_FLAG_ADD) ||
         !WinHttpSendRequest(request.value, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
         !WinHttpReceiveResponse(request.value, nullptr))
@@ -777,6 +778,8 @@ inline bool MayaBootstrapProvisionUserDataRootElevated(const std::filesystem::pa
     if (!MayaBootstrapPathUnderProgramFiles(managerRoot) ||
         !MayaBootstrapPathHasNoReparsePoints(managerRoot) ||
         !NativeMayaManagerDirectoryName(managerRoot)) return false;
+    if (!MayaAuthenticodeValid(managerRoot / L"MayaNative.exe") || !MayaAuthenticodeValid(worker))
+        throw std::runtime_error("The Manager or Worker signature is missing or untrusted; Windows elevation was not requested.");
     const auto userSidText = MayaBootstrapCurrentUserSidString();
     if (userSidText.empty())
         throw std::runtime_error("Windows could not identify the signed-in user for Maya's writable data folder.");
@@ -833,6 +836,9 @@ inline void MayaBootstrapCopyManagerPackage(const std::filesystem::path &source,
     const auto destination = NativeMayaManagerDirectory(targetRoot);
     if (MayaBootstrapLower(std::filesystem::absolute(source).lexically_normal().wstring()) ==
         MayaBootstrapLower(std::filesystem::absolute(destination).lexically_normal().wstring())) return;
+    if (!MayaAuthenticodeValid(source / L"MayaNative.exe") ||
+        !MayaAuthenticodeValid(source / L"MayaManagerWorker.exe"))
+        throw std::runtime_error("The Win-Manager package is unsigned or untrusted; it was not copied or started.");
     if (MayaBootstrapPathUnderProgramFiles(destination))
         throw std::runtime_error("Win-Manager cannot copy protected program files. Install Maya Win-Manager into the selected Program Files\\Maya folder with its installer first.");
     if (std::filesystem::exists(destination / L"MayaNative.exe"))

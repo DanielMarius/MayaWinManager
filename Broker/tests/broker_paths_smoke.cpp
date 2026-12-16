@@ -1,4 +1,5 @@
 #include "../src/broker_paths.h"
+#include "../../src/config.h"
 #include <iostream>
 
 using namespace maya_broker;
@@ -31,6 +32,30 @@ int main(int argc, char** argv) {
         BrokerWritableDataRootFor(x86Installed, programFiles, programFilesX86) != x86Installed / L"UserData") {
         std::cerr << "A protected install did not use the per-user data root.\n";
         return 1;
+    }
+    if (BrokerPrivateRuntimeProfilePathFor(BrokerWritableDataRootFor(installed, programFiles, programFilesX86),
+                                           L"maya-qwen.json") !=
+            expectedUserData / L"Broker" / L"runtime" / L"maya-qwen.json" ||
+        BrokerPrivateRuntimeProfilePathFor(BrokerWritableDataRootFor(x86Installed, programFiles, programFilesX86),
+                                           L"maya-qwen.json") !=
+            x86Installed / L"UserData" / L"Broker" / L"runtime" / L"maya-qwen.json" ||
+        BrokerPrivateRuntimeProfilePathFor(BrokerWritableDataRootFor(developer, programFiles, programFilesX86),
+                                           L"maya-qwen.json") !=
+            developer / L"Broker" / L"runtime" / L"maya-qwen.json") {
+        std::cerr << "The private Broker profile did not follow its writable data root.\n";
+        return 1;
+    }
+    for (const auto* invalid : {L".", L"..", L"../outside.json", L"nested\\profile.json", L"C:\\outside.json"}) {
+        bool rejectedProfileName = false;
+        try {
+            (void)BrokerPrivateRuntimeProfilePathFor(expectedUserData, invalid);
+        } catch (const std::runtime_error&) {
+            rejectedProfileName = true;
+        }
+        if (!rejectedProfileName) {
+            std::cerr << "An unsafe private Broker profile filename was accepted.\n";
+            return 1;
+        }
     }
     if (BrokerGalleryFile(BrokerWritableDataRootFor(installed, programFiles, programFilesX86), L"render.webp") !=
         expectedUserData / L"Broker" / L"gallery" / L"render.webp") {
@@ -116,6 +141,77 @@ int main(int argc, char** argv) {
         }
 
         if (argc == 4) {
+            const auto profileRoot = fs::u8path(argv[1]);
+            const auto externalRoot = fs::u8path(argv[2]);
+            const auto writeProfile = [](const fs::path& path) {
+                std::ofstream file(path, std::ios::binary);
+                file << "{}";
+                return file.good();
+            };
+            fs::create_directories(profileRoot / L"nested");
+            const auto validProfile = profileRoot / L"maya-qwen.json";
+            const auto nestedProfile = profileRoot / L"nested" / L"maya-nested.json";
+            const auto brokerRuntimeDirectory = profileRoot / L"Broker" / L"runtime";
+            fs::create_directories(brokerRuntimeDirectory);
+            const auto brokerProfile = brokerRuntimeDirectory / L"maya-qwen.json";
+            const auto outsideProfile = externalRoot / L"maya-outside.json";
+            const auto junctionProfile = profileRoot / L"Broker" / L"maya-junction.json";
+            const auto sharedSettings = profileRoot / L"maya-test.shared-settings.json";
+            if (!writeProfile(validProfile) || !writeProfile(nestedProfile) || !writeProfile(brokerProfile) ||
+                !writeProfile(outsideProfile) || !writeProfile(sharedSettings) ||
+                !SamePath(ResolveMayaProfilePath(profileRoot, L"maya-qwen.json").wstring(),
+                          fs::canonical(validProfile).wstring()) ||
+                !MayaModelProfileFilename(L"maya-qwen.json") ||
+                MayaModelProfileFilename(L"maya-test.shared-settings.json")) {
+                std::cerr << "A Maya-discoverable model profile did not resolve inside its root.\n";
+                return 1;
+            }
+            {
+                std::ofstream file(validProfile, std::ios::binary | std::ios::trunc);
+                file << R"({"model_name":"qwen-test","port":8123})";
+                if (!file.good()) {
+                    std::cerr << "The synthetic Maya model profile could not be written.\n";
+                    return 1;
+                }
+            }
+            const Configuration loadedProfile(profileRoot, validProfile, false);
+            if (loadedProfile.model != L"qwen-test" || loadedProfile.port != 8123) {
+                std::cerr << "Shared Maya configuration rejected a generic model profile.\n";
+                return 1;
+            }
+            {
+                std::ofstream file(brokerProfile, std::ios::binary | std::ios::trunc);
+                file << R"({"model_name":"qwen-broker-test","port":8124})";
+                if (!file.good()) {
+                    std::cerr << "The synthetic private Broker profile could not be written.\n";
+                    return 1;
+                }
+            }
+            const Configuration loadedBrokerProfile(profileRoot, brokerProfile, false, brokerRuntimeDirectory);
+            if (loadedBrokerProfile.model != L"qwen-broker-test" || loadedBrokerProfile.port != 8124 ||
+                !SamePath(ResolveMayaProfilePath(profileRoot, brokerProfile, brokerRuntimeDirectory).wstring(),
+                          fs::canonical(brokerProfile).wstring())) {
+                std::cerr << "The explicitly trusted private Broker runtime profile did not resolve.\n";
+                return 1;
+            }
+            const auto rejectedProfile = [&](const fs::path& path) {
+                try { (void)ResolveMayaProfilePath(profileRoot, path); }
+                catch (const std::exception&) { return true; }
+                return false;
+            };
+            const auto rejectedFromBrokerRuntime = [&](const fs::path& path) {
+                try { (void)ResolveMayaProfilePath(profileRoot, path, brokerRuntimeDirectory); }
+                catch (const std::exception&) { return true; }
+                return false;
+            };
+            if (!rejectedProfile(nestedProfile) || !rejectedProfile(outsideProfile) ||
+                !rejectedProfile(junctionProfile) || !rejectedProfile(profileRoot / L"settings.json") ||
+                !rejectedProfile(sharedSettings) || !rejectedFromBrokerRuntime(nestedProfile) ||
+                !rejectedFromBrokerRuntime(outsideProfile) || !rejectedFromBrokerRuntime(junctionProfile) ||
+                !rejectedFromBrokerRuntime(sharedSettings)) {
+                std::cerr << "A nested, external, junctioned, or non-model profile path was accepted.\n";
+                return 1;
+            }
             const auto ancestorJunctionRoot = fs::u8path(argv[3]);
             bool rejectedAncestorJunction = false;
             try {

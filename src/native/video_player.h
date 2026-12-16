@@ -4,6 +4,7 @@
 #include <commctrl.h>
 #include <mfapi.h>
 #include <mfplay.h>
+#include <shellapi.h>
 #include <climits>
 #include <cwchar>
 #include <filesystem>
@@ -468,69 +469,52 @@ inline bool UpdateInlineAttachment(HWND parent, const std::filesystem::path &pat
 
 inline bool OpenInline(HWND parent, const std::filesystem::path &path, LONG anchor)
 {
-    if (!parent || !IsWindow(parent) || path.empty()) return false;
-    CloseInline();
-    const auto instance = GetModuleHandleW(nullptr);
-    if (!RegisterClasses(instance)) return false;
-    State *state = new (std::nothrow) State;
-    if (!state) return false;
-    try
-    {
-        state->path = path.native();
-    }
-    catch (...)
-    {
-        delete state;
-        return false;
-    }
-    state->inlinePlayer = true;
-    state->anchor = anchor;
-    HWND window = CreateWindowExW(0, L"MayaNativeVideoPlayer", L"",
-                                  WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                                  0, 0, 1, 1, parent, nullptr, instance, state);
-    if (!window)
-    {
-        delete state;
-        return false;
-    }
-    state->createReturned = true;
-    InlineWindowHandle() = window;
-    InlineStateHandle() = state;
-    RepositionInline(parent);
-    UpdateWindow(window);
-    return true;
+    (void)path;
+    (void)anchor;
+    // The legacy MFPlay path crashed the Manager on WebM gallery artifacts on
+    // this Windows host. Fall through to the guarded Windows file association
+    // in Open() until a supported in-process playback backend is available.
+    if (parent && IsWindow(parent)) CloseInline();
+    return false;
 }
 
-// shortcut: Uses legacy MFPlay and installed Windows codecs; replace if Windows retires it or codec coverage is insufficient.
+inline std::wstring VideoPlayerEnvironment(PCWSTR name)
+{
+    const DWORD required = GetEnvironmentVariableW(name, nullptr, 0);
+    if (!required || required > 32768) return {};
+    std::wstring value(required, L'\0');
+    const DWORD written = GetEnvironmentVariableW(name, value.data(), required);
+    if (!written || written >= required) return {};
+    value.resize(written);
+    return value;
+}
+
+inline bool OpenWithVlc(HWND owner, const std::filesystem::path &path)
+{
+    static constexpr PCWSTR roots[] = {L"ProgramFiles", L"ProgramFiles(x86)"};
+    for (const auto *variable : roots)
+    {
+        const auto root = VideoPlayerEnvironment(variable);
+        if (root.empty()) continue;
+        const auto player = std::filesystem::path(root) / L"VideoLAN" / L"VLC" / L"vlc.exe";
+        const DWORD attributes = GetFileAttributesW(player.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+
+        const auto quotedPath = L"\"" + path.wstring() + L"\"";
+        const auto result = ShellExecuteW(owner, L"open", player.c_str(), quotedPath.c_str(),
+                                          path.parent_path().c_str(), SW_SHOWNORMAL);
+        if (reinterpret_cast<INT_PTR>(result) > 32) return true;
+    }
+    return false;
+}
+
 inline bool Open(HWND owner, const std::filesystem::path &path)
 {
-    const auto instance = GetModuleHandleW(nullptr);
-    if (!RegisterClasses(instance)) return false;
-    State *state = nullptr;
-    try
-    {
-        state = new (std::nothrow) State;
-        if (!state) return false;
-        state->path = path.wstring();
-    }
-    catch (...)
-    {
-        delete state;
-        return false;
-    }
-    const auto title = L"Maya video — " + path.filename().wstring();
-    HWND window = CreateWindowExW(WS_EX_APPWINDOW, L"MayaNativeVideoPlayer", title.c_str(),
-                                  WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 960, 600,
-                                  owner, nullptr, instance, state);
-    if (!window)
-    {
-        delete state;
-        return false;
-    }
-    state->createReturned = true;
-    ShowWindow(window, SW_SHOW);
-    UpdateWindow(window);
-    SetForegroundWindow(window);
-    return true;
+    if (path.empty()) return false;
+    const auto result = ShellExecuteW(owner, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(result) > 32) return true;
+    // Some Windows installs have no WebM association. Use a standard VLC
+    // installation as the fallback, while keeping the platform default first.
+    return OpenWithVlc(owner, path);
 }
 }

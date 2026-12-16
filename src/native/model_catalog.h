@@ -1,36 +1,133 @@
 #pragma once
 #include "http.h"
+#include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <initializer_list>
+#include <limits>
 #include <locale>
 #include <sstream>
 #include <vector>
 
 inline constexpr int NativeAboutReportControlId = 209;
 inline constexpr int NativeModelSetupCommandControlId = 279;
+inline constexpr int NativeCatalogModelCardHeight = 140;
 static_assert(NativeAboutReportControlId != NativeModelSetupCommandControlId);
+
+inline int NativeCatalogListHeight(int rows) noexcept
+{
+    const long long requested = static_cast<long long>(std::max(0, rows)) * NativeCatalogModelCardHeight;
+    return static_cast<int>(std::clamp<long long>(requested, NativeCatalogModelCardHeight,
+                                                   std::numeric_limits<int>::max()));
+}
 
 inline std::string CatalogSizeLabel(const Json &entry)
 {
-    if (!entry.contains("size_gb") || !entry["size_gb"].is_number() || entry["size_gb"].get<double>() == 0)
-        return "size shown when it starts";
+    if (!entry.is_object() || !entry.contains("size_gb") || !entry["size_gb"].is_number())
+        return "size not supplied by Maya catalog";
+    const double sizeGb = entry["size_gb"].get<double>();
+    if (!std::isfinite(sizeGb) || sizeGb <= 0)
+        return "size not supplied by Maya catalog";
     std::ostringstream out;
     try { out.imbue(std::locale("")); }
     catch (...) {}
-    out << std::fixed << std::setprecision(0) << std::round(entry["size_gb"].get<double>());
+    const int decimals = std::abs(sizeGb - std::round(sizeGb)) < 0.05 ? 0 : 1;
+    out << std::fixed << std::setprecision(decimals) << sizeGb;
     return "about " + out.str() + " GB";
+}
+
+inline std::string CatalogProviderLabel(const Json &entry)
+{
+    if (!entry.is_object()) return {};
+    for (const char *key : {"by", "publisher", "author", "creator", "owner"})
+        if (entry.contains(key) && entry[key].is_string() && !entry[key].get_ref<const std::string &>().empty())
+            return "by " + entry[key].get<std::string>();
+    return {};
+}
+
+inline std::string CatalogCardMetadataLabel(const Json &entry)
+{
+    std::vector<std::string> details;
+    if (entry.is_object())
+    {
+        for (const char *key : {"family", "quant"})
+            if (entry.contains(key) && entry[key].is_string() && !entry[key].get_ref<const std::string &>().empty())
+                details.push_back(entry[key].get<std::string>());
+    }
+    details.push_back(CatalogSizeLabel(entry));
+    const auto provider = CatalogProviderLabel(entry);
+    if (!provider.empty()) details.push_back(provider);
+    if (entry.is_object() && entry.value("recommended", false)) details.push_back("Maya recommended");
+    else if (entry.is_object() && entry.value("top", false)) details.push_back("Featured by Maya");
+    std::string label;
+    for (const auto &detail : details)
+    {
+        if (!label.empty()) label += " · ";
+        label += detail;
+    }
+    return label;
+}
+
+inline std::string CatalogCardFamilyQuantLabel(const Json &entry)
+{
+    std::vector<std::string> details;
+    if (entry.is_object())
+        for (const char *key : {"family", "quant"})
+            if (entry.contains(key) && entry[key].is_string() && !entry[key].get_ref<const std::string &>().empty())
+                details.push_back(entry[key].get<std::string>());
+    if (details.size() == 2) return details[0] + " · " + details[1];
+    if (details.size() == 1)
+    {
+        const auto key = entry.contains("family") && entry["family"].is_string() &&
+                         !entry["family"].get_ref<const std::string &>().empty() ? "quant" : "family";
+        return details.front() + " · " + key + " not supplied by Maya catalog";
+    }
+    return "family and quant not supplied by Maya catalog";
+}
+
+inline std::string CatalogCardProviderLabel(const Json &entry)
+{
+    std::string label = CatalogProviderLabel(entry);
+    if (entry.is_object() && entry.value("recommended", false))
+    {
+        if (!label.empty()) label += " · ";
+        label += "Maya recommended";
+    }
+    else if (entry.is_object() && entry.value("top", false))
+    {
+        if (!label.empty()) label += " · ";
+        label += "Featured by Maya";
+    }
+    if (label.empty()) return "provider not supplied by Maya catalog";
+    return label;
+}
+
+inline std::string CatalogCardDescriptionLabel(const Json &entry)
+{
+    if (!entry.is_object()) return {};
+    for (const char *key : {"note", "description", "about"})
+        if (entry.contains(key) && entry[key].is_string() && !entry[key].get_ref<const std::string &>().empty())
+            return entry[key].get<std::string>();
+    return {};
+}
+
+inline std::string CatalogCardSourceLabel(const Json &entry)
+{
+    if (entry.is_object())
+        for (const char *key : {"repo", "source", "repository"})
+            if (entry.contains(key) && entry[key].is_string() && !entry[key].get_ref<const std::string &>().empty())
+                return entry[key].get<std::string>();
+    if (entry.is_object() && entry.contains("id") && entry["id"].is_string() &&
+        !entry["id"].get_ref<const std::string &>().empty())
+        return "Maya catalog · " + entry["id"].get<std::string>();
+    return "Maya model catalog";
 }
 
 inline std::string CatalogDetailsLabel(const Json &entry)
 {
     std::vector<std::string> details;
-    if (entry.is_object())
-    {
-        const auto group = entry.find("group"), by = entry.find("by");
-        if (group != entry.end() && group->is_string() && group->get<std::string>() == "other" &&
-            by != entry.end() && by->is_string() && !by->get_ref<const std::string &>().empty())
-            details.push_back("by " + by->get<std::string>());
-    }
+    const auto provider = CatalogProviderLabel(entry);
+    if (!provider.empty()) details.push_back(provider);
     details.push_back(CatalogSizeLabel(entry));
     if (entry.is_object())
     {
@@ -89,6 +186,18 @@ inline bool CatalogCanDownload(const Json &entry)
 inline bool CatalogCanStartPull(const Json &entry, bool pullActive, bool requestInFlight, bool catalogUnavailable)
 {
     return !catalogUnavailable && !pullActive && !requestInFlight && CatalogCanDownload(entry);
+}
+
+inline RECT CatalogDownloadActionRect(const RECT &card) noexcept
+{
+    return RECT{card.right - 128, card.top + 7, card.right - 12, card.top + 35};
+}
+
+inline bool CatalogDownloadActionHit(const RECT &card, POINT point) noexcept
+{
+    const auto action = CatalogDownloadActionRect(card);
+    return point.x >= action.left && point.x < action.right &&
+           point.y >= action.top && point.y < action.bottom;
 }
 
 inline std::vector<int> CatalogListRowModelIndices(const Json &models)

@@ -50,16 +50,35 @@ int main(int argc, char **argv)
     assert(choiceFiles.count("maya-ds4.json") == 1);
     assert(choiceFiles.count("maya-ds4-abliterated.json") == 1);
 
+    // Maya may create a profile after Win-Manager's first discovery pass. A
+    // fresh pass must expose it so a model-switch response can select it.
+    const fs::path flash1214Pack = packs / "flash1214";
+    fs::create_directories(flash1214Pack);
+    WriteProfile(root, flash1214Pack, "maya-deepseek-1214-maya-xs.json", "deepseek-v4.1-flash-1214");
+    const auto refreshedChoices = NativeDiscoverModelProfiles(root);
+    assert(refreshedChoices.size() == 3);
+    assert(std::any_of(refreshedChoices.begin(), refreshedChoices.end(), [](const auto &choice) {
+        return choice.file == L"maya-deepseek-1214-maya-xs.json";
+    }));
+
     // Maya's live /api/models shape contains the loaded profile and its ready/running flags.
     Json mayaResponse{{"models", Json::array({Json{{"file", "maya-ds4-abliterated.json"},
                                                   {"model", "deepseek-v4.1-flash-abliterated"},
                                                   {"ok", true}, {"running", true}}})}};
     const auto merged = NativeMergeLocalModelProfiles(std::move(mayaResponse), root,
                                                        "maya-ds4-abliterated.json");
-    assert(merged.contains("models") && merged["models"].is_array() && merged["models"].size() == 2);
+    assert(merged.contains("models") && merged["models"].is_array() && merged["models"].size() == 3);
+    assert(NativeRunningModelProfileFile(merged) == "maya-ds4-abliterated.json");
+    const Json ambiguousRunning{{"models", Json::array({
+        Json{{"file", "maya-ds4.json"}, {"running", true}},
+        Json{{"file", "maya-ds4-abliterated.json"}, {"running", true}}})}};
+    assert(NativeRunningModelProfileFile(ambiguousRunning).empty());
+    assert(NativeRunningModelProfileFile(Json{{"models", Json::array({
+        Json{{"file", "../maya-ds4.json"}, {"running", true}}})}}).empty());
 
     bool regularSeen = false;
     bool abliteratedSeen = false;
+    bool flash1214Seen = false;
     for (const auto &model : merged["models"])
     {
         const auto file = model.value("file", std::string());
@@ -76,11 +95,17 @@ int main(int argc, char **argv)
             abliteratedSeen = true;
             assert(model.value("running", false));
         }
+        else if (file == "maya-deepseek-1214-maya-xs.json")
+        {
+            flash1214Seen = true;
+            assert(!model.value("running", true));
+            assert(name == "deepseek-v4.1-flash-1214");
+        }
         else
             assert(false && "unexpected profile in merged model list");
         std::cout << file << " | " << name << " | pack=available | brand=DeepSeek\n";
     }
-    assert(regularSeen && abliteratedSeen);
+    assert(regularSeen && abliteratedSeen && flash1214Seen);
 
     const std::array<std::pair<const char *, int>, 7> brands = {{{"DeepSeek V4.1 Flash", 0},
         {"Qwen3.8 Flash Next / CYBER-FROST", 1}, {"Z.ai GLM-5.3-Flash", 2}, {"MiniMax M2", 3},

@@ -1,12 +1,29 @@
 #pragma once
 
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace maya_broker {
 
 constexpr bool DeepSeekSlotRetentionEnabled(std::string_view value) noexcept {
     return value == "1";
+}
+
+template <typename Health>
+bool BrokerHealthMatchesProfile(const Health& health, std::string_view expectedModel) {
+    if (expectedModel.empty() || !health.is_object()) return false;
+    const auto model = health.find("model");
+    return model != health.end() && model->is_string() &&
+        model->template get<std::string>() == expectedModel;
+}
+
+inline std::string BrokerSessionContinuityText(bool slotRetentionEnabled) {
+    std::string text = slotRetentionEnabled
+        ? "MAYA_DS4_SLOT_KEEP=1 is enabled in the Broker-only profile. Matching DeepSeek slots may restore from disk; this is not a snapshot of the active in-memory KV. "
+        : "MAYA_DS4_SLOT_KEEP=1 is disabled for this profile, so disk-slot restoration is not enabled. ";
+    text += "For Maya's own MCP call, the running Maya API server retains the in-flight transcript in memory and prepares a fresh prompt after the tool returns; KV is rebuilt, not resumed. Restarting Maya's API server before the tool returns loses that pending turn. External API clients must retain and replay their own history.";
+    return text;
 }
 
 constexpr bool BrokerShouldRestoreLoadedMaya(bool mayaWasLoaded, bool unloadAttempted,

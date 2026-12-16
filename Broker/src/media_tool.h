@@ -1,12 +1,15 @@
 #pragma once
 
+#include "broker_policy.h"
 #include "../../src/config.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace maya_broker {
 
@@ -114,6 +117,67 @@ inline Json MediaLoras(const Json& args) {
     return result;
 }
 
+inline void MediaValidateCatalogSelection(const Json& request, const Json& recipes, const Json& files) {
+    const auto& selected = request.at("model");
+    const auto recipeId = selected.at("recipe").get<std::string>();
+    const Json* recipe = nullptr;
+    if (recipes.contains("recipes") && recipes["recipes"].is_array())
+        for (const auto& item : recipes["recipes"])
+            if (item.is_object() && item.value("id", std::string()) == recipeId) { recipe = &item; break; }
+    if (!recipe) throw std::runtime_error("The selected media recipe is not present in the installed catalog.");
+    if (!files.contains("files") || !files["files"].is_array())
+        throw std::runtime_error("The media server did not provide a model-file catalog.");
+
+    std::map<std::string, const Json*> available;
+    for (const auto& item : files["files"])
+        if (item.is_object() && item.contains("id") && item["id"].is_string())
+            available.emplace(item["id"].get<std::string>(), &item);
+    std::map<std::string, std::vector<std::string>> slots;
+    if (recipe->contains("slots") && (*recipe)["slots"].is_array()) {
+        for (const auto& slot : (*recipe)["slots"]) {
+            if (!slot.is_object() || !slot.contains("id") || !slot["id"].is_string()) continue;
+            std::vector<std::string> categories;
+            if (slot.contains("categories") && slot["categories"].is_array())
+                for (const auto& category : slot["categories"])
+                    if (category.is_string()) categories.push_back(category.get<std::string>());
+            if (categories.empty() && slot.contains("category") && slot["category"].is_string())
+                categories.push_back(slot["category"].get<std::string>());
+            slots.emplace(slot["id"].get<std::string>(), std::move(categories));
+        }
+    }
+    const auto& mappings = selected.at("models");
+    const auto fileCategory = [](const Json& file) {
+        return file.contains("category") && file["category"].is_string()
+            ? file["category"].get<std::string>() : std::string();
+    };
+    for (auto it = mappings.begin(); it != mappings.end(); ++it) {
+        const auto slot = slots.find(it.key());
+        const auto file = available.find(it.value().get<std::string>());
+        if (slot == slots.end() || file == available.end())
+            throw std::runtime_error("A selected media model file or component slot is not in the installed catalog.");
+        const auto category = fileCategory(*file->second);
+        if (!slot->second.empty() && std::find(slot->second.begin(), slot->second.end(), category) == slot->second.end())
+            throw std::runtime_error("A selected media model file does not match its recipe component category.");
+    }
+    for (const auto& [id, categories] : slots) {
+        const bool required = [&] {
+            for (const auto& slot : (*recipe)["slots"])
+                if (slot.is_object() && slot.value("id", std::string()) == id) return slot.value("required", false);
+            return false;
+        }();
+        if (required && !mappings.contains(id))
+            throw std::runtime_error("A required media recipe component is not selected: " + id);
+    }
+    if (request.contains("lora") && request["lora"].is_array()) {
+        for (const auto& lora : request["lora"]) {
+            const auto path = lora.value("path", std::string());
+            const auto file = available.find(path);
+            if (file == available.end() || fileCategory(*file->second) != "loras")
+                throw std::runtime_error("A selected LoRA is not present in the installed media catalog.");
+        }
+    }
+}
+
 inline MediaRequest ParseMediaRequest(const Json& args) {
     if (!args.is_object()) throw std::runtime_error("media_generation arguments must be an object.");
     MediaRequest result;
@@ -137,7 +201,7 @@ inline MediaRequest ParseMediaRequest(const Json& args) {
                           {"width", width}, {"height", height}, {"seed", seed},
                           {"sample_params", sample}, {"model", MediaModelSelection(args)},
                           {"lora", MediaLoras(args)},
-                          {"output_format", result.mode == "image" ? "png" : "webm"}};
+                          {"output_format", result.mode == "image" ? "png" : "avi"}};
     if (result.mode == "image") result.payload["batch_count"] = 1;
     else {
         result.payload["video_frames"] = MediaInteger(args, "video_frames", 33, 5, 81);
@@ -164,7 +228,9 @@ inline MediaRequest ParseMediaRequest(const Json& args) {
 
 inline Json MediaGenerationToolDefinition() {
     return Json{{"name", "media_generation"},
-        {"description", "Generate one image or short video using a compatible recipe and files shown by media_catalog. Broker enables MAYA_DS4_SLOT_KEEP=1 only in its private Maya profile so matching DeepSeek conversation slots may restore from disk after reload; this is not an in-memory KV snapshot. Maya's built-in MCP loop keeps the current request and continues after the tool result; direct API clients must retain and replay their own history. Maya's current MCP adapter converts returned image content to text. For a generated still image, Broker can run a separate, tool-free local Maya vision request when the active model reports vision enabled, then append that description to the MCP result. The original agent turn receives text, not the image pixels, and may need to read its prompt again after the separate request. If vision is off or the review fails, the result says so. Video-frame inspection is not available; videos remain in the gallery for manual review."},
+        {"description", std::string("Generate one image or short video using a compatible recipe and files shown by media_catalog. ") +
+            BrokerSessionContinuityText(true) +
+            " Maya's current MCP adapter converts returned image content to text. For a generated still image, Broker can run a separate, tool-free local Maya vision request when the active model reports vision enabled. For generated AVI/MJPEG videos, Broker samples the first, middle, and final JPEG frames and requests a separate local Maya vision review when the active model reports vision enabled. This is an extra inference that adds a text description to the MCP result; the original agent turn receives text, not image pixels. If Maya vision is off, the prior model is unloaded, or review fails, the result says so and the artifact stays in the gallery."},
         {"inputSchema", Json{
             {"type", "object"},
             {"properties", Json{

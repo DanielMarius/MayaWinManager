@@ -32,6 +32,23 @@ int main() {
     Require(DeepSeekSlotRetentionEnabled("1"), "DeepSeek disk-slot retention was not recognized as enabled.");
     Require(!DeepSeekSlotRetentionEnabled("0"), "A disabled DeepSeek disk-slot setting was treated as enabled.");
     Require(!DeepSeekSlotRetentionEnabled("true"), "A non-canonical DeepSeek disk-slot value was treated as enabled.");
+    const Json live1214{{"model", "deepseek-v4.1-flash-1214"}};
+    Require(maya_broker::BrokerHealthMatchesProfile(live1214, "deepseek-v4.1-flash-1214"),
+            "Broker rejected the selected model reported by Maya health.");
+    Require(!maya_broker::BrokerHealthMatchesProfile(live1214, "deepseek-v4.1-flash-abliterated"),
+            "Broker accepted a different loaded model than the selected profile.");
+    Require(!maya_broker::BrokerHealthMatchesProfile(Json::object(), "deepseek-v4.1-flash-1214"),
+            "Broker accepted a health response without a model identity.");
+    Require(!maya_broker::BrokerHealthMatchesProfile(live1214, ""),
+            "Broker accepted an empty selected model identity.");
+    const auto continuityEnabled = maya_broker::BrokerSessionContinuityText(true);
+    Require(continuityEnabled.find("running Maya API server retains the in-flight transcript in memory") != std::string::npos &&
+            continuityEnabled.find("KV is rebuilt, not resumed") != std::string::npos &&
+            continuityEnabled.find("Restarting Maya's API server before the tool returns loses that pending turn") != std::string::npos,
+            "Broker session continuity text does not distinguish transcript retention from KV restoration.");
+    const auto continuityDisabled = maya_broker::BrokerSessionContinuityText(false);
+    Require(continuityDisabled.find("disk-slot restoration is not enabled") != std::string::npos,
+            "Broker session continuity text misstated the disabled slot-retention setting.");
     Require(BrokerStopRequestAllowed("ready", false), "A ready Broker refused an explicit stop request.");
     Require(BrokerStopRequestAllowed("failed", true), "A Broker retaining its private Maya runtime refused stop retry.");
     Require(!BrokerStopRequestAllowed("failed", false), "A failed Broker without private Maya accepted a stop retry.");
@@ -66,12 +83,16 @@ int main() {
     Require(!BrokerStaleLeaseRecoveryAllowed(recoveryEvidence),
             "Stale Broker recovery was allowed without verifying the private Maya profile.");
 
-    Json selectedProfile{{"name", "selected"}, {"env", {{"MAYA_DS4_SLOT_KEEP", "0"}, {"OTHER_SETTING", "preserve"}}}};
+    Json selectedProfile{{"name", "selected"}, {"env", {{"MAYA_DS4_SLOT_KEEP", "0"}, {"MAYA_DS4_WARM_CAP_GB", "48"}, {"OTHER_SETTING", "preserve"}}}};
     const Json brokerProfile = BrokerProfileWithSlotRetention(selectedProfile);
     Require(selectedProfile["env"]["MAYA_DS4_SLOT_KEEP"] == "0",
             "Preparing the Broker profile modified the selected Maya profile.");
+    Require(selectedProfile["env"]["MAYA_DS4_WARM_CAP_GB"] == "48",
+            "The selected Maya warm cap fixture changed unexpectedly.");
     Require(brokerProfile["env"]["MAYA_DS4_SLOT_KEEP"] == "1",
             "The Broker profile did not enable DeepSeek disk-slot retention.");
+    Require(brokerProfile["env"]["MAYA_DS4_WARM_CAP_GB"] == "48",
+            "Preparing the Broker profile changed the selected CUDA warm cap.");
     Require(brokerProfile["env"]["OTHER_SETTING"] == "preserve",
             "Preparing the Broker profile discarded an unrelated environment setting.");
     const Json profileWithoutEnvironment = BrokerProfileWithSlotRetention(Json{{"name", "selected"}});
@@ -93,6 +114,19 @@ int main() {
     const auto mediaArgs = [&mediaModel](const std::string& image) {
         return Json{{"prompt", "test"}, {"model", mediaModel}, {"init_image_data_url", image}};
     };
+    const auto videoArgs = Json{{"prompt", "test"}, {"model", mediaModel}, {"mode", "video"}};
+    const auto videoMediaRequest = maya_broker::ParseMediaRequest(videoArgs);
+    Require(videoMediaRequest.payload["output_format"] == "avi",
+            "Video generation did not choose the native-player-compatible AVI default.");
+    const auto mediaToolDescription = maya_broker::MediaGenerationToolDefinition()["description"].get<std::string>();
+    Require(mediaToolDescription.find("KV is rebuilt, not resumed") != std::string::npos &&
+            mediaToolDescription.find("Restarting Maya's API server before the tool returns loses that pending turn") != std::string::npos,
+            "The MCP media tool description omits the limits of Maya transcript/KV continuity.");
+    Require(mediaToolDescription.find("first, middle, and final JPEG frames") != std::string::npos &&
+            mediaToolDescription.find("separate local Maya vision review") != std::string::npos,
+            "The MCP media tool description omits supported AVI/MJPEG frame review.");
+    Require(mediaToolDescription.find("Video-frame inspection is not available") == std::string::npos,
+            "The MCP media tool description still claims video review is unavailable.");
     const auto paddedImage = maya_broker::ParseMediaRequest(mediaArgs("data:image/png;base64,YQ=="));
     Require(paddedImage.payload["init_image"] == "data:image/png;base64,YQ==",
             "A correctly padded image data URL changed during validation.");

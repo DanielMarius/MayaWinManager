@@ -45,6 +45,16 @@ inline broker_fs::path BrokerWritableDataRootFor(const broker_fs::path& managerR
     return manager / L"UserData";
 }
 
+inline broker_fs::path BrokerPrivateRuntimeProfilePathFor(const broker_fs::path& dataRoot,
+                                                          const broker_fs::path& profileFilename) {
+    const auto filename = profileFilename.filename();
+    if (dataRoot.empty() || !dataRoot.is_absolute() || profileFilename.empty() ||
+        profileFilename.has_root_path() || profileFilename != filename ||
+        filename == L"." || filename == L"..")
+        throw std::runtime_error("The Maya Broker profile path must contain a safe filename.");
+    return dataRoot / L"Broker" / L"runtime" / filename;
+}
+
 inline broker_fs::path BrokerWritableDataRoot(const broker_fs::path& managerRoot) {
     PWSTR programFiles = nullptr;
     PWSTR programFilesX86 = nullptr;

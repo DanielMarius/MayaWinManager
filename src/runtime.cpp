@@ -37,6 +37,38 @@ std::wstring Property(IWbemClassObject* object, const wchar_t* name) {
     else if (v.vt == VT_UI4) result = std::to_wstring(v.ulVal);
     VariantClear(&v); return result;
 }
+std::wstring ProcessImagePath(DWORD id) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (!process) return {};
+    std::array<wchar_t, 32768> buffer{};
+    DWORD length = static_cast<DWORD>(buffer.size());
+    const bool ok = QueryFullProcessImageNameW(process, 0, buffer.data(), &length) != FALSE;
+    CloseHandle(process);
+    return ok ? std::wstring(buffer.data(), length) : std::wstring();
+}
+std::wstring ProcessCommandLine(DWORD id) {
+    using QueryInformation = LONG (NTAPI*)(HANDLE, int, PVOID, ULONG, PULONG);
+    const auto ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto query = ntdll ? reinterpret_cast<QueryInformation>(GetProcAddress(ntdll, "NtQueryInformationProcess")) : nullptr;
+    if (!query) return {};
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (!process) return {};
+    constexpr ULONG capacity = 128 * 1024;
+    std::vector<BYTE> response(capacity);
+    ULONG returned = 0;
+    const LONG status = query(process, 60, response.data(), capacity, &returned); // ProcessCommandLineInformation
+    CloseHandle(process);
+    struct CommandLineValue { USHORT Length; USHORT MaximumLength; PWSTR Buffer; };
+    if (status < 0 || returned < sizeof(CommandLineValue)) return {};
+    const auto value = reinterpret_cast<const CommandLineValue*>(response.data());
+    const auto begin = reinterpret_cast<ULONG_PTR>(response.data());
+    const auto end = begin + std::min<ULONG>(returned, capacity);
+    const auto text = reinterpret_cast<ULONG_PTR>(value->Buffer);
+    if (!value->Length || value->Length % sizeof(wchar_t) || value->Length > value->MaximumLength ||
+        text < begin || text > end || value->Length > end - text)
+        return {};
+    return std::wstring(value->Buffer, value->Length / sizeof(wchar_t));
+}
 unsigned long long Creation(const std::wstring& date) {
     if (date.size() != 25 || date[14] != L'.') throw std::runtime_error("Cannot verify process creation time.");
     auto number = [&](size_t at, size_t n) { return static_cast<WORD>(std::stoul(date.substr(at, n))); };
@@ -57,10 +89,15 @@ std::vector<Process> Snapshot() {
     for (;;) {
         ComPtr<IWbemClassObject> item; ULONG count=0;
         Check(entries->Next(10000,1,&item,&count)); if (!count) break;
-        auto exe=Property(item.Get(),L"ExecutablePath"); if (exe.empty()) continue;
-        Process p; p.id=std::stoul(Property(item.Get(),L"ProcessId"));
-        p.parent=std::stoul(Property(item.Get(),L"ParentProcessId")); p.exe=exe;
-        p.command=Property(item.Get(),L"CommandLine"); p.created=Creation(Property(item.Get(),L"CreationDate"));
+        const auto id=std::stoul(Property(item.Get(),L"ProcessId"));
+        auto exe=Property(item.Get(),L"ExecutablePath");
+        if (exe.empty()) exe=ProcessImagePath(static_cast<DWORD>(id));
+        if (exe.empty()) continue;
+        Process p; p.id=static_cast<DWORD>(id);
+        p.parent=std::stoul(Property(item.Get(),L"ParentProcessId")); p.exe=std::move(exe);
+        p.command=Property(item.Get(),L"CommandLine");
+        if (p.command.empty()) p.command=ProcessCommandLine(p.id);
+        p.created=Creation(Property(item.Get(),L"CreationDate"));
         result.push_back(p);
     }
     return result;
@@ -106,10 +143,11 @@ void InitializeCOM() {
     if (hr!=RPC_E_TOO_LATE) Check(hr);
 }
 MayaRuntime::MayaRuntime(fs::path directory,unsigned short port,fs::path profile,std::wstring loopbackHostOverride,
-    fs::path mcpConfig)
-    : root(std::move(directory)),configPath(profile.is_absolute()?std::move(profile):root/profile),port(port),
-      mcpConfigPath(std::move(mcpConfig)) {
-    Configuration config(root,configPath);
+    fs::path mcpConfig,fs::path privateRuntimeDirectory)
+    : root(std::move(directory)),configPath(profile.is_absolute()?std::move(profile):root/profile),
+      privateRuntimeDirectory(std::move(privateRuntimeDirectory)),port(port),mcpConfigPath(std::move(mcpConfig)) {
+    Configuration config(root,configPath,true,this->privateRuntimeDirectory);
+    configPath=ResolveMayaProfilePath(root,configPath,this->privateRuntimeDirectory);
     if(!loopbackHostOverride.empty() && loopbackHostOverride!=L"127.0.0.1")
         throw std::runtime_error("A Maya runtime host override must be loopback.");
     if(loopbackHostOverride.empty()) { listenHost=config.host; host=config.ConnectHost(); }
@@ -187,7 +225,7 @@ std::wstring MayaRuntime::Start() {
     const auto pythonExe=root/L".venv"/L"Scripts"/L"python.exe";
     const auto launcher=root/L"maya.py";
     if(!fs::exists(pythonExe) || !fs::exists(launcher)) throw std::runtime_error("Maya's private Python launcher is missing.");
-    Configuration config(root,configPath);
+    Configuration config(root,configPath,true,privateRuntimeDirectory);
     auto quote=[](const fs::path& path) { return L"\""+path.wstring()+L"\""; };
     std::wstring command;
     if(mcpConfigPath.empty()) {

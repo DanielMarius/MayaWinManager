@@ -43,6 +43,12 @@ inline bool NativeBrokerModeSwitchWaitsForMetrics(bool refreshActive,
     return refreshActive || metricsInFlight;
 }
 
+inline bool NativeBrokerStatusPollResponseIsUsable(bool requestSucceeded, bool statusObject,
+                                                   bool hasState) noexcept
+{
+    return requestSucceeded && statusObject && hasState;
+}
+
 inline bool NativeBrokerModeSwitchCanWaitForBrokerOperation(std::string_view operation) noexcept
 {
     return operation == "snapshot" || operation == "status" || operation == "accounts" ||
