@@ -1,5 +1,26 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 60 — Interactive public pages
+
+- Support scripts and public page assets in the private Agent browser.
+- Restrict cross-origin data requests, frame navigation and unapproved form submissions.
+- Repair isolated Worker lifecycle tests for Maya's private Python launcher and Windows Python redirector.
+
+### v0.0.8-dev Rev 59 — Fast command output
+
+- Capture the remaining workspace command output after process exit, including fast version checks.
+- Add a regression test that runs a bounded Git version command and checks its output.
+
+### v0.0.8-dev Rev 58 — Agent job recovery
+
+- Process additional registered tool calls in order when Maya emits more than one, with individual approvals.
+- Avoid resuming an individual engine job as a complete native Agent turn after a tool failure.
+
+### v0.0.8-dev Rev 57 — Ordered coding tools
+
+- Accept a required first tool call followed by additional registered calls, while validating and approving each action in order.
+- Add regression coverage for models that emit multiple tool calls despite parallel calls being disabled.
+
 ### v0.0.8-dev Rev 56 — Search and fetch ordering
 
 - Start explicit search-then-fetch requests with web_search.

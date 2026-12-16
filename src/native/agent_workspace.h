@@ -662,7 +662,7 @@ inline std::string RunDevelopmentTool(const fs::path &root, const Json &argument
     const auto deadline = GetTickCount64() + 60000;
     std::string output;
     char buffer[4096];
-    bool truncated = false, interrupted = false;
+    bool truncated = false, interrupted = false, processExited = false;
     for (;;)
     {
         DWORD available = 0;
@@ -676,7 +676,14 @@ inline std::string RunDevelopmentTool(const fs::path &root, const Json &argument
                 truncated = truncated || keep < received;
             }
         }
-        else if (WaitForSingleObject(process.hProcess, 20) == WAIT_OBJECT_0) break;
+        else if (processExited) break;
+        else if (WaitForSingleObject(process.hProcess, 20) == WAIT_OBJECT_0)
+        {
+            // The child can write between PeekNamedPipe and the wait returning.
+            // Check the pipe again after exit before declaring the output complete.
+            processExited = true;
+            continue;
+        }
         if ((cancelled && cancelled->load()) || GetTickCount64() >= deadline)
         {
             interrupted = true;

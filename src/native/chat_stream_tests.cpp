@@ -859,6 +859,8 @@ int main(int argc, char **argv)
     assert(!ChatFollowLatestAfterTranscriptScroll(true, false, true));
     assert(NativeChatResumePath("fixture id/+?", 3) == "/v1/strata/stream?id=fixture%20id%2F%2B%3F&from=3");
     assert(NativeChatResumePath(u8"caf\u00e9", 0) == "/v1/strata/stream?id=caf%C3%A9&from=0");
+    assert(NativeChatShouldPublishResumableJob(false));
+    assert(!NativeChatShouldPublishResumableJob(true));
     assert(NativeChatKeepPendingJobAfterFailure(true, false, false));
     assert(!NativeChatKeepPendingJobAfterFailure(false, false, false));
     assert(!NativeChatKeepPendingJobAfterFailure(true, true, false));

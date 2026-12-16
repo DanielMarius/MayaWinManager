@@ -326,6 +326,15 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
     assert(MayaAgentRequiredToolCallSatisfied("web_search", "web_search"));
     assert(!MayaAgentRequiredToolCallSatisfied("web_search", "weather_forecast"));
     assert(MayaAgentRequiredToolCallSatisfied({}, "weather_forecast"));
+    // A model may emit a second call despite parallel_tool_calls=false.
+    // The first must match, and all calls still undergo catalog validation.
+    MayaAgentToolCallAccumulator orderedCalls;
+    assert(!orderedCalls.StartsWith("workspace_edit"));
+    assert(orderedCalls.Add({0, "edit-id", "workspace_edit", R"({"path":"sample.cpp","old_text":"a","new_text":"b"})"}));
+    assert(orderedCalls.Add({1, "run-id", "workspace_run", R"({"program":"git","args":["--version"]})"}));
+    assert(orderedCalls.StartsWith("workspace_edit") && !orderedCalls.StartsWith("workspace_run"));
+    assert(orderedCalls.Valid({"workspace_edit", "workspace_run"}));
+    assert(!orderedCalls.Valid({"workspace_edit"}));
     Json forcedChoice = Json::object();
     MayaAgentSetRequiredToolChoice(forcedChoice, "web_search");
     assert(forcedChoice["tool_choice"]["function"]["name"] == "web_search");

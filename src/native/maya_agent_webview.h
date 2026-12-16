@@ -36,6 +36,22 @@ inline bool NeedsApproval(const std::string &name)
 {
     return name == "browser_click" || name == "browser_type";
 }
+
+// Permit public page assets, but keep data requests on the page's origin.
+inline bool ResourceAllowed(COREWEBVIEW2_WEB_RESOURCE_CONTEXT context, const std::wstring &method,
+                            bool sameOrigin, bool approvedClick) noexcept
+{
+    if (context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET ||
+        context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE) return false;
+    if (method == L"POST") return sameOrigin && approvedClick;
+    if (method != L"GET" && method != L"HEAD") return false;
+    if (sameOrigin) return true;
+    return context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT ||
+           context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET ||
+           context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE ||
+           context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT ||
+           context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA;
+}
 inline Json ToolSchemas(bool vision)
 {
     Json schemas = Json::array();
@@ -170,7 +186,7 @@ private:
     const std::atomic_bool *cancelled_ = nullptr;
     std::wstring host_;
     std::map<std::wstring, bool> hosts_;
-    bool hasSnapshot_ = false;
+    bool hasSnapshot_ = false, approvedClick_ = false;
 
     void Check() const
     {
@@ -284,7 +300,7 @@ private:
         ComPtr<ICoreWebView2Settings> settings;
         if (SUCCEEDED(web_->get_Settings(&settings)) && settings)
         {
-            if (FAILED(settings->put_IsScriptEnabled(FALSE)) || FAILED(settings->put_AreDevToolsEnabled(FALSE)) ||
+            if (FAILED(settings->put_IsScriptEnabled(TRUE)) || FAILED(settings->put_AreDevToolsEnabled(FALSE)) ||
                 FAILED(settings->put_AreHostObjectsAllowed(FALSE)) || FAILED(settings->put_IsWebMessageEnabled(FALSE)) ||
                 FAILED(settings->put_AreDefaultScriptDialogsEnabled(FALSE)) || FAILED(settings->put_AreDefaultContextMenusEnabled(FALSE)))
                 throw std::runtime_error("The browser could not apply its security settings.");
@@ -300,6 +316,13 @@ private:
                 if (navWaiting_) { navStarted_ = true; args->get_NavigationId(&navId_); }
                 return S_OK;
             }).Get(), &token);
+        if (FAILED(web_->add_FrameNavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
+            [this](ICoreWebView2 *, ICoreWebView2NavigationStartingEventArgs *args) -> HRESULT {
+                LPWSTR raw = nullptr; args->get_Uri(&raw);
+                const std::wstring url = raw ? raw : L""; CoTaskMemFree(raw);
+                if (url != L"about:blank" && (Host(url) != host_ || !PublicUrl(url))) args->put_Cancel(TRUE);
+                return S_OK;
+            }).Get(), &token))) throw std::runtime_error("The browser could not restrict frame navigation.");
         web_->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>(
             [this](ICoreWebView2 *, ICoreWebView2NavigationCompletedEventArgs *args) -> HRESULT {
                 UINT64 id = 0; args->get_NavigationId(&id);
@@ -330,9 +353,16 @@ private:
                     LPWSTR raw = nullptr;
                     if (FAILED(args->get_Request(&request)) || !request || FAILED(request->get_Uri(&raw))) return E_FAIL;
                     const std::wstring url = raw ? raw : L""; CoTaskMemFree(raw);
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER;
+                    LPWSTR rawMethod = nullptr;
+                    if (FAILED(args->get_ResourceContext(&context)) || FAILED(request->get_Method(&rawMethod))) return E_FAIL;
+                    const std::wstring method = rawMethod ? rawMethod : L""; CoTaskMemFree(rawMethod);
                     const bool localData = url.rfind(L"data:", 0) == 0 || url.rfind(L"blob:", 0) == 0 || url == L"about:blank";
-                    const bool mainNavigation = !host_.empty() && Host(url) == host_;
-                    if (localData || (mainNavigation && PublicUrl(url))) return S_OK;
+                    const bool sameOrigin = !host_.empty() && Host(url) == host_;
+                    if (localData && (context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE ||
+                                      context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA ||
+                                      context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT)) return S_OK;
+                    if (ResourceAllowed(context, method, sameOrigin, approvedClick_) && PublicUrl(url)) return S_OK;
                     ComPtr<ICoreWebView2WebResourceResponse> response;
                     if (SUCCEEDED(environment_->CreateWebResourceResponse(nullptr, 403, L"Blocked",
                             L"Content-Type: text/plain", &response))) return args->put_Response(response.Get());
@@ -424,6 +454,8 @@ private:
                     literal + L";if(e.isContentEditable)e.textContent=v;else e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return true})()";
             }
             navWaiting_ = true; navStarted_ = navDone_ = navOk_ = false; navId_ = 0;
+            approvedClick_ = name == "browser_click";
+            struct ClearApproval { bool &value; ~ClearApproval() { value = false; } } clearApproval{approvedClick_};
             try
             {
                 if (Script(js) != "true") throw std::runtime_error("The browser element is no longer available or is protected.");

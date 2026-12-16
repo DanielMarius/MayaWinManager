@@ -18,6 +18,14 @@ int main(int argc, char **argv)
     assert(!maya_agent_browser::ArgumentsValid("browser_navigate", Json{{"url", "https://localhost/"}}));
     assert(!maya_agent_browser::ArgumentsValid("browser_type", Json{{"index", 100}, {"text", "test"}}));
     assert(maya_agent_browser::ArgumentsValid("browser_type", Json{{"index", 0}, {"text", "test"}}));
+    using namespace maya_agent_browser;
+    assert(ResourceAllowed(COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, L"GET", false, false));
+    assert(ResourceAllowed(COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, L"GET", true, false));
+    assert(!ResourceAllowed(COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, L"GET", false, false));
+    assert(!ResourceAllowed(COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, L"POST", true, false));
+    assert(ResourceAllowed(COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, L"POST", true, true));
+    assert(!ResourceAllowed(COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, L"POST", false, true));
+    assert(!ResourceAllowed(COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET, L"GET", true, true));
     assert(maya_agent_catalog::RequiresPerCallApproval(maya_agent_catalog::Kind::web, "browser_click"));
     assert(maya_agent_catalog::RequiresPerCallApproval(maya_agent_catalog::Kind::web, "browser_type"));
     assert(!maya_agent_catalog::RequiresPerCallApproval(maya_agent_catalog::Kind::web, "browser_navigate"));

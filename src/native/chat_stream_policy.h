@@ -52,6 +52,12 @@ inline constexpr bool NativeChatResumeShouldStop(unsigned status) noexcept
     return status == 404;
 }
 
+// A native Agent turn can span several engine jobs and approved local actions.
+inline constexpr bool NativeChatShouldPublishResumableJob(bool nativeAgent) noexcept
+{
+    return !nativeAgent;
+}
+
 inline constexpr bool NativeChatKeepPendingJobAfterFailure(bool hasJobId, bool stopped, bool jobMissing) noexcept
 {
     return hasJobId && !stopped && !jobMissing;

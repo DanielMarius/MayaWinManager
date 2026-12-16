@@ -72,6 +72,14 @@ int main(int argc, char **argv)
     assert(edited.find("Verified backup:") != std::string::npos);
     assert(maya_agent_workspace::ExecuteTool("workspace_read", Json{{"path", "src/new.cpp"}}, root.string())
            .find("value = 2") != std::string::npos);
+    // Fast commands can exit between the first pipe check and the process wait.
+    for (int attempt = 0; attempt < 3; ++attempt)
+    {
+        const auto command = maya_agent_workspace::ExecuteTool("workspace_run",
+            Json{{"program", "git"}, {"args", Json::array({"--version"})}}, root.string());
+        assert(command.find("Exit code: 0") != std::string::npos);
+        assert(command.find("git version ") != std::string::npos);
+    }
     bool duplicateRejected = false;
     try { (void)maya_agent_workspace::ExecuteTool("workspace_create",
         Json{{"path", "src/new.cpp"}, {"text", "overwrite"}}, root.string()); }

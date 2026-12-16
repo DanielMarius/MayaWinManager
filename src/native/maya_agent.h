@@ -1108,6 +1108,10 @@ public:
     }
 
     std::size_t Size() const noexcept { return calls.size(); }
+    bool StartsWith(const std::string &required) const noexcept
+    {
+        return required.empty() || (!calls.empty() && calls.begin()->second.name == required);
+    }
     const std::map<int, Call> &Calls() const noexcept { return calls; }
     const std::string &Failure() const noexcept { return failure; }
 

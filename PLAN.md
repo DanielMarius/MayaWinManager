@@ -1,5 +1,25 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 60 — Interactive public pages — 2026-12-16
+
+- [x] Allow public pages to run scripts and load public assets in the private Agent browser. Restrict cross-origin data requests, frame navigation and form submissions to approved interactions.
+- [x] Signed Rev 60 passed all 14 native regression groups. Live Manager Chat navigated a dynamic page, clicked its approved button and read the resulting Hello World text. A browser screenshot was sent to the vision-enabled model.
+- [x] A live approved workspace command returned the Git version. The original workspace preference was restored. The isolated Worker update and lifecycle fixtures passed, including idempotent Start, Restart and Stop.
+- [x] Maya v1.2.19 remained online with the 1214 model and no active requests. No production engine lifecycle action was taken during these tests.
+- [ ] Broker live handoff, artifact generation and authenticated HF transfer remain paused. The private browser is signed out and blocks downloads, pop-ups and external permissions.
+
+## v0.0.8-dev Rev 59 — Fast command output — 2026-12-16
+
+The signed Rev 58 live test completed an approved workspace edit and Git command. It exposed a race that could lose the command's final output. Drain the pipe again after the process exits, test real fast Git commands and repeat the live check.
+
+## v0.0.8-dev Rev 58 — Agent job recovery — 2026-12-16
+
+A coding test showed that Maya can emit two ordered calls even with parallel calls disabled. Accept a matching first call and validate and approve each subsequent call. Keep individual engine job IDs available for cancellation, but do not save them as resumable whole Agent turns. Verify the signed build with an approved edit and command.
+
+## v0.0.8-dev Rev 57 — Ordered coding tools — 2026-12-16
+
+A live coding test exposed a model returning two tool calls despite parallel calls being disabled. Require the first call to match the requested tool, then validate and approve each registered call in order. Verify with a signed build and live workspace edit and command tests.
+
 ## v0.0.8-dev Rev 56 — Search followed by fetch — 2026-12-16
 
 - [x] Preserve explicit search-first requests when a prompt also names web_fetch. Explicit fetch still takes priority over an implicit request for current facts.

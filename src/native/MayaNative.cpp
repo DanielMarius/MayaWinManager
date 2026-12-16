@@ -8839,8 +8839,13 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                                 if (!announced)
                                 {
                                     announced = true;
-                                    std::lock_guard<std::mutex> lock(g_streamMutex);
-                                    g_streamParts.push_back({StreamPart::JOB, W(id), {}});
+                                    // A native Agent turn may span several engine jobs and local approvals.
+                                    // Only a single-model chat job can safely resume as a whole answer.
+                                    if (NativeChatShouldPublishResumableJob(mayaAgentRuntime))
+                                    {
+                                        std::lock_guard<std::mutex> lock(g_streamMutex);
+                                        g_streamParts.push_back({StreamPart::JOB, W(id), {}});
+                                    }
                                 }
                             }
                             const auto delta = ParseNativeChatStreamDelta(j);
@@ -8917,9 +8922,9 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                         exposedAgentTools.clear();
                         continue;
                     }
-                    if (round == 0 && !requiredToolForPrompt.empty() &&
-                        (toolCalls.Size() != 1 || !MayaAgentRequiredToolCallSatisfied(
-                            requiredToolForPrompt, toolCalls.Calls().begin()->second.name)))
+                    // Some models emit additional calls even when parallel_tool_calls is false.
+                    // Keep the required first call, then validate and approve each call in order.
+                    if (round == 0 && !toolCalls.StartsWith(requiredToolForPrompt))
                         throw std::runtime_error("Maya did not follow the required tool selection '" +
                             requiredToolForPrompt + "'; its response is not treated as a verified result.");
                     std::string invalidCall;
@@ -9299,7 +9304,19 @@ void ResumePendingChat()
 {
     if (g_chat < 0 || g_chat >= (int)g_chats.size()) return;
     auto &chat = g_chats[g_chat];
-    if (!NativePendingChatResumeEligible(true, !chat.pendingJob.empty(), g_busy != J_NONE)) return;
+    // Legacy Agent chats may contain an engine job ID from before tool orchestration was local.
+    // Such an ID cannot restore the Agent's approvals and remaining tool rounds.
+    if (!NativePendingChatResumeEligible(true, !chat.pendingJob.empty(), g_busy != J_NONE,
+                                         ChatRuntimeUsesAgent(chat.runtime)))
+    {
+        if (ChatRuntimeUsesAgent(chat.runtime) && !chat.pendingJob.empty())
+        {
+            chat.pendingJob.clear();
+            SaveChatMetadata(chat);
+            SetText(g_status, L"An earlier Agent turn was interrupted. Send a new message to continue.");
+        }
+        return;
+    }
     if (NativeChatResumeCooldownActive(GetTickCount64(), g_pendingChatRetryAt)) return;
     const auto job = chat.pendingJob;
     RefreshChatList();
@@ -21132,7 +21149,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             auto chat = std::find_if(g_chats.begin(), g_chats.end(),
                                      [](const Chat &c) { return c.id == g_jobChatId; });
-            if (chat != g_chats.end() && NativeChatShouldPersistJobOnClose(g_cancelled, job))
+            if (chat != g_chats.end() && !ChatRuntimeUsesAgent(chat->runtime) &&
+                NativeChatShouldPersistJobOnClose(g_cancelled, job))
             {
                 chat->pendingJob = std::move(job);
                 SaveChatMetadata(*chat);

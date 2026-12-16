@@ -20,7 +20,8 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "Python execut
 $fixtureRoot = Join-Path $OutputDirectory ('worker-lifecycle-' + [guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $fixtureRoot) { throw "Fixture path already exists: $fixtureRoot" }
 New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
-New-Item -ItemType Directory -Path (Join-Path $fixtureRoot '.venv') | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $fixtureRoot '.venv\Scripts') -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $MayaRoot '.venv\Scripts\python.exe') -Destination (Join-Path $fixtureRoot '.venv\Scripts\python.exe')
 New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'win-control') | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'serve') | Out-Null
 
@@ -159,6 +160,7 @@ function Get-FixtureProcesses {
 
 function Get-FixtureServerProcesses {
     @((Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction Stop) | Where-Object {
+        $_.ExecutablePath -and [string]::Equals($_.ExecutablePath, $python, [StringComparison]::OrdinalIgnoreCase) -and
         $_.CommandLine -and
         $_.CommandLine.IndexOf($serverPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
         $_.CommandLine.IndexOf($profilePath, [StringComparison]::OrdinalIgnoreCase) -ge 0
@@ -197,7 +199,8 @@ try {
     $startAttempted = $true
     $null = Invoke-FixtureWorker 'start'
     $null = Wait-FixtureHealth
-    if (@(Get-FixtureServerProcesses).Count -ne 1) { throw 'Start did not create exactly one fixture server.' }
+    $servers = @(Get-FixtureServerProcesses)
+    if ($servers.Count -ne 1) { throw ('Start did not create exactly one fixture server. Observed: ' + ($servers | Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress)) }
     Write-Output 'PASS Worker Start: isolated health endpoint is ready.'
 
     $null = Invoke-FixtureWorker 'start'
