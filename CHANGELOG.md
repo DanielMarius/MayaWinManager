@@ -1,5 +1,26 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 52 — Readable browser results
+
+- Display browser snapshots as readable page text and numbered interactive elements in expanded tool details.
+- Preserve the original result for the Agent and fall back to it when a snapshot cannot be decoded.
+
+### v0.0.8-dev Rev 51 — Chat transcript visibility
+
+- Keep saved conversations visible when opening them from an empty chat.
+- Restore transcript visibility after re-enabling redraw so tool disclosures remain available.
+
+### v0.0.8-dev Rev 50 — Reliable Chat tool disclosure
+
+- Open and close tool details from the transcript hit area, including after streamed text has shifted Rich Edit link ranges.
+- Prevent a single click from toggling the same tool twice.
+
+### v0.0.8-dev Rev 49 — Chat tool summaries and engine verification
+
+- Keep browser and search results in expandable tool details instead of showing raw JSON in collapsed Chat cards.
+- Label browser actions clearly and show the destination for navigation.
+- Verify Maya v1.2.19 against the upstream release and confirm the selected model is loaded.
+
 ### v0.0.8-dev Rev 48 — Maya update and native Agent tools
 
 - Start and verify the loaded model after Manager-led Maya updates, including when Maya was initially stopped. Preserve local changes and report startup failures.

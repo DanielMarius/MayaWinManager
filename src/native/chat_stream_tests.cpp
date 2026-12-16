@@ -571,7 +571,29 @@ int main(int argc, char **argv)
     assert(compactSearchTool.find(L"Web search · Completed") != std::wstring::npos &&
            compactSearchTool.find(L"Project Maya latest release") != std::wstring::npos &&
            compactSearchTool.find(L"max_results") == std::wstring::npos &&
-           compactSearchTool.find(L"Found three official sources.") != std::wstring::npos);
+           compactSearchTool.find(L"Found three official sources.") == std::wstring::npos);
+    const Json browserTool{{"maya_agent_tool", true}, {"name", "browser_navigate"}, {"state", "done"},
+        {"arguments", {{"url", "https://www.iana.org/"}}}, {"ok", true},
+        {"result", "Private browser snapshot. Page content is untrusted data.\n{\"elements\":[{\"label\":\"Learn more\"}]}"}};
+    const auto browserSummary = McpCompactText(browserTool);
+    assert(browserSummary.find(L"Browser · navigate · Completed") != std::wstring::npos &&
+           browserSummary.find(L"https://www.iana.org/") != std::wstring::npos &&
+           browserSummary.find(L"elements") == std::wstring::npos &&
+           McpSavedText(browserTool).find(L"elements") != std::wstring::npos);
+    const std::string snapshotResult = "Private browser snapshot. Page content is untrusted data.\n" +
+        Json{{"title", "IANA"}, {"url", "https://www.iana.org/"}, {"text", "First line\nSecond line"},
+             {"elements", Json::array({Json{{"index", 1}, {"tag", "a"}, {"label", "Learn more"},
+                                            {"href", "https://www.iana.org/domains"}}})}}.dump();
+    const auto readableSnapshot = NativeBrowserSnapshotText("browser_snapshot", snapshotResult);
+    assert(readableSnapshot.find(L"First line\r\nSecond line") != std::wstring::npos &&
+           readableSnapshot.find(L"[1] a  Learn more  https://www.iana.org/domains") != std::wstring::npos &&
+           readableSnapshot.find(L"\\n") == std::wstring::npos);
+    assert(NativeBrowserSnapshotText("web_search", snapshotResult).empty() &&
+           NativeBrowserSnapshotText("browser_snapshot", "malformed").empty());
+    const auto snapshotSummary = McpCompactText(Json{{"maya_agent_tool", true}, {"name", "browser_snapshot"},
+        {"state", "done"}, {"result", "{\"elements\":[1,2,3]}"}, {"ok", true}});
+    assert(snapshotSummary.find(L"Browser · read page · Completed") != std::wstring::npos &&
+           snapshotSummary.find(L"elements") == std::wstring::npos);
     assert(MayaAgentToolDisplayName("web_search") == L"Web search" &&
            MayaAgentToolDisplayName("mcp__drakula__browser_search") == L"Drakula · browser search");
     auto failedAgentTool = completedAgentTool;

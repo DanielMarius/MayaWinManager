@@ -1,5 +1,24 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 52 — Readable browser results — 2026-12-16
+
+Rev 51 visually verified saved chats and tool disclosure. Decode browser snapshots for the expanded display while preserving the original Agent result. Verify the signed build and native tests.
+
+## v0.0.8-dev Rev 51 — Chat transcript visibility — 2026-12-16
+
+Visual validation of Rev 50 revealed that switching from an empty chat could leave the transcript hidden after rendering. Restore visibility after redraw, then verify saved chat and tool disclosure in the signed build.
+
+## v0.0.8-dev Rev 50 — Chat tool disclosure — 2026-12-16
+
+Rev 49 visual testing found that clicking tool details did not open them. Resolve clicks using the current transcript character range and guard against duplicate link events. Rebuild, run native regressions and verify disclosure in the signed Manager. Maya stays running throughout.
+
+## v0.0.8-dev Rev 49 — Engine verification and Chat tool summaries — 2026-12-16
+
+Win-Manager’s update check and GitHub both report Maya v1.2.19 current. The API reports the 1214 model loaded with vision and no queued requests. The earlier failed load referenced the old Maya-XS root. The current process uses Documents\\Maya. Three tracked upstream edits remain preserved.
+
+Visual checks covered About and Updates, Chat defaults and Usage. Collapsed Agent tool cards now show a short action and status while retaining the complete result in the expanded details. Browser navigation shows its URL. Verify the signed build and native regressions before installing it. Broker live handoff remains paused until separately authorized.
+
+
 ## v0.0.8-dev Rev 48 — Engine recovery and Agent acceptance — 2026-12-16
 
 Project Maya v1.2.19 was updated and started through Win-Manager. The selected DeepSeek V4.1 Flash 1214 model is loaded with vision and a 262,144-token context. Health and status were verified after startup. The engine is running independently of the Manager window.

@@ -2443,6 +2443,20 @@ void ApplyThoughtLinkAction(const NativeThoughtLink &thoughtLink)
     if (!UpdateThoughtSectionInPlace(thoughtLink, shouldExpand)) return;
     SetThoughtExpansion(g_expandedThoughts, g_collapsedThoughts, thoughtLink.key, shouldExpand);
 }
+void ApplyToolLinkAction(std::string key)
+{
+    const auto messageTime = static_cast<std::uint32_t>(GetMessageTime());
+    const auto actionKey = "tool:" + key;
+    if (ThoughtLinkEventIsDuplicate(g_hasLastThoughtLinkAction, g_lastThoughtLinkActionTime,
+                                    g_lastThoughtLinkActionKey, messageTime, actionKey)) return;
+    g_hasLastThoughtLinkAction = true;
+    g_lastThoughtLinkActionTime = messageTime;
+    g_lastThoughtLinkActionKey = actionKey;
+    if (g_expandedTools.count(key)) g_expandedTools.erase(key);
+    else g_expandedTools.insert(key);
+    RenderChat();
+}
+
 LRESULT CALLBACK TranscriptSubclassProc(HWND h, UINT message, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR data)
 {
     (void)data;
@@ -2451,7 +2465,8 @@ LRESULT CALLBACK TranscriptSubclassProc(HWND h, UINT message, WPARAM w, LPARAM l
         g_hasLastThoughtLinkAction = false;
         g_lastThoughtLinkActionKey.clear();
     }
-    if (message == WM_LBUTTONUP && h == g_transcript && g_page == CHAT && !g_thoughtLinks.empty())
+    if (message == WM_LBUTTONUP && h == g_transcript && g_page == CHAT &&
+        (!g_thoughtLinks.empty() || !g_toolLinks.empty()))
     {
         // Rich Edit's EN_LINK ranges can be stale after streamed thought text is inserted.
         // Resolve the clicked character against our current ranges so both disclosure labels
@@ -2465,6 +2480,13 @@ LRESULT CALLBACK TranscriptSubclassProc(HWND h, UINT message, WPARAM w, LPARAM l
                 {
                     const auto selected = thoughtLink;
                     ApplyThoughtLinkAction(selected);
+                    return 0;
+                }
+        if (character >= 0)
+            for (const auto &[range, key] : g_toolLinks)
+                if (ThoughtLinkHit(range.cpMin, range.cpMax, (long)character, (long)character))
+                {
+                    ApplyToolLinkAction(key);
                     return 0;
                 }
     }
@@ -5686,16 +5708,15 @@ void RenderChat(bool forceFollowBottom)
     struct TranscriptRedrawGuard
     {
         HWND control;
-        bool wasVisible;
-        explicit TranscriptRedrawGuard(HWND target) noexcept
-            : control(target), wasVisible((GetWindowLongPtrW(target, GWL_STYLE) & WS_VISIBLE) != 0)
+        explicit TranscriptRedrawGuard(HWND target) noexcept : control(target)
         {
             SendMessageW(control, WM_SETREDRAW, FALSE, 0);
         }
         ~TranscriptRedrawGuard()
         {
             SendMessageW(control, WM_SETREDRAW, TRUE, 0);
-            if (!wasVisible) ShowWindow(control, SW_HIDE);
+            // WM_SETREDRAW changes WS_VISIBLE, so restore it from the selected chat.
+            UpdateGreeting();
             InvalidateRect(control, nullptr, FALSE);
         }
     };
@@ -5809,7 +5830,6 @@ void RenderChat(bool forceFollowBottom)
     AppendLiveAnswer(chat);
     UpdateChatActionButtons();
     UpdateContextMeterVisibility();
-    UpdateGreeting();
     if (followBottom)
     {
         RequestTranscriptFollowLatest();
@@ -17018,9 +17038,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 for (const auto &[range, key] : g_toolLinks)
                     if (link->chrg.cpMin < range.cpMax && link->chrg.cpMax > range.cpMin)
                     {
-                        if (g_expandedTools.count(key)) g_expandedTools.erase(key);
-                        else g_expandedTools.insert(key);
-                        RenderChat();
+                        ApplyToolLinkAction(key);
                         return 1;
                     }
             if (link->msg == WM_LBUTTONUP)
