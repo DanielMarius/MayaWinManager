@@ -340,8 +340,8 @@ private:
             if (!fs::exists(mayaRoot_ / L"maya.py") || !fs::exists(mayaRoot_ / L"serve" / L"web"))
                 throw std::runtime_error("The selected Maya folder is not a complete Maya-XS install.");
             if (!fs::exists(profile_)) throw std::runtime_error("The selected Maya profile does not exist.");
-            if (!fs::is_regular_file(dataRoot_ / L"builds" / L"Broker" / L"bin" / L"sd-server.exe"))
-                throw std::runtime_error("The native media runtime is missing. Maya has not been changed.");
+            RequireTrustedMediaServer(dataRoot_ / L"builds" / L"Broker" / L"bin" / L"sd-server.exe");
+            mediaRuntimeVerified_ = true;
             const auto roots = BrokerSettingsStore().ModelRoots(dataRoot_);
             if (roots.empty() || roots.size() > 8)
                 throw std::runtime_error("Broker needs one to eight configured media model folders.");
@@ -599,7 +599,7 @@ private:
             {"kv_cache_persisted", false},
             {"kv_slot_retention_enabled", slotRetentionEnabled_},
             {"session_continuity", sessionContinuity},
-            {"media_runtime_ready", fs::is_regular_file(dataRoot_ / L"builds" / L"Broker" / L"bin" / L"sd-server.exe")},
+            {"media_runtime_ready", mediaRuntimeVerified_ && MediaServerFileIsSafe(dataRoot_ / L"builds" / L"Broker" / L"bin" / L"sd-server.exe")},
             {"maya_private", privateRuntimeActive_.load()},
             {"media_recovery_available", mediaRecoveryAvailable},
             {"media_recovery_error", mediaRecoveryError},
@@ -1110,6 +1110,7 @@ private:
     fs::path mayaRoot_, dataRoot_, profile_;
     Configuration config_;
     bool slotRetentionEnabled_ = false;
+    bool mediaRuntimeVerified_ = false;
     MayaRuntime normalRuntime_;
     std::unique_ptr<MayaRuntime> privateRuntime_;
     unsigned short privatePort_ = 0;

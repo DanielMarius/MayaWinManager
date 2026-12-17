@@ -1,5 +1,12 @@
 # Maya Broker plan
 
+## Startup trust — v0.0.8-dev Rev 71 — 2026-12-17
+
+- Require a trusted native media runtime before Broker takes over Maya. Report untrusted runtimes as not ready.
+- The 19-target offline suite verifies rejection before any mock Maya request. The signed Rev 71 service passed the real CPU SD 1.5 integration with mock Maya, gallery SHA-256, fixture vision and streamed continuation at `builds/Broker/tests/service-20261217-015818-456-d02efb`.
+- Live GPU handoff and exact KV recovery remain unverified.
+
+
 ## Verification checkpoint — v0.0.8-dev Rev 70 — 2026-12-17
 
 - Require a trusted locally signed media server before handoff. The build script signs and verifies the server; synthetic fixtures use a test-only exception.

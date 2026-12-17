@@ -58,6 +58,7 @@ $tests = @(
     'http_server_smoke',
     'mcp_stdio_cancel_smoke',
     'media_artifact_smoke',
+    'media_runtime_trust_smoke',
     'media_selection_smoke',
     'media_tool_result_smoke',
     'media_vision_smoke',

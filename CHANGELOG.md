@@ -1,5 +1,11 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 71 — Broker startup trust
+
+- Reject an untrusted media runtime before Broker takes over Maya. Report the runtime as ready only when its local signature verifies.
+- Add an offline regression for rejected media runtimes and verify live multi-source Agent research.
+
+
 ### v0.0.8-dev Rev 70 — Trusted media runtime
 
 - Check the native media server's local Authenticode signature before the Broker can unload Maya. Sign and verify newly built media runtimes.

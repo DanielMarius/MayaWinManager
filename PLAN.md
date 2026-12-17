@@ -1,5 +1,13 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 71 — Broker startup trust — 2026-12-17
+
+- [x] Verify a live Manager chat invoked two web searches and two fetches and returned both cited sources.
+- [x] Check the native media runtime's signature before Broker takes over Maya, and report untrusted runtimes as not ready.
+- [x] Verify the signed Rev 71 build, all 14 native regression groups and 19 offline Broker targets. Real CPU SD 1.5 generation, gallery SHA-256, fixture vision, streamed continuation and mock Maya restoration passed.
+- [ ] Live GPU handoff and exact KV recovery remain unverified. They require a separate authorized live test.
+
+
 ## v0.0.8-dev Rev 70 — Trusted media runtime and update verification — 2026-12-17
 
 - [x] Update Maya to v1.2.21 through Win-Manager, restore the selected 1214 profile, and verify the live API is idle with vision and 262,144-token context.

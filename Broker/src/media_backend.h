@@ -34,14 +34,27 @@ inline void ThrowIfMcpCancelled(const std::function<bool()>& isCancelled) {
     if (McpCancelled(isCancelled)) throw McpRequestCancelled();
 }
 
-inline void RequireTrustedMediaServer(const fs::path& executable) {
-    if (!fs::is_regular_file(executable) ||
-        (GetFileAttributesW(executable.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT))
-        throw std::runtime_error("The native media server is missing or is not a regular file. Maya was left unchanged.");
-#ifndef MAYA_BROKER_SYNTHETIC_MEDIA_FIXTURE
-    if (!MayaAuthenticodeValid(executable))
-        throw std::runtime_error("The native media server is not locally signed and trusted. Rebuild the Broker media runtime. Maya was left unchanged.");
+inline bool MediaServerFileIsSafe(const fs::path& executable) {
+    std::error_code error;
+    if (!fs::is_regular_file(executable, error) || error) return false;
+    const DWORD attributes = GetFileAttributesW(executable.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+inline bool MediaServerIsTrusted(const fs::path& executable) {
+    if (!MediaServerFileIsSafe(executable)) return false;
+#ifdef MAYA_BROKER_SYNTHETIC_MEDIA_FIXTURE
+    return true;
+#else
+    return MayaAuthenticodeValid(executable);
 #endif
+}
+
+inline void RequireTrustedMediaServer(const fs::path& executable) {
+    if (!MediaServerFileIsSafe(executable))
+        throw std::runtime_error("The native media server is missing or is not a regular file. Maya was left unchanged.");
+    if (!MediaServerIsTrusted(executable))
+        throw std::runtime_error("The native media server is not locally signed and trusted. Rebuild the Broker media runtime. Maya was left unchanged.");
 }
 
 class OwnedMediaServer {
