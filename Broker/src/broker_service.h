@@ -233,6 +233,7 @@ private:
         slotRetentionEnabled_ = DeepSeekSlotRetentionEnabled(
             profileData["env"]["MAYA_DS4_SLOT_KEEP"].get<std::string>());
         Json mcp = profileData.value("mcp", Json::object());
+        if (mcp.is_null()) mcp = Json::object();
         if (!mcp.is_object()) throw std::runtime_error("The selected profile's MCP settings must be a JSON object.");
         double timeoutSeconds = BrokerMcpTimeoutSeconds;
         if (mcp.contains("timeout_s")) {

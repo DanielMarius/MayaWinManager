@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 75 — Broker profile compatibility
+
+- Accept null optional environment and MCP settings in Maya profiles when preparing the Broker copy.
+- Restore Medium integrity on the three verified local executables after Windows classified their inherited Low labels as Internet Zone. The Documents tree and Windows security policies were left unchanged. Future newly created files may inherit the Low label again.
+
 ### v0.0.8-dev Rev 74 — Local Maya profile follow-up
 
 - Preserve DSpark and `MAYA_DS4_SLOT_KEEP=1` in the local 1214 profile for its next launch. The current running engine was left unchanged, so DSpark startup remains unverified.

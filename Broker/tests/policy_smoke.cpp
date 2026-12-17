@@ -98,6 +98,9 @@ int main() {
     const Json profileWithoutEnvironment = BrokerProfileWithSlotRetention(Json{{"name", "selected"}});
     Require(profileWithoutEnvironment["env"]["MAYA_DS4_SLOT_KEEP"] == "1",
             "The Broker profile did not create its own env section when absent.");
+    const Json nullEnvironment = BrokerProfileWithSlotRetention(Json{{"env", nullptr}});
+    Require(nullEnvironment["env"]["MAYA_DS4_SLOT_KEEP"] == "1",
+            "The Broker did not accept a null environment from a Maya profile.");
     bool malformedEnvironmentRejected = false;
     try { (void)BrokerProfileWithSlotRetention(Json{{"env", "invalid"}}); }
     catch (const std::runtime_error&) { malformedEnvironmentRejected = true; }

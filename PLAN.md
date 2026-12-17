@@ -1,5 +1,9 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 75 — Broker profile compatibility — 2026-12-17
+
+- [x] Accept null optional environment and MCP settings in Broker profiles. All 19 offline Broker checks and 14 native regression groups passed; signed Manager, Worker and Broker were installed and the single Manager window verified.
+
 ## v0.0.8-dev Rev 74 — Maya update and profile follow-up — 2026-12-17
 
 - [x] Correct the managed update's Windows process-stop race and update Maya through Win-Manager to v1.2.21. Verify the 1214 model, vision, 262,144-token context and idle health.

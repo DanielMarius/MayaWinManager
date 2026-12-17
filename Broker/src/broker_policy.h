@@ -40,7 +40,7 @@ template <typename Profile>
 Profile BrokerProfileWithSlotRetention(Profile profile) {
     if (!profile.is_object())
         throw std::runtime_error("The selected Maya profile must be an object for Broker mode.");
-    if (profile.contains("env") && !profile["env"].is_object())
+    if (profile.contains("env") && !profile["env"].is_null() && !profile["env"].is_object())
         throw std::runtime_error("The selected Maya profile env must be an object for Broker mode.");
     profile["env"]["MAYA_DS4_SLOT_KEEP"] = "1";
     return profile;
