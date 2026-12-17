@@ -1,5 +1,9 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 73 — Gallery preview
+
+- Fix gallery image sizing and clipping on narrow windows and while scrolling.
+
 ### v0.0.8-dev Rev 72 — Saved chat tool order
 
 - Render saved tool summaries at their recorded positions before the final answer, matching the live transcript.

@@ -15795,14 +15795,9 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 const bool twoRows = actionsW < 660;
                 DrawResponsiveNeonPanel(dc, {contentX, panelY, contentX + listW + 16, bodyY + bodyH - 4}, C_CARD_EDGE, 16);
                 DrawResponsiveNeonPanel(dc, {contentX + listW + 20, panelY, contentX + bodyW, bodyY + bodyH - 4}, C_CYAN, 16);
-                int previewBottom = bodyY + bodyH - (twoRows ? 88 : 54);
-                RECT refreshRect{};
-                if (g_brokerGalleryRefresh && GetWindowRect(g_brokerGalleryRefresh, &refreshRect))
-                {
-                    POINT refreshTop{refreshRect.left, refreshRect.top};
-                    MapWindowPoints(HWND_DESKTOP, g_hwnd, &refreshTop, 1);
-                    previewBottom = std::min(previewBottom, static_cast<int>(refreshTop.y) - 12);
-                }
+                // Layout and painting use the same unscrolled design coordinates.
+                // The first action is 38px from the bottom, or one row higher on narrow windows.
+                const int previewBottom = bodyY + bodyH - 38 - (twoRows ? 40 : 0) - 12;
                 RECT preview = NativeResponsivePaintRect({contentX + listW + 34, panelY + 104,
                              contentX + bodyW - 14, std::max(panelY + 105, previewBottom)});
                 SetBkMode(dc, TRANSPARENT);
@@ -15813,16 +15808,21 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     const int ph = std::max(1, static_cast<int>(preview.bottom - preview.top));
                     const double scale = std::min((double)pw / iw, (double)ph / ih);
                     const int dw = std::max(1, (int)(iw * scale)), dh = std::max(1, (int)(ih * scale));
-                    const int graphicsOffsetX = buffer && dc == buffer ? dirty.left : 0;
-                    const int graphicsOffsetY = buffer && dc == buffer ? dirty.top : 0;
-                    const int graphicsLeft = preview.left - graphicsOffsetX;
-                    const int graphicsTop = preview.top - graphicsOffsetY;
-                    Graphics graphics(dc);
-                    graphics.SetPageUnit(UnitPixel);
-                    graphics.SetClip(Rect(graphicsLeft, graphicsTop, pw, ph), CombineModeReplace);
-                    graphics.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-                    graphics.DrawImage(g_brokerPreviewImage.get(), graphicsLeft + (pw - dw) / 2,
-                                        graphicsTop + (ph - dh) / 2, dw, dh);
+                    // The paint DC already carries the buffer origin and page scroll.
+                    // GDI+ uses that origin too. Clip in the same logical coordinates
+                    // so the preview cannot paint over the pinned header.
+                    const int viewportTop = NativePageScrollViewportTopForScale(true, g_lastLayoutScalePermille);
+                    const auto visible = NativePageClipChild(static_cast<int>(preview.top), static_cast<int>(preview.bottom),
+                        viewportTop + g_otherPageScrollY, static_cast<int>(r.bottom) + g_otherPageScrollY);
+                    if (visible.visible)
+                    {
+                        Graphics graphics(dc);
+                        graphics.SetPageUnit(UnitPixel);
+                        graphics.SetClip(Rect(preview.left, visible.top, pw, visible.bottom - visible.top), CombineModeReplace);
+                        graphics.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+                        graphics.DrawImage(g_brokerPreviewImage.get(), preview.left + (pw - dw) / 2,
+                                            preview.top + (ph - dh) / 2, dw, dh);
+                    }
                 }
                 else
                 {

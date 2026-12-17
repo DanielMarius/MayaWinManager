@@ -704,7 +704,7 @@ int main()
     assert(NativeManagerTitle(L"1.1.50", false, 0) == L"Strata Engine | Maya 1.1.50 | Vision OFF | Context unavailable");
     assert(NativeManagerTitle(L"1.2.18", true, 262144, L"0.0.8", L"dev",
                               NativeManagerBuildRevision) ==
-           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8-dev Rev 72 | Vision ON | 262K Context");
+           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8-dev Rev 73 | Vision ON | 262K Context");
     assert((NativeChatRecentOrder({10, 30, 20, 30}) == std::vector<int>{1, 3, 2, 0}));
     assert((NativeChatRecentOrder({}) == std::vector<int>{}));
     const DWORD wrappedCodeStyle = MayaCodeViewerEditStyle(true);
@@ -2218,6 +2218,10 @@ int main()
     assert(!NativePageClipChildRegion(40, NativePageHeaderBottom, NativePageHeaderBottom, 500).visible);
     assert(NativePageScrolledY(160, 80, true) == 160); // fixed header chrome never scrolls
     assert(NativePageScrolledY(160, 80, false) == 80);
+    // Gallery paint clips in logical coordinates after the page scroll is applied.
+    const auto galleryClip = NativePageClipChild(300, 600, NativePageHeaderBottom + 200, 500 + 200);
+    assert(galleryClip.visible && galleryClip.top == 336 && galleryClip.bottom == 600);
+    assert(!NativePageClipChild(150, 300, NativePageHeaderBottom + 200, 500 + 200).visible);
     long thoughtLinkStart = 18, thoughtLinkEnd = 32;
     ShiftThoughtRangeAfterInsert(thoughtLinkStart, thoughtLinkEnd, 18, 4);
     assert(thoughtLinkStart == 22 && thoughtLinkEnd == 36);

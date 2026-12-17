@@ -1,5 +1,10 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 73 — Gallery preview — 2026-12-17
+
+- [x] Correct gallery preview geometry and clipping using the same coordinates as the page layout.
+- [x] Verify the signed Rev 73 build, all 14 native regression groups, and the full gallery image while scrolling. Maya remained online.
+
 ## v0.0.8-dev Rev 72 — Saved chat tool order — 2026-12-17
 
 - [x] Correct saved transcript ordering so the final answer follows its tool calls.
