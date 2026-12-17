@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 69 — Completed transcript rendering
+
+- Repaint the transcript once after final Markdown formatting to clear stale pixels from the streamed answer.
+- Verify the signed build with a fresh image response and confirm that the image preview and answer render once.
+
 ### v0.0.8-dev Rev 68 — Managed update recovery
 
 - Restore Maya after a partial shutdown failure when no verified Maya processes or occupied port remain. Avoid starting a second instance when ownership or port status is uncertain.

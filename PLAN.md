@@ -1,5 +1,10 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 69 — Final transcript repaint — 2026-12-17
+
+- [x] Reproduce a live image response leaving stale partial text on screen. Saved history and accessibility text contain one answer.
+- [x] Verify the signed build with a fresh live image response. The final transcript displayed one answer and one image preview without stale pixels.
+
 ## v0.0.8-dev Rev 68 — Managed update and live Agent verification — 2026-12-17
 
 - [x] Update Maya through Win-Manager to v1.2.21 and verify the loaded 1214 model, vision, 262,144-token context and idle API.

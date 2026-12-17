@@ -5581,6 +5581,9 @@ bool FinalizeLiveAssistantTranscript(const Chat &chat, size_t messageIndex)
     UpdateChatActionButtons();
     UpdateContextMeterVisibility();
     UpdateJumpLatest();
+    // Rich Edit can retain pixels from the plain streamed tail when Markdown replaces it.
+    // Repaint once after final formatting so the completed transcript is clean.
+    RedrawWindow(g_transcript, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
     return true;
 }
 void StartLiveAnswerTail(const Chat &chat)
