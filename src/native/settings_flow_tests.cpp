@@ -704,7 +704,7 @@ int main()
     assert(NativeManagerTitle(L"1.1.50", false, 0) == L"Strata Engine | Maya 1.1.50 | Vision OFF | Context unavailable");
     assert(NativeManagerTitle(L"1.2.18", true, 262144, L"0.0.8", L"dev",
                               NativeManagerBuildRevision) ==
-           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8-dev Rev 71 | Vision ON | 262K Context");
+           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8-dev Rev 72 | Vision ON | 262K Context");
     assert((NativeChatRecentOrder({10, 30, 20, 30}) == std::vector<int>{1, 3, 2, 0}));
     assert((NativeChatRecentOrder({}) == std::vector<int>{}));
     const DWORD wrappedCodeStyle = MayaCodeViewerEditStyle(true);
@@ -1832,6 +1832,12 @@ int main()
     assert(ChatMarkdownStreamCut(streamedMarkdown + L"\n```cpp\ncode\n\nmore", 0) == 0);
     assert(ChatMarkdownStreamCut(streamedMarkdown + L"\n\nnext", 6000) == 6000);
     assert(ChatUtf8PrefixCodeUnits(u8"A😀B", 5) == 3);
+    assert(ChatToolTextPosition(u8"A😀B", Json{{"at", 5}}, 0) == 3);
+    assert(ChatToolTextPosition(u8"A😀B", Json{{"at", 3}}, 0) == 1);
+    assert(ChatToolTextPosition(u8"A😀B", Json{{"at", 1}}, 3) == 3);
+    assert(ChatToolTextPosition(u8"A😀B", Json{{"at", 999}}, 0) == 4);
+    assert(ChatToolTextPosition("abc", Json{{"at", nullptr}}, 0) == 0);
+    assert(ChatToolTextPosition("abc", Json{{"at", -1}}, 0) == 0);
     assert(MayaCodeExtension(L"python", L"print(1)") == L"py");
     assert(MayaCodeExtension(L" python 3.11", L"print(1)") == L"py");
     assert(MayaCodeExtension(L"\uFEFFpython\u00A0version", L"print(1)") == L"py");

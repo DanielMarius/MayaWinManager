@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 72 — Saved chat tool order
+
+- Render saved tool summaries at their recorded positions before the final answer, matching the live transcript.
+- Handle incomplete UTF-8 offsets in saved tool records without breaking the chat view.
+
 ### v0.0.8-dev Rev 71 — Broker startup trust
 
 - Reject an untrusted media runtime before Broker takes over Maya. Report the runtime as ready only when its local signature verifies.

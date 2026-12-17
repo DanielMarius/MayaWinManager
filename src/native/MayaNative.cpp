@@ -5411,31 +5411,29 @@ void AppendToolSummary(const Chat &chat, size_t messageIndex, size_t toolIndex, 
     const auto end = RichTextLength(g_transcript);
     g_toolLinks.push_back({CHARRANGE{start, end}, key});
 }
-void AppendLiveAnswerText(const Chat &chat, size_t messageIndex, const std::wstring &text,
-                          size_t begin, size_t end, int initialSpaceBeforeTwips = 0)
+void AppendAnswerWithTools(const Chat &chat, size_t messageIndex, const Message &message)
 {
-    size_t pos = begin;
-    int nextSpaceBeforeTwips = initialSpaceBeforeTwips;
-    if (g_answer.tools.is_array())
-        for (size_t i = 0; i < g_answer.tools.size(); ++i)
+    const auto text = W(message.text);
+    size_t pos = 0;
+    int spacing = 0;
+    if (message.tools.is_array())
+        for (size_t i = 0; i < message.tools.size(); ++i)
         {
-            const auto &tool = g_answer.tools[i];
+            const auto &tool = message.tools[i];
             if (!tool.is_object()) continue;
-            const size_t at = std::clamp(ChatUtf8PrefixCodeUnits(g_answer.text, tool.value("at", size_t(0))),
-                                         pos, text.size());
-            if (at < begin || at > end) continue;
+            const size_t at = ChatToolTextPosition(message.text, tool, pos);
             if (at > pos)
             {
-                RichAppendMarkdown(g_transcript, text.substr(pos, at - pos), C_TEXT, nextSpaceBeforeTwips);
-                nextSpaceBeforeTwips = 0;
+                RichAppendMarkdown(g_transcript, text.substr(pos, at - pos), C_TEXT, spacing);
+                spacing = 0;
             }
             AppendToolSummary(chat, messageIndex, i, tool);
-            nextSpaceBeforeTwips = 180;
+            spacing = 180;
             pos = at;
         }
-    if (end > pos) RichAppendMarkdown(g_transcript, text.substr(pos, end - pos), C_TEXT, nextSpaceBeforeTwips);
-    if (g_answer.toolLimit > 0)
-        RichAppend(g_transcript, L"[Tool calls stopped at the limit of " + std::to_wstring(g_answer.toolLimit) +
+    if (text.size() > pos) RichAppendMarkdown(g_transcript, text.substr(pos), C_TEXT, spacing);
+    if (message.toolLimit > 0)
+        RichAppend(g_transcript, L"[Tool calls stopped at the limit of " + std::to_wstring(message.toolLimit) +
                                   L" rounds]\r\n", C_MUTED);
 }
 size_t LiveUtf8VisiblePrefixEnd(const std::string &text, size_t begin) noexcept
@@ -5523,14 +5521,15 @@ void RefreshLiveAnswer(const Chat &chat)
         g_liveAnswer.tailToolLinks = g_toolLinks.size();
         g_liveAnswer.tailMarkdownLinks = g_markdownLinks.size();
         g_liveAnswer.tailCodeBlocks = g_codeBlocks.size();
-            AppendLiveAnswerText(chat, messageIndex, text, g_liveAnswer.frozenUntil, text.size(),
-                                 g_liveAnswer.frozenUntil ? 180 : 0);
+        if (text.size() > g_liveAnswer.frozenUntil)
+            RichAppendMarkdown(g_transcript, text.substr(g_liveAnswer.frozenUntil), C_TEXT,
+                               g_liveAnswer.frozenUntil ? 180 : 0);
     }
     else
     {
         g_liveAnswer.frozenUntil = 0;
         g_liveAnswer.tailStart = g_liveAnswer.start;
-        AppendLiveAnswerText(chat, messageIndex, text, 0, text.size());
+        AppendAnswerWithTools(chat, messageIndex, g_answer);
     }
 
     g_liveAnswer.renderedBytes = g_answer.text.size();
@@ -5778,18 +5777,14 @@ void RenderChat(bool forceFollowBottom)
         if (!m.reasoning.empty()) AppendThoughtSummary(chat, i, m);
         if (!m.error.empty())
             RichAppend(g_transcript, W(m.error) + L"\r\n", C_RED_TEXT);
+        else if (m.role == "assistant" && ((m.tools.is_array() && !m.tools.empty()) || m.toolLimit > 0))
+        {
+            AppendAnswerWithTools(chat, i, m);
+            if (!m.text.empty() && m.text.back() != '\n' && m.text.back() != '\r')
+                RichAppend(g_transcript, L"\r\n", C_TEXT);
+        }
         else if (!m.text.empty())
             RichAppendMarkdown(g_transcript, W(m.text) + L"\r\n", m.role == "user" ? C_SOFT : C_TEXT);
-        if (m.error.empty() && m.tools.is_array())
-            for (size_t toolIndex = 0; toolIndex < m.tools.size(); ++toolIndex)
-            {
-                const auto &tool = m.tools[toolIndex];
-                if (tool.is_object())
-                    AppendToolSummary(chat, i, toolIndex, tool);
-            }
-        if (m.error.empty() && m.toolLimit > 0)
-            RichAppend(g_transcript, L"[Tool calls stopped at the limit of " + std::to_wstring(m.toolLimit) +
-                                          L" rounds]\r\n", C_MUTED);
         if (m.stopped)
             RichAppend(g_transcript, L"Stopped\r\n", C_MUTED);
         for (const auto &file : m.files)

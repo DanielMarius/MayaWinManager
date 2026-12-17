@@ -1,5 +1,10 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 72 — Saved chat tool order — 2026-12-17
+
+- [x] Correct saved transcript ordering so the final answer follows its tool calls.
+- [x] Verify the signed build and saved live research transcript visually. Tool summaries precede the final answer and the Manager remains open.
+
 ## v0.0.8-dev Rev 71 — Broker startup trust — 2026-12-17
 
 - [x] Verify a live Manager chat invoked two web searches and two fetches and returned both cited sources.

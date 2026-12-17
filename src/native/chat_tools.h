@@ -194,6 +194,22 @@ inline size_t ChatUtf8PrefixCodeUnits(const std::string &text, size_t byteOffset
     return Wide(text.substr(0, std::min(byteOffset, text.size()))).size();
 }
 
+inline size_t ChatToolTextPosition(const std::string &text, const Json &tool, size_t previous)
+{
+    size_t offset = 0;
+    if (tool.is_object() && tool.contains("at"))
+    {
+        const auto &at = tool["at"];
+        if (at.is_number_unsigned()) offset = at.get<size_t>();
+        else if (at.is_number_integer() && at.get<int64_t>() >= 0) offset = static_cast<size_t>(at.get<int64_t>());
+    }
+    offset = std::min(offset, text.size());
+    // Saved offsets are bytes. A damaged or older record can point inside a UTF-8 character.
+    while (offset && offset < text.size() && (static_cast<unsigned char>(text[offset]) & 0xC0) == 0x80)
+        --offset;
+    return std::max(previous, ChatUtf8PrefixCodeUnits(text, offset));
+}
+
 inline bool NativeChatCancelReady(bool requested, bool sent, bool hasJobId) noexcept
 {
     return requested && !sent && hasJobId;
