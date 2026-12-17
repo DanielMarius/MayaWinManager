@@ -1,4 +1,5 @@
 #include "runtime.h"
+#include "native/http.h"
 #include <wbemidl.h>
 #include <wrl/client.h>
 #include <shellapi.h>
@@ -114,6 +115,23 @@ bool PortBusy(unsigned short port) {
         if (static_cast<unsigned short>(((p&255)<<8)|((p>>8)&255))==port) return true;
     }
     return false;
+}
+bool PortOwnedByServer(unsigned short port, const std::vector<Process>& owned) {
+    DWORD size=0; GetExtendedTcpTable(nullptr,&size,FALSE,AF_INET,TCP_TABLE_OWNER_PID_LISTENER,0);
+    std::vector<BYTE> bytes(size);
+    if(GetExtendedTcpTable(bytes.data(),&size,FALSE,AF_INET,TCP_TABLE_OWNER_PID_LISTENER,0)!=NO_ERROR)
+        throw std::runtime_error("Cannot verify Maya's listening process; nothing was stopped.");
+    auto table=reinterpret_cast<MIB_TCPTABLE_OWNER_PID*>(bytes.data());
+    bool found=false;
+    for(DWORD i=0;i<table->dwNumEntries;++i) {
+        const auto& row=table->table[i]; const DWORD p=row.dwLocalPort;
+        if(static_cast<unsigned short>(((p&255)<<8)|((p>>8)&255))!=port) continue;
+        if(!std::any_of(owned.begin(),owned.end(),[&](const Process& process) {
+            return process.server && process.id==row.dwOwningPid;
+        })) throw std::runtime_error("Maya's port has an unverified listener; nothing was stopped.");
+        found=true;
+    }
+    return found;
 }
 struct Held {
     HANDLE handle{}; Process process;
@@ -315,6 +333,24 @@ std::wstring MayaRuntime::Stop() {
         CloseHandle(parentPipe); parentPipe=INVALID_HANDLE_VALUE;
         if(WaitForMultipleObjects(static_cast<DWORD>(wait.size()),wait.data(),TRUE,150000)==WAIT_OBJECT_0)
             return L"Maya stopped gracefully.";
+    } else if(PortOwnedByServer(port,owned)) {
+        // Terminating the supervisor first can kill the engine while it writes its KV slots.
+        Configuration config(root,configPath,true,privateRuntimeDirectory);
+        config.host=host; config.port=port;
+        MayaHttp api(config);
+        const auto health=api.Get(L"/health",5000);
+        const auto status=api.Get(L"/status",5000);
+        if(MayaRuntimeUnloadNeeded(health,status,Utf8(config.model))) {
+            const Json body=Json::object();
+            const auto reply=api.Request(L"POST",L"/models/unload",&body,15*60*1000);
+            const auto result=Json::parse(reply.body,nullptr,false);
+            if(reply.status!=200 || !result.is_object() || !result.contains("status") ||
+               !result["status"].is_object() || result["status"].value("value",std::string())!="unloaded")
+                throw std::runtime_error("Maya did not confirm a graceful unload; it was left running.");
+            const auto after=api.Get(L"/health",5000);
+            if(!after.contains("unloaded") || !after["unloaded"].is_boolean() || !after["unloaded"].get<bool>())
+                throw std::runtime_error("Maya's unloaded state could not be verified; it was left running.");
+        }
     }
     // Windows venv launchers and job objects can stop several processes together.
     // Stop the deepest server first, and wait for each handle to signal before continuing.

@@ -13,6 +13,18 @@ struct Process {
     bool server{};
 };
 
+inline bool MayaRuntimeUnloadNeeded(const Json &health, const Json &status, const std::string &model)
+{
+    if (!health.is_object() || !health.contains("model") || !health["model"].is_string() ||
+        health["model"].get<std::string>() != model || !health.contains("unloaded") || !health["unloaded"].is_boolean() ||
+        !status.is_object() || !status.contains("busy") || !status["busy"].is_boolean() ||
+        !status.contains("queued") || !status["queued"].is_number_integer())
+        throw std::runtime_error("Maya's identity or request status could not be verified; nothing was stopped.");
+    if (status["busy"].get<bool>() || status["queued"].get<int64_t>() != 0)
+        throw std::runtime_error("Maya is busy or has queued work; nothing was stopped. Retry when idle.");
+    return !health["unloaded"].get<bool>();
+}
+
 inline bool MayaProcessRunsScript(const std::wstring &command, const std::filesystem::path &script,
                                  const std::filesystem::path *config = nullptr)
 {

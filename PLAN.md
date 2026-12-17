@@ -1,5 +1,11 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 80 — Graceful stop — 2026-12-17
+
+- [x] Restore the original ablation default after the live context test. DeepSeek skips saving ablated slots.
+- [x] Request and verify model unload before stopping the verified Maya server. Refuse busy or unverified endpoints and cover the decision with native fixtures.
+- [x] Build, test and deploy the locally signed Manager. All 14 native regression groups passed. A Manager-controlled restart wrote two slots, and a non-ablated follow-up reused 5,336 tokens from disk. Restore ablation and verify idle health.
+
 ## v0.0.8-dev Rev 79 — Image handoff and web tools — 2026-12-17
 
 - [x] Add native image search previews with attribution, persistent attachments and Broker artifact handoff to vision-capable chats. Remove stale Win-Control worker references.

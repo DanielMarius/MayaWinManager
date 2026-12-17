@@ -1,5 +1,11 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 80 — Graceful Maya stop
+
+- Ask the verified Maya server to unload its model before stopping it, allowing non-ablated context slots to finish writing. Refuse to stop a busy or unverified server.
+- Verify a Manager-controlled restart on Windows. The engine wrote two slots and reused 5,336 tokens from disk on the next non-ablated turn. Restore the original ablation default after the test. All 14 native regression groups passed.
+- DeepSeek deliberately does not save ablated conversation slots. The chat transcript remains available for replay.
+
 ### v0.0.8-dev Rev 79 — Image chat and Windows tools
 
 - Display image search results and Broker artifacts in chat, preserve attribution and support images in subsequent vision requests. Enable Broker MCP tools in Chat defaults to use them.

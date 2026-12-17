@@ -123,5 +123,19 @@ int main(int argc, char **argv)
     assert(!MayaRuntimeProcessIdentityMatches(expected, true, 100, L"C:\\Other\\python.exe"));
     assert(!MayaRuntimeProcessIdentityMatches(expected, false, 100, nullptr));
 
+    const Json health={{"model","fixture"},{"unloaded",false}};
+    const Json idle={{"busy",false},{"queued",0}};
+    assert(MayaRuntimeUnloadNeeded(health,idle,"fixture"));
+    assert(!MayaRuntimeUnloadNeeded(Json{{"model","fixture"},{"unloaded",true}},idle,"fixture"));
+    const auto rejectedUnload=[](const Json& h,const Json& s,const std::string& model) {
+        try { MayaRuntimeUnloadNeeded(h,s,model); return false; }
+        catch(const std::runtime_error&) { return true; }
+    };
+    assert(rejectedUnload(health,idle,"other"));
+    assert(rejectedUnload(health,Json{{"busy",true},{"queued",0}},"fixture"));
+    assert(rejectedUnload(health,Json{{"busy",false},{"queued",1}},"fixture"));
+    assert(rejectedUnload(health,Json{{"busy",nullptr},{"queued",0}},"fixture"));
+    assert(rejectedUnload(Json{{"model","fixture"},{"unloaded",nullptr}},idle,"fixture"));
+
     std::cout << "Runtime ownership and identity guard fixtures passed\n";
 }
