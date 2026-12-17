@@ -22,7 +22,6 @@ if (Test-Path -LiteralPath $fixtureRoot) { throw "Fixture path already exists: $
 New-Item -ItemType Directory -Path $fixtureRoot | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $fixtureRoot '.venv\Scripts') -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $MayaRoot '.venv\Scripts\python.exe') -Destination (Join-Path $fixtureRoot '.venv\Scripts\python.exe')
-New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'win-control') | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $fixtureRoot 'serve') | Out-Null
 
 $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -37,25 +36,6 @@ $serverPath = Join-Path $fixtureRoot 'serve\server.py'
 $profile = @{ host = '127.0.0.1'; port = $port; model_name = 'manager-lifecycle-fixture'; api_key = '' } | ConvertTo-Json -Compress
 [IO.File]::WriteAllText($profilePath, $profile, [Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $fixtureRoot 'VERSION'), 'fixture' + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
-
-$vbs = @'
-Option Explicit
-Dim sh, root, host, port, profile, q, command
-If WScript.Arguments.Count <> 4 Then WScript.Quit 2
-root = WScript.Arguments(0)
-host = WScript.Arguments(1)
-port = WScript.Arguments(2)
-profile = WScript.Arguments(3)
-q = Chr(34)
-Set sh = CreateObject("WScript.Shell")
-sh.CurrentDirectory = root
-command = q & "__PYTHON__" & q & " -u " & q & root & "\maya.py" & q
-command = command & " --config " & q & root & "\" & profile & q
-command = command & " --host " & q & host & q & " --port " & port
-sh.Run command, 0, False
-'@
-$vbs = $vbs.Replace('__PYTHON__', $python)
-[IO.File]::WriteAllText((Join-Path $fixtureRoot 'win-control\LaunchHidden.vbs'), $vbs, [Text.UTF8Encoding]::new($false))
 
 $supervisor = @'
 import argparse

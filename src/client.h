@@ -23,7 +23,7 @@ inline Json RunWorker(const std::filesystem::path& executable,const std::filesys
         if(inputRead) startup.hStdInput=inputRead;
         std::wstring command=L"\""+executable.wstring()+L"\" "+action+L" \""+root.wstring()+L"\" \""+(profile.is_absolute()?profile:root/profile).wstring()+L"\"";
         if(!CreateProcessW(executable.c_str(),command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,
-            executable.parent_path().c_str(),&startup,&process)) throw std::runtime_error("MayaControlWorker.exe could not start.");
+            executable.parent_path().c_str(),&startup,&process)) throw std::runtime_error("MayaManagerWorker.exe could not start.");
         CloseHandle(write); write=nullptr;
         if(inputRead){CloseHandle(inputRead);inputRead=nullptr;}
         if(inputWrite){size_t offset=0;while(offset<input.size()){DWORD sent=0;const DWORD chunk=static_cast<DWORD>(std::min<size_t>(input.size()-offset,32768));if(!WriteFile(inputWrite,input.data()+offset,chunk,&sent,nullptr)||!sent)throw std::runtime_error("Could not send the secure worker input.");offset+=sent;}CloseHandle(inputWrite);inputWrite=nullptr;}

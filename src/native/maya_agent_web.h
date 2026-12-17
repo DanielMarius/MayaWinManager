@@ -2063,6 +2063,21 @@ inline bool MayaAgentWebToolArgumentsValid(const std::string &name, const Json &
             }
         }
     }
+    else if (name == "image_search")
+    {
+        if (!arguments.contains("query") || !arguments["query"].is_string() ||
+            arguments.size() > 2 || (arguments.size() == 2 && !arguments.contains("count")))
+            return fail("image_search requires a query and accepts only an optional count.");
+        const auto &query = arguments["query"].get_ref<const std::string &>();
+        if (query.size() < 2 || query.size() > 256 || query.find('\0') != std::string::npos)
+            return fail("image_search query must be 2–256 bytes.");
+        if (arguments.contains("count"))
+        {
+            const auto &count = arguments["count"];
+            if (!count.is_number_integer() || count < 1 || count > 4)
+                return fail("image_search count must be between 1 and 4.");
+        }
+    }
     else if (name == "web_fetch" || name == "browser_open")
     {
         if (arguments.size() != 1 || !arguments.contains("url") || !arguments["url"].is_string())

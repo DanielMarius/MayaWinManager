@@ -127,6 +127,8 @@ inline bool ApplyMayaAgentToolResult(Json &tools, const Json &event)
     (*it)["chars"] = event.value("chars", static_cast<int64_t>(event["result"].get_ref<const std::string &>().size()));
     (*it)["ms"] = event.value("ms", int64_t(0));
     (*it)["round"] = event.value("round", 0);
+    if (event.contains("image_files") && event["image_files"].is_array())
+        (*it)["image_files"] = event["image_files"];
     return true;
 }
 
@@ -457,6 +459,7 @@ inline const wchar_t *McpMayaAgentToolStatus(const Json &tool)
 
 inline std::wstring MayaAgentToolDisplayName(const std::string &name)
 {
+    if (name == "image_search") return L"Image search";
     if (name == "web_search") return L"Web search";
     if (name == "web_fetch") return L"Open web page";
     if (name == "browser_open" || name == "browser_navigate") return L"Browser · navigate";

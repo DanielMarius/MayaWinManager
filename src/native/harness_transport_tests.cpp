@@ -5,6 +5,34 @@
 #include <functional>
 #include <iostream>
 #include <stdexcept>
+#include <system_error>
+
+// Each fixture file is new. Windows security scanning can briefly hold a
+// just-created directory or file, so retry transient sharing/access failures.
+static void WriteFixtureFile(const std::filesystem::path &path, const std::string &contents)
+{
+    HANDLE file = INVALID_HANDLE_VALUE;
+    DWORD error = ERROR_SUCCESS;
+    for (int attempt = 0; attempt < 8; ++attempt)
+    {
+        file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) break;
+        error = GetLastError();
+        if (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED) break;
+        Sleep(50 * (attempt + 1));
+    }
+    if (file == INVALID_HANDLE_VALUE)
+        throw std::runtime_error("Could not create fixture file " + path.u8string() + ": " +
+                                 std::system_category().message(error));
+    DWORD written = 0;
+    const bool ok = WriteFile(file, contents.data(), static_cast<DWORD>(contents.size()), &written, nullptr) &&
+                    written == contents.size();
+    error = ok ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(file);
+    if (!ok) throw std::runtime_error("Could not write fixture file " + path.u8string() + ": " +
+                                      std::system_category().message(error));
+}
 
 static void Expect(bool condition, const char *message)
 {
@@ -27,12 +55,8 @@ static void WriteRuntimeLayout(const std::filesystem::path &root)
     Expect(!ec, "could not create fixture Node runtime directory");
     std::filesystem::create_directories(cli.parent_path(), ec);
     Expect(!ec, "could not create fixture Harness CLI directory");
-    std::ofstream nodeFile(node, std::ios::binary);
-    nodeFile << "layout-only fixture";
-    Expect(static_cast<bool>(nodeFile), "could not create fixture Node runtime file");
-    std::ofstream cliFile(cli, std::ios::binary);
-    cliFile << "layout-only fixture";
-    Expect(static_cast<bool>(cliFile), "could not create fixture Harness CLI file");
+    WriteFixtureFile(node, "layout-only fixture");
+    WriteFixtureFile(cli, "layout-only fixture");
 }
 
 static void WritePinnedRuntimeMetadata(const std::filesystem::path &root)
@@ -41,9 +65,7 @@ static void WritePinnedRuntimeMetadata(const std::filesystem::path &root)
     std::error_code ec;
     std::filesystem::create_directories(pluginPath.parent_path(), ec);
     Expect(!ec, "could not create fixture web-search plugin directory");
-    std::ofstream plugin(pluginPath, std::ios::binary);
-    plugin << Json{{"version", HarnessPinnedWebSearchPluginVersion}}.dump();
-    Expect(static_cast<bool>(plugin), "could not create fixture web-search manifest");
+    WriteFixtureFile(pluginPath, Json{{"version", HarnessPinnedWebSearchPluginVersion}}.dump());
     Json manifest = {
         {"schema", 1},
         {"nodeVersion", HarnessPinnedNodeVersion},
@@ -55,20 +77,18 @@ static void WritePinnedRuntimeMetadata(const std::filesystem::path &root)
         {"harnessPackageLockSha256", HarnessPinnedPackageLockSha256},
         {"installScripts", "disabled"}
     };
-    std::ofstream metadata(root / L"runtime-manifest.json", std::ios::binary);
-    metadata << manifest.dump();
-    Expect(static_cast<bool>(metadata), "could not create fixture runtime manifest");
+    WriteFixtureFile(root / L"runtime-manifest.json", manifest.dump());
 }
 
 static void VerifyRuntimeLayoutSelection()
 {
     namespace fs = std::filesystem;
     const auto fixtureRoot = fs::temp_directory_path() /
-        (L"MayaWinManager-Harness-layout-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+        (L"mwm-harness-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
          std::to_wstring(GetTickCount64()));
     std::error_code ec;
-    fs::create_directories(fixtureRoot, ec);
-    Expect(!ec, "could not create isolated Harness layout fixture root");
+    const bool created = fs::create_directory(fixtureRoot, ec);
+    Expect(created && !ec, "could not create a new isolated Harness layout fixture root");
 
     const auto installedMaya = fixtureRoot / L"installed" / L"Maya";
     const auto installedManager = installedMaya / L"MayaWinManager";

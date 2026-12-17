@@ -355,10 +355,11 @@ int main(int argc, char **argv)
     assert(brokerCalls.Add({0, "call-broker-1", "mcp__maya_broker__media_catalog", "{}"}));
     assert(brokerCalls.Valid(&agentCallFailure) && agentCallFailure.empty());
     const auto webSchemas = MayaAgentWebToolSchemas();
-    assert(webSchemas.size() == 4 && webSchemas[0]["function"]["name"] == "web_search" &&
+    assert(webSchemas.size() == 5 && webSchemas[0]["function"]["name"] == "web_search" &&
            webSchemas[1]["function"]["name"] == "weather_forecast" &&
            webSchemas[2]["function"]["name"] == "web_fetch" &&
            webSchemas[3]["function"]["name"] == "browser_open" &&
+           webSchemas[4]["function"]["name"] == "image_search" &&
            webSchemas[0]["function"]["parameters"]["additionalProperties"] == false);
     maya_agent_skills::Skill parsedSkill;
     std::string skillFailure;
@@ -406,7 +407,7 @@ int main(int argc, char **argv)
     assert(registeredMcpWeb && registeredMcpWeb->kind == maya_agent_catalog::Kind::externalMcp &&
            registeredMcpWeb->server == "drakula" && registeredMcpWeb->remoteName == "web_search" &&
            registeredMcpWeb->apiSchema["function"]["parameters"]["required"][0] == "query");
-    assert(agentCatalog.Size() == 10 && agentCatalog.ApiSchemas().size() == agentCatalog.Size());
+    assert(agentCatalog.Size() == 11 && agentCatalog.ApiSchemas().size() == agentCatalog.Size());
     assert(!agentCatalog.AddMcp("Drakula", mcpWebTool, &catalogFailure) &&
            catalogFailure.find("already registered") != std::string::npos);
     auto invalidMcpTool = mcpWebTool;

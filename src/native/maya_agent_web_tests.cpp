@@ -3,6 +3,7 @@
 #include "maya_agent.h"
 #include "maya_agent_search.h"
 #include "maya_agent_web.h"
+#include "maya_agent_images.h"
 #include "maya_agent_webview.h"
 #include <atomic>
 #include <cassert>
@@ -270,10 +271,24 @@ int main(int argc, char **argv)
     {
         assert(std::string(error.what()).find("duckduckgo: CAPTCHA") != std::string::npos);
     }
-    assert(MayaAgentWebToolSchemas(false).size() == 4);
+    assert(MayaAgentWebToolSchemas(false).size() == 5);
     assert(MayaAgentWebToolSchemas(false)[0]["function"]["name"] == "web_search");
     assert(MayaAgentWebToolSchemas(false)[1]["function"]["name"] == "weather_forecast");
-    assert(MayaAgentWebToolSchemas(true).size() == 4);
+    assert(MayaAgentWebToolSchemas(true).size() == 5);
+    assert(MayaAgentWebToolSchemas(false)[4]["function"]["name"] == "image_search");
+    assert(MayaAgentWebToolArgumentsValid("image_search", Json{{"query", "flowers"}, {"count", 4}}));
+    assert(!MayaAgentWebToolArgumentsValid("image_search", Json{{"query", "flowers"}, {"count", 5}}));
+    assert(!MayaAgentWebToolArgumentsValid("image_search", Json{{"query", "flowers"}, {"count", nullptr}}));
+    assert(MayaAgentRequiredBuiltInToolForPrompt(Json::array({Json{{"role", "user"},
+        {"content", "show me some beautifull flowers images"}}})) == "image_search");
+    assert(MayaAgentRequiredBuiltInToolForPrompt(Json::array({Json{{"role", "user"},
+        {"content", "show me how to describe my attached images"}}})) != "image_search");
+    const Json flowerPrompt = Json::array({Json{{"role", "user"}, {"content", "show me some beautifull flowers images"}}});
+    assert(MayaAgentRequiredBuiltInToolArguments(flowerPrompt, "image_search")["query"] == "flowers");
+    assert(maya_agent_images::ValidId("918ef4b5-ecd5-4531-a16d-bf582ccb87a8"));
+    assert(!maya_agent_images::ValidId("../../outside"));
+    assert(maya_agent_images::ImageExtension(std::string("\xFF\xD8\xFF", 3)) == "jpg");
+    assert(maya_agent_images::ImageExtension("not an image").empty());
     assert(MayaAgentWebToolSchemas(false)[2]["function"]["name"] == "web_fetch");
     assert(MayaAgentWebToolSchemas(false)[3]["function"]["name"] == "browser_open");
     const auto webFetchDescription = MayaAgentWebToolSchemas(false)[2]["function"]["description"].get<std::string>();
@@ -860,6 +875,29 @@ int main(int argc, char **argv)
         {
             std::cerr << "Private browser test failed: " << error.what() << '\n';
             return 9;
+        }
+    }
+
+    if (argc > 1 && std::string(argv[1]) == "--live-images")
+    {
+        std::atomic<HINTERNET> active{nullptr};
+        const std::atomic_bool cancelled{false};
+        try
+        {
+            const auto images = maya_agent_images::Search(argc > 2 ? argv[2] : "beautiful flowers", 4, active, cancelled);
+            if (images.empty()) throw std::runtime_error("Openverse returned no usable image previews.");
+            for (const auto &image : images)
+            {
+                if (image.bytes.empty() || image.extension.empty() || image.source.empty())
+                    throw std::runtime_error("Openverse returned incomplete image metadata.");
+                std::cout << image.title << " | " << image.extension << " | " << image.bytes.size()
+                          << " bytes | " << image.license << " | " << image.source << '\n';
+            }
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "Live image search failed: " << error.what() << '\n';
+            return 10;
         }
     }
 

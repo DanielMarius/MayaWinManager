@@ -28,6 +28,7 @@
 #include "maya_agent.h"
 #include "maya_agent_catalog.h"
 #include "maya_agent_web.h"
+#include "maya_agent_images.h"
 #include "maya_agent_webview.h"
 #include "agent_skills.h"
 #include "agent_workspace.h"
@@ -2374,8 +2375,8 @@ void DrawInlineImagePreviews(HWND h)
     {
     Graphics graphics(dc);
     graphics.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-    const int boxWidth = MulDiv(152, GetDpiForWindow(h), 96);
-    const int boxHeight = MulDiv(92, GetDpiForWindow(h), 96);
+    const int boxWidth = MulDiv(240, GetDpiForWindow(h), 96);
+    const int boxHeight = MulDiv(140, GetDpiForWindow(h), 96);
     const int lineHeight = MulDiv(20, GetDpiForWindow(h), 96);
     std::vector<bool> visible(g_inlineImagePreviews.size(), false);
     size_t cached = 0;
@@ -2411,9 +2412,12 @@ void DrawInlineImagePreviews(HWND h)
         graphics.FillRectangle(&background, box);
         if (image.thumbnail)
         {
-            const int drawX = x + (width - (int)image.thumbnail->GetWidth()) / 2;
-            graphics.DrawImage(image.thumbnail.get(), drawX, y + 4,
-                               (INT)image.thumbnail->GetWidth(), (INT)image.thumbnail->GetHeight());
+            const double scale = std::min(double(width - 8) / image.thumbnail->GetWidth(),
+                                          double(boxHeight - 8) / image.thumbnail->GetHeight());
+            const int drawWidth = std::max(1, int(image.thumbnail->GetWidth() * scale));
+            const int drawHeight = std::max(1, int(image.thumbnail->GetHeight() * scale));
+            graphics.DrawImage(image.thumbnail.get(), x + (width - drawWidth) / 2,
+                               y + (boxHeight - drawHeight) / 2, drawWidth, drawHeight);
         }
         Pen border(Color(255, GetRValue(C_LINE), GetGValue(C_LINE), GetBValue(C_LINE)));
         graphics.DrawRectangle(&border, box);
@@ -2499,7 +2503,7 @@ LRESULT CALLBACK TranscriptSubclassProc(HWND h, UINT message, WPARAM w, LPARAM l
         RECT client{};
         GetClientRect(h, &client);
         const int dpi = GetDpiForWindow(h);
-        const int boxWidth = MulDiv(152, dpi, 96), boxHeight = MulDiv(92, dpi, 96);
+        const int boxWidth = MulDiv(240, dpi, 96), boxHeight = MulDiv(140, dpi, 96);
         const int lineHeight = MulDiv(20, dpi, 96);
         for (const auto &image : g_inlineImagePreviews)
         {
@@ -2999,6 +3003,71 @@ bool StoreChatAttachment(const Chat &chat, const fs::path &source, const std::st
         return false;
     }
     return true;
+}
+
+// Tool images are stored beside the chat's attachments. History contains only
+// generated identifiers and metadata, never an arbitrary path or a base64 blob.
+Json StoreAgentToolImage(const fs::path &chatDir, const std::wstring &chatId,
+                         const std::string &bytes, const Json &metadata)
+{
+    const auto extension = maya_agent_images::ImageExtension(bytes);
+    if (extension.empty() || bytes.size() > maya_agent_mcp::MaxInlineImageBytes)
+        throw std::runtime_error("The tool returned an unsupported or oversized image.");
+    const auto id = NewId();
+    const auto path = MayaStoredAttachmentPath(chatDir, chatId, id, L"image." + W(extension));
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    if (ec) throw std::runtime_error("Could not create the chat image folder.");
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("Could not create the chat image.");
+    DWORD written = 0;
+    const bool ok = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) &&
+                    written == bytes.size() && FlushFileBuffers(file);
+    CloseHandle(file);
+    if (!ok) throw std::runtime_error("Could not save the chat image.");
+    Json record = metadata.is_object() ? metadata : Json::object();
+    record["id"] = U(id);
+    record["extension"] = extension;
+    return record;
+}
+
+fs::path AgentToolImagePath(const Chat &chat, const Json &record)
+{
+    const auto id = maya_agent_images::Field(record, "id", 36);
+    const auto extension = maya_agent_images::Field(record, "extension", 8);
+    if (!maya_agent_images::ValidId(id) ||
+        (extension != "png" && extension != "jpg" && extension != "webp")) return {};
+    return MayaStoredAttachmentPath(g_chatDir, chat.id, W(id), L"image." + W(extension));
+}
+
+Json StoreAgentResultImages(const fs::path &chatDir, const std::wstring &chatId, const Json &content)
+{
+    Json images = Json::array();
+    if (!content.is_array()) return images;
+    for (const auto &part : content)
+    {
+        if (images.size() >= 4) break;
+        if (!part.is_object() || part.value("type", std::string()) != "image_url" ||
+            !part.contains("image_url") || !part["image_url"].is_object()) continue;
+        const auto url = maya_agent_images::Field(part["image_url"], "url",
+            ((maya_agent_mcp::MaxInlineImageBytes + 2) / 3) * 4 + 64);
+        const auto separator = url.find(";base64,");
+        if (separator == std::string::npos ||
+            (url.substr(0, separator) != "data:image/png" && url.substr(0, separator) != "data:image/jpeg" &&
+             url.substr(0, separator) != "data:image/webp")) continue;
+        const auto encoded = url.substr(separator + 8);
+        if (!maya_broker::MediaBase64PayloadValid(encoded)) continue;
+        DWORD bytes = 0;
+        if (!CryptStringToBinaryA(encoded.c_str(), static_cast<DWORD>(encoded.size()), CRYPT_STRING_BASE64,
+                                  nullptr, &bytes, nullptr, nullptr) ||
+            !bytes || bytes > maya_agent_mcp::MaxInlineImageBytes) continue;
+        std::string decoded(bytes, '\0');
+        if (!CryptStringToBinaryA(encoded.c_str(), static_cast<DWORD>(encoded.size()), CRYPT_STRING_BASE64,
+                                  reinterpret_cast<BYTE *>(decoded.data()), &bytes, nullptr, nullptr)) continue;
+        decoded.resize(bytes);
+        images.push_back(StoreAgentToolImage(chatDir, chatId, decoded, Json{{"title", "Tool image"}}));
+    }
+    return images;
 }
 thread_local DWORD g_chatHistoryWriteError = ERROR_SUCCESS;
 std::wstring ChatHistoryWriteFailure(std::wstring message)
@@ -5375,30 +5444,6 @@ void AppendToolSummary(const Chat &chat, size_t messageIndex, size_t toolIndex, 
     if (expanded)
     {
         RichAppend(g_transcript, McpSavedText(tool), tool.value("state", std::string()) == "error" ? C_RED_TEXT : C_CYAN_TEXT);
-        const auto artifactName = NativeMcpMediaArtifactFilename(tool);
-        if (!artifactName.empty())
-        {
-            const fs::path artifact = NativeBrokerGalleryFile(W(artifactName));
-            std::error_code error;
-            if (!artifact.empty() && fs::is_regular_file(artifact, error) && !error)
-            {
-                const auto kind = MayaAttachmentType(artifact);
-                if (kind == MayaAttachmentKind::IMAGE || kind == MayaAttachmentKind::VIDEO)
-                {
-                    CHARRANGE range{};
-                    range.cpMin = RichTextLength(g_transcript);
-                    RichAppend(g_transcript, kind == MayaAttachmentKind::IMAGE
-                        ? L"Open full image\r\n" : L"Play video\r\n", C_CYAN_TEXT, false, true);
-                    range.cpMax = RichTextLength(g_transcript);
-                    g_attachmentLinks.push_back({range, artifact});
-                    if (kind == MayaAttachmentKind::IMAGE)
-                    {
-                        g_inlineImagePreviews.push_back({range.cpMin, artifact, {}});
-                        RichAppend(g_transcript, L"\r\n\r\n\r\n\r\n\r\n", C_TEXT);
-                    }
-                }
-            }
-        }
         RichAppend(g_transcript, L"Hide tool details\r\n\r\n", C_PURPLE_TEXT, false, true);
     }
     else
@@ -5411,6 +5456,57 @@ void AppendToolSummary(const Chat &chat, size_t messageIndex, size_t toolIndex, 
     }
     const auto end = RichTextLength(g_transcript);
     g_toolLinks.push_back({CHARRANGE{start, end}, key});
+
+    // Display tool images independently of the disclosure control.
+    const auto appendImage = [&](const fs::path &path, const Json &metadata) {
+        std::error_code error;
+        if (path.empty() || !fs::is_regular_file(path, error) || error) return;
+        const auto kind = MayaAttachmentType(path);
+        if (kind != MayaAttachmentKind::IMAGE && kind != MayaAttachmentKind::VIDEO) return;
+        CHARRANGE range{RichTextLength(g_transcript), 0};
+        const auto title = maya_agent_images::Field(metadata, "title");
+        RichAppend(g_transcript, kind == MayaAttachmentKind::VIDEO ? L"Play video\r\n" :
+            (title.empty() ? L"Open image\r\n" : W(title) + L"\r\n"), C_CYAN_TEXT, true, true);
+        range.cpMax = RichTextLength(g_transcript);
+        g_attachmentLinks.push_back({range, path});
+        if (kind == MayaAttachmentKind::IMAGE)
+        {
+            g_inlineImagePreviews.push_back({range.cpMin, path, {}});
+            RichAppend(g_transcript, L"\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n", C_TEXT);
+        }
+        const auto creator = maya_agent_images::Field(metadata, "creator");
+        const auto license = maya_agent_images::Field(metadata, "license");
+        const auto source = maya_agent_images::Field(metadata, "source", 2048);
+        const auto licenseUrl = maya_agent_images::Field(metadata, "license_url", 2048);
+        if (!creator.empty()) RichAppend(g_transcript, W(creator) + L"  ·  ", C_MUTED);
+        const auto appendLink = [&](const std::wstring &label, const std::string &url) {
+            if (!MayaAgentIsPublicHttpsUrl(url)) return;
+            CHARRANGE link{RichTextLength(g_transcript), 0};
+            RichAppend(g_transcript, label, C_CYAN_TEXT, false, true);
+            link.cpMax = RichTextLength(g_transcript);
+            g_markdownLinks.push_back({link, W(url)});
+        };
+        appendLink(L"Source", source);
+        if (!license.empty())
+        {
+            RichAppend(g_transcript, L"  ·  ", C_MUTED);
+            if (licenseUrl.empty()) RichAppend(g_transcript, W(license), C_MUTED);
+            else appendLink(W(license), licenseUrl);
+        }
+        RichAppend(g_transcript, L"\r\n\r\n", C_TEXT);
+    };
+    bool hasImages = false;
+    if (tool.contains("image_files") && tool["image_files"].is_array())
+        for (const auto &image : tool["image_files"])
+        {
+            const auto path = AgentToolImagePath(chat, image);
+            if (!path.empty()) { appendImage(path, image); hasImages = true; }
+        }
+    if (!hasImages)
+    {
+        const auto artifactName = NativeMcpMediaArtifactFilename(tool);
+        if (!artifactName.empty()) appendImage(NativeBrokerGalleryFile(W(artifactName)), Json::object());
+    }
 }
 void AppendAnswerWithTools(const Chat &chat, size_t messageIndex, const Message &message)
 {
@@ -5503,6 +5599,10 @@ void RefreshLiveAnswer(const Chat &chat)
 
     const LONG dirtyStart = g_liveAnswer.tailStart;
     NativeRichEditRedrawBatch redraw(g_transcript);
+    g_inlineImagePreviews.erase(std::remove_if(g_inlineImagePreviews.begin(), g_inlineImagePreviews.end(),
+        [dirtyStart](const auto &image) { return image.position >= dirtyStart; }), g_inlineImagePreviews.end());
+    g_attachmentLinks.erase(std::remove_if(g_attachmentLinks.begin(), g_attachmentLinks.end(),
+        [dirtyStart](const auto &link) { return link.first.cpMin >= dirtyStart; }), g_attachmentLinks.end());
     SendMessageW(g_transcript, EM_SETSEL, g_liveAnswer.tailStart, -1);
     SendMessageW(g_transcript, EM_REPLACESEL, FALSE, (LPARAM)L"");
     g_toolLinks.resize(g_liveAnswer.tailToolLinks);
@@ -5803,7 +5903,7 @@ void RenderChat(bool forceFollowBottom)
                 range.cpMax = RichTextLength(g_transcript);
                 g_attachmentLinks.push_back({range, file});
                 g_inlineImagePreviews.push_back({range.cpMin, file, {}});
-                RichAppend(g_transcript, L"\r\n\r\n\r\n\r\n\r\n", C_TEXT);
+                RichAppend(g_transcript, L"\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n", C_TEXT);
             }
             else if (video)
             {
@@ -7848,7 +7948,28 @@ Json BuildChatMessages(const Chat &chat, const std::vector<Message> &history, bo
         }
         if (m.role == "assistant")
         {
-            for (auto &apiMessage : AssistantApiMessages(m.text, m.tools, m.stopped, !m.error.empty(), m.reasoning, keepReasoning))
+            auto tools = m.tools;
+            if (health.is_object() && health.value("images", false) && tools.is_array())
+                for (auto &tool : tools)
+                {
+                    if (!tool.is_object() || !tool.contains("image_files") || !tool["image_files"].is_array()) continue;
+                    Json parts = Json::array({Json{{"type", "text"}, {"text", tool.value("result", std::string())}}});
+                    uint64_t total = 0;
+                    for (const auto &record : tool["image_files"])
+                    {
+                        if (parts.size() > 4) break;
+                        const auto path = AgentToolImagePath(chat, record);
+                        std::string bytes;
+                        constexpr uint64_t limit = maya_agent_mcp::MaxInlineImageBytes;
+                        if (path.empty() || !MayaReadFileBytes(path, limit - total, bytes)) continue;
+                        const auto mime = MayaAttachmentMimeType(path);
+                        if (mime != L"image/png" && mime != L"image/jpeg" && mime != L"image/webp") continue;
+                        total += bytes.size();
+                        parts.push_back(MayaMediaContentPart(MayaAttachmentKind::IMAGE, MayaAttachmentDataUrl(bytes, mime)));
+                    }
+                    if (parts.size() > 1) tool["result_content"] = std::move(parts);
+                }
+            for (auto &apiMessage : AssistantApiMessages(m.text, tools, m.stopped, !m.error.empty(), m.reasoning, keepReasoning))
                 messages.push_back(std::move(apiMessage));
         }
         else
@@ -8602,6 +8723,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
     KillTimer(g_hwnd, 5);
     auto profile = g_profile;
     const auto mayaRoot = g_root;
+    const auto chatImageRoot = fs::path(g_chatDir);
+    const auto chatImageId = chat.id;
     // Chat Defaults are live global controls; chat metadata owns the per-chat runtime and session.
     const auto harnessSettings = ChatHarnessSettingsForRequest(g_harnessPrefs, chat.runtime);
     const bool agentToolsAllowed = harnessSettings.value("tool_approval", std::string("ask")) != "deny";
@@ -8735,7 +8858,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
         serverSystem = chat.system;
     }
     std::thread([body = std::move(body), agentToolCatalog = std::move(agentToolCatalog), profile, resumeJob, deferredAttachments, mayaAgentRuntime,
-                 harnessSettings, agentSkills, mayaRoot, brokerMcpEnabled,
+                 harnessSettings, agentSkills, mayaRoot, brokerMcpEnabled, chatImageRoot, chatImageId,
                  history = std::move(serverHistory), system = std::move(serverSystem), health = std::move(serverHealth)]() mutable {
         try
         {
@@ -8745,6 +8868,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
             if (deferredAttachments)
             {
                 Chat requestChat;
+                requestChat.id = chatImageId;
                 requestChat.system = std::move(system);
                 // shortcut: saved server-extracted files are re-read per request; cache only if this proves slow.
                 body["messages"] = BuildChatMessages(requestChat, history, false, health, &a);
@@ -9006,6 +9130,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                         const bool brokerTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::broker;
                         const bool externalMcpTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::externalMcp;
                         Json resultContent = Json::array();
+                        Json imageFiles = Json::array();
                         if (!agentToolsEnabled || enabledAgentTools.find(call.name) == enabledAgentTools.end())
                             result = "Tool use is disabled for this Maya Agent chat.";
                         else if (discoveryTool && !MayaAgentToolSearchArgumentsValid(arguments, &validationFailure))
@@ -9091,6 +9216,31 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                                         resultContent = std::move(browserResult.apiContent);
                                         succeeded = !browserResult.isError;
                                     }
+                                    else if (webTool && call.name == "image_search")
+                                    {
+                                        const auto images = maya_agent_images::Search(arguments["query"].get<std::string>(),
+                                            arguments.value("count", 4), g_agentToolHandle, g_cancelled);
+                                        result = "Openverse image results. Previews are displayed in chat. Cite the source and license.\n";
+                                        for (const auto &image : images)
+                                        {
+                                            Json metadata{{"title", image.title}, {"creator", image.creator},
+                                                {"source", image.source}, {"license", image.license}, {"license_url", image.licenseUrl}};
+                                            imageFiles.push_back(StoreAgentToolImage(chatImageRoot, chatImageId, image.bytes, metadata));
+                                            result += "\n" + image.title + " — " + image.creator + " (" + image.license + ") " + image.source;
+                                            if (health.value("images", false))
+                                            {
+                                                const auto encoded = maya_agent_browser::Base64(
+                                                    reinterpret_cast<const BYTE *>(image.bytes.data()), static_cast<DWORD>(image.bytes.size()));
+                                                const auto mime = image.extension == "jpg" ? "jpeg" : image.extension;
+                                                resultContent.push_back(Json{{"type", "image_url"},
+                                                    {"image_url", {{"url", "data:image/" + mime + ";base64," + encoded}}}});
+                                            }
+                                        }
+                                        if (images.empty()) result += "No usable images were returned.";
+                                        if (!resultContent.empty())
+                                            resultContent.insert(resultContent.begin(), Json{{"type", "text"}, {"text", result}});
+                                        succeeded = true;
+                                    }
                                     else if (webTool)
                                     {
                                         if (call.name == "web_fetch" || call.name == "browser_open")
@@ -9164,6 +9314,11 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                                     result = std::string("Tool failed: ") + error.what();
                                 }
                                 if (g_cancelled.load()) throw std::runtime_error("Maya Agent request was cancelled.");
+                                if (succeeded && imageFiles.empty() && resultContent.is_array())
+                                {
+                                    try { imageFiles = StoreAgentResultImages(chatImageRoot, chatImageId, resultContent); }
+                                    catch (const std::exception &error) { result += std::string("\nImage preview unavailable: ") + error.what(); }
+                                }
                                 const auto elapsed = static_cast<int64_t>(GetTickCount64() - started);
                                 Json toolRecord = {{"harness_tool", true}, {"maya_agent_tool", true},
                                     {"call_id", call.id}, {"id", call.id}, {"name", call.name}, {"tool", call.name},
@@ -9172,12 +9327,14 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                                     {"result", result}, {"ok", succeeded}, {"chars", result.size()}, {"ms", elapsed}};
                                 if (resultContent.is_array() && !resultContent.empty())
                                     toolRecord["result_content"] = std::move(resultContent);
+                                if (!imageFiles.empty()) toolRecord["image_files"] = imageFiles;
                                 roundTools.push_back(std::move(toolRecord));
                                 {
                                     std::lock_guard<std::mutex> lock(g_streamMutex);
                                     g_streamParts.push_back({StreamPart::HARNESS_TOOL, {},
                                         Json{{"event", "result"}, {"source", "maya-agent"}, {"call_id", call.id},
                                              {"result", result}, {"ok", succeeded}, {"state", state},
+                                             {"image_files", imageFiles},
                                              {"round", static_cast<int>(round)}, {"chars", result.size()}, {"ms", elapsed}}});
                                 }
                                 // Failed web results are returned to the model so it can try another source.
@@ -9204,6 +9361,22 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                     for (auto &message : AssistantApiMessages(turnText, roundTools, false, false, turnReasoning, false))
                         body["messages"].push_back(std::move(message));
                     MayaAgentReleaseForcedToolChoice(body);
+                    // The image results are already visible. Finish from those results
+                    // instead of letting the model retry a tool it was just told is unavailable.
+                    if (std::any_of(roundTools.begin(), roundTools.end(), [](const Json &tool) {
+                            return tool.is_object() && tool.value("ok", false) &&
+                                   tool.value("name", std::string()) == "image_search";
+                        }))
+                    {
+                        MayaAgentAppendBuiltInToolCompletedPolicy(body["messages"], "image_search");
+                        body.erase("tools");
+                        body.erase("tool_choice");
+                        body.erase("parallel_tool_calls");
+                        agentToolsEnabled = false;
+                        enabledAgentTools.clear();
+                        exposedAgentTools.clear();
+                        continue;
+                    }
                     if (webSearchQueries > webSearchQueriesBeforeRound)
                     {
                         MayaAgentAppendSearchCompletedPolicy(body["messages"], false, webSearchQueries, exactOneSearch);
@@ -9231,10 +9404,10 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
                             if (!tool.is_object() || !tool.value("ok", false)) continue;
                             const auto name = tool.value("name", std::string());
                             const bool workspaceTool = name.rfind("workspace_", 0) == 0;
-                            if (name != "weather_forecast" && name != "web_fetch" &&
+                            if (name != "weather_forecast" && name != "image_search" && name != "web_fetch" &&
                                 name != "browser_open" && !workspaceTool) continue;
                             MayaAgentAppendBuiltInToolCompletedPolicy(body["messages"], name);
-                            if (name == "weather_forecast") enabledAgentTools.erase(name);
+                            if (name == "weather_forecast" || name == "image_search") enabledAgentTools.erase(name);
                         }
                         visibleAgentTools = MayaAgentAvailableVisibleToolNames(exposedAgentTools, enabledAgentTools);
                         body["tools"] = MayaAgentFilterToolSchemas(agentToolCatalog.ApiSchemas(), visibleAgentTools);

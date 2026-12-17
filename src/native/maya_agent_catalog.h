@@ -74,7 +74,7 @@ inline const std::vector<PluginCatalogEntry> &PluginCatalog()
          "Maya Win-Manager source", "0.0.8-dev", "No separate plugin payload; compiled into the Manager executable.",
          "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
          "Windows x64", {"Maya Engine API", "public search service", "WebView2 Runtime for interactive browser"},
-         {"web_search", "weather_forecast", "web_fetch", "browser_open", "browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot"},
+         {"web_search", "weather_forecast", "web_fetch", "browser_open", "image_search", "browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot"},
          {"public web query", "city or place sent to Open-Meteo", "public HTTPS page text", "approved browser clicks and typing"}, true, false},
         {"maya.workspace", "Selected workspace tools", PluginKind::nativeTool,
          "List, search and read selected workspace files. Edit files and run development commands with approval.",

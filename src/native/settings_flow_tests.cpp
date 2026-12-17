@@ -704,7 +704,7 @@ int main()
     assert(NativeManagerTitle(L"1.1.50", false, 0) == L"Strata Engine | Maya 1.1.50 | Vision OFF | Context unavailable");
     assert(NativeManagerTitle(L"1.2.18", true, 262144, L"0.0.8", L"dev",
                               NativeManagerBuildRevision) ==
-           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8-dev Rev 77 | Vision ON | 262K Context");
+           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8-dev Rev 79 | Vision ON | 262K Context");
     assert((NativeChatRecentOrder({10, 30, 20, 30}) == std::vector<int>{1, 3, 2, 0}));
     assert((NativeChatRecentOrder({}) == std::vector<int>{}));
     const DWORD wrappedCodeStyle = MayaCodeViewerEditStyle(true);
@@ -1339,8 +1339,8 @@ int main()
     assert(!MayaAttachmentSizeError(MayaAttachmentKind::IMAGE, 20000001, attachmentHealth).empty());
     assert(MayaAttachmentSizeError(MayaAttachmentKind::VIDEO, 100ULL * 1024 * 1024, attachmentHealth).empty());
     assert(!MayaAttachmentSizeError(MayaAttachmentKind::VIDEO, 100ULL * 1024 * 1024 + 1, attachmentHealth).empty());
-    assert((MayaInlineThumbnailSize(320, 240) == std::pair<unsigned, unsigned>{112, 84}));
-    assert((MayaInlineThumbnailSize(400, 100) == std::pair<unsigned, unsigned>{144, 36}));
+    assert((MayaInlineThumbnailSize(320, 240) == std::pair<unsigned, unsigned>{176, 132}));
+    assert((MayaInlineThumbnailSize(400, 100) == std::pair<unsigned, unsigned>{232, 58}));
     assert((MayaInlineThumbnailSize(80, 80) == std::pair<unsigned, unsigned>{80, 80}));
     assert((MayaInlineThumbnailSize(0, 100) == std::pair<unsigned, unsigned>{0, 0}));
     assert(MayaAttachmentSizeError(MayaAttachmentKind::TEXT, 1000, attachmentHealth).empty());

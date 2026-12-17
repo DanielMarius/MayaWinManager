@@ -328,6 +328,8 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
            completedToolPolicy.front()["content"] == completedPolicyText);
     MayaAgentAppendBuiltInToolCompletedPolicy(completedToolPolicy, "workspace_read");
     assert(completedToolPolicy.front()["content"].get<std::string>().find("cite relative file paths") != std::string::npos);
+    MayaAgentAppendBuiltInToolCompletedPolicy(completedToolPolicy, "image_search");
+    assert(completedToolPolicy.front()["content"].get<std::string>().find("Do not search again") != std::string::npos);
     assert(MayaAgentForcedToolForPrompt(explicitSearch, {"weather_forecast"}).empty());
 
     const Json explicitBrowserTool = Json::array({Json{{"role", "user"},

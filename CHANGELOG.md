@@ -1,5 +1,11 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 79 — Image chat and Windows tools
+
+- Display image search results and Broker artifacts in chat, preserve attribution and support images in subsequent vision requests. Enable Broker MCP tools in Chat defaults to use them.
+- Fix Windows test fixture creation and remove obsolete Win-Control references from the worker path. All 14 native regression groups passed.
+- Verify a live GPU-generated image and its visual description through Win-Manager. A single comparable prompt measured 18.04 tok/s with automatic threads and 31.28 tok/s with 16 threads. Results vary by workload.
+
 ### v0.0.8-dev Rev 77 — Parallel search result limits
 
 - Reserve space for every query in a batch so a long response cannot hide later sources or failures. Preserve UTF-8 and the 24 KiB response limit.

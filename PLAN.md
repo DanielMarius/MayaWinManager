@@ -1,5 +1,13 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 79 — Image handoff and web tools — 2026-12-17
+
+- [x] Add native image search previews with attribution, persistent attachments and Broker artifact handoff to vision-capable chats. Remove stale Win-Control worker references.
+- [x] Verify flower search and a live GPU Broker image generation, inline display and visual description through Win-Manager. Broker MCP tools must be enabled in Chat defaults.
+- [x] Fix Windows web-tool fixture creation with unique paths and bounded retries. Run all 14 native regression groups and verify local executable signatures.
+- [x] Compare the same counting prompt via Manager. Automatic 24-thread selection produced 18.04 tok/s and 16 threads produced 31.28 tok/s in one run each. Keep 16 threads for further testing. Output lengths differed, and throughput varies by prompt.
+- [x] Restore Maya-only mode after testing through Win-Manager. Keep the 1214 profile, 262144 context, DSpark and ablation settings.
+
 ## v0.0.8-dev Rev 77 — Parallel search result limits — 2026-12-17
 
 - [x] Reserve space for each query in a parallel search so a long first result cannot hide later sources or errors. Keep the combined response within the 24 KiB limit and preserve UTF-8.
