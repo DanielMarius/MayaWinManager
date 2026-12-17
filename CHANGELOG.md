@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 74 — Installed model details
+
+- Count Qwen files and DeepSeek weight shards from their configured locations. Show catalog-matched sources and separate source and setup lines on installed model cards.
+- Install the Qwen4 35B A3B UD-Q8_K_XL profile and signed CUDA engine locally without changing the running DeepSeek model.
+
 ### v0.0.8-dev Rev 73 — Gallery preview
 
 - Fix gallery image sizing and clipping on narrow windows and while scrolling.

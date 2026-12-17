@@ -1,5 +1,11 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 74 — Installed model details — 2026-12-17
+
+- [x] Install Qwen4 35B A3B UD-Q8_K_XL and its CUDA engine, with pinned file hashes checked. Keep the existing DeepSeek runtime online.
+- [x] Verify installed model card sizes, catalog sources and spacing visually in the signed Manager build. Qwen shows 65 GB and the Unsloth catalog source.
+- [ ] Verify Qwen inference in a separately authorized live model switch.
+
 ## v0.0.8-dev Rev 73 — Gallery preview — 2026-12-17
 
 - [x] Correct gallery preview geometry and clipping using the same coordinates as the page layout.

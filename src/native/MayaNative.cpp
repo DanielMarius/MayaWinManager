@@ -45,6 +45,7 @@
 #include "model_catalog.h"
 #include "model_brand.h"
 #include "model_profile_discovery.h"
+#include "model_file_metadata.h"
 #include "model_switch_result.h"
 #include "model_switch_watch.h"
 #include "thought_display.h"
@@ -7654,6 +7655,7 @@ void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
                     j = Json{{"models", Json::array()}};
                 }
                 j = NativeMergeLocalModelProfiles(std::move(j), mayaRoot, Utf8(profile));
+                NativeEnrichModelFiles(j, mayaRoot);
                 if (ModelContextTelemetryRequested(j))
                     try { j["live_context"] = a.Get(L"/api/context"); } catch (...) { j["live_context"] = Json::object(); }
                 break;
@@ -12820,7 +12822,7 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
             {
                 const auto folder = ModelDetailsTruthyValue(*model, "folder", "");
                 const auto folderName = fs::path(folder).filename().string();
-                if (folderName.find("Abliterated-Kiwimaker") != std::string::npos || title.find("Abliterated") != std::string::npos)
+                if (folder.find("Abliterated-Kiwimaker") != std::string::npos || title.find("Abliterated") != std::string::npos)
                     source = "Hugging Face · Kiwimaker/DeepSeek-V4.1-Flash-1017-Maya-S-abliterated-GGUF · base: peasantsmith/DeepSeek-V4.1-Flash-1017-Maya-GGUF";
                 else if (folderName == "Maya-XS" || title.find("Maya-XS") != std::string::npos)
                     source = "Hugging Face · peasantsmith/DeepSeek-V4.1-Flash-1017-Maya-GGUF";
@@ -12891,9 +12893,9 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
     SetTextColor(dc, C_CYAN_TEXT);
     DrawTextW(dc, metadata.c_str(), -1, &meta, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     RECT size{textLeft, card.top + 50, card.right - 12, card.top + 64};
-    if (catalog && model)
+    if (model)
     {
-        const auto sizeText = W(CatalogSizeLabel(*model));
+        const auto sizeText = catalog ? W(CatalogSizeLabel(*model)) : W(detail);
         SetTextColor(dc, C_SOFT);
         DrawTextW(dc, sizeText.c_str(), -1, &size, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
@@ -12904,7 +12906,7 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
         SetTextColor(dc, C_SOFT);
         DrawTextW(dc, providerText.c_str(), -1, &provider, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
-    RECT origin{textLeft, card.top + 82, card.right - 12, card.top + 98};
+    RECT origin{textLeft, card.top + (catalog ? 82 : 68), card.right - 12, card.top + (catalog ? 98 : 84)};
     SetTextColor(dc, C_SOFT);
     std::string sourceLine = source.empty() ? "Maya-supported download" : source;
     if (catalog && !date.empty()) sourceLine += " · " + date;
@@ -12920,7 +12922,7 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
     }
     else if (!catalog && card.bottom - card.top >= 94)
     {
-        RECT added{textLeft, card.top + 73, card.right - 12, card.bottom - 7};
+        RECT added{textLeft, card.top + 88, card.right - 12, card.bottom - 7};
         SetTextColor(dc, C_MUTED);
         const auto addedText = W(date.empty() || date == "not set" ? "Setup date not recorded" : "Set up " + date);
         DrawTextW(dc, addedText.c_str(), -1, &added, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
