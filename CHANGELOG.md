@@ -1,5 +1,12 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 77 — Parallel search result limits
+
+- Reserve space for every query in a batch so a long response cannot hide later sources or failures. Preserve UTF-8 and the 24 KiB response limit.
+- Add a regression for long Unicode results and partial failures. Verify live search, fetch, weather and concurrent news queries.
+- Verify 19 offline Broker targets and an isolated real CPU SD 1.5 handoff. Build a locally signed x64 candidate. Deployment and visual confirmation remain pending.
+
+
 ### v0.0.8-dev Rev 76 — Broker continuity
 
 - Explain that DeepSeek skips saved-slot reuse for ablated requests. Show disk retention as conditional and clarify the transcript replay fallback.

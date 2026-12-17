@@ -704,7 +704,7 @@ int main()
     assert(NativeManagerTitle(L"1.1.50", false, 0) == L"Strata Engine | Maya 1.1.50 | Vision OFF | Context unavailable");
     assert(NativeManagerTitle(L"1.2.18", true, 262144, L"0.0.8", L"dev",
                               NativeManagerBuildRevision) ==
-           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8-dev Rev 76 | Vision ON | 262K Context");
+           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8-dev Rev 77 | Vision ON | 262K Context");
     assert((NativeChatRecentOrder({10, 30, 20, 30}) == std::vector<int>{1, 3, 2, 0}));
     assert((NativeChatRecentOrder({}) == std::vector<int>{}));
     const DWORD wrappedCodeStyle = MayaCodeViewerEditStyle(true);

@@ -1,5 +1,16 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 77 — Parallel search result limits — 2026-12-17
+
+- [x] Reserve space for each query in a parallel search so a long first result cannot hide later sources or errors. Keep the combined response within the 24 KiB limit and preserve UTF-8.
+- [x] Add a regression for long Unicode output, a failed middle query and a successful final query. All 14 native regression groups passed.
+- [x] Verify live Project Maya release lookup, general search, page fetch, Oradea forecast and two concurrent news queries using the native Agent tools.
+- [x] Verify all 19 offline Broker targets and an isolated real CPU SD 1.5 handoff with gallery hash, fixture vision, streamed continuation and mock Maya restoration.
+- [x] Build and verify the locally signed x64 Rev 77 candidate. The existing Rev 76 Manager remains open because the requested Manager-only close was rejected by the execution policy.
+- [ ] Deploy and visually verify Rev 77 when the Manager can be closed through an available authorized path. Maya v1.2.21 and its loaded model remain unchanged.
+- [ ] Verify a live GPU Broker handoff and matching non-ablated slot reuse in an explicitly authorized idle window.
+
+
 ## Rev 76 — Broker continuity accuracy — 2026-12-17
 
 - [x] Document the engine's ablation restriction on DeepSeek disk slots and distinguish transcript replay from KV reuse.

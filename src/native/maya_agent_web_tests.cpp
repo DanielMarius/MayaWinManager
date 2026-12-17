@@ -547,6 +547,23 @@ int main(int argc, char **argv)
     assert(partialBatch.find("source 0") != std::string::npos);
     assert(partialBatch.find("source 2") != std::string::npos);
     assert(partialBatch.find("fixture HTTP 429") != std::string::npos);
+    const auto longBatch = MayaAgentRunSearchBatch({"long", "middle", "last"},
+        [](std::size_t i, const std::string &) -> std::string {
+            if (i == 0)
+            {
+                std::string result;
+                for (int n = 0; n < 12000; ++n) result += "\xE2\x82\xAC";
+                return result;
+            }
+            if (i == 1) throw std::runtime_error("middle provider failed");
+            return "last source https://example.com/last";
+        }, notCancelled);
+    assert(longBatch.size() <= MayaAgentWebMaxResultBytes);
+    assert(longBatch.find("Web result shortened") != std::string::npos);
+    assert(longBatch.find("middle provider failed") != std::string::npos);
+    assert(longBatch.find("last source https://example.com/last") != std::string::npos);
+    assert(!Json(longBatch).dump().empty()); // Truncation must leave valid UTF-8.
+
     const auto explicitFailure = MayaAgentSearchWithFallback(
         [] { return std::string("Tavily recovery"); }, [] { return std::string(); },
         [] { return std::string(); }, []() -> std::string { throw std::runtime_error("upstream 429"); },
