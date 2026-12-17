@@ -1,9 +1,16 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 70 — Trusted media runtime
+
+- Check the native media server's local Authenticode signature before the Broker can unload Maya. Sign and verify newly built media runtimes.
+- Verify Maya v1.2.21, the signed Manager and Broker, native regressions, offline Broker tests and isolated real CPU image generation. Live GPU handoff remains unverified.
+- A locally trusted self-signed certificate can still show Windows' Open File warning.
+
 ### v0.0.8-dev Rev 69 — Completed transcript rendering
 
 - Repaint the transcript once after final Markdown formatting to clear stale pixels from the streamed answer.
 - Verify the signed build with a fresh image response and confirm that the image preview and answer render once.
+- Verify Broker prerequisites in the Manager and run a real CPU SD 1.5 generation against an isolated mock Maya service. Gallery, fixture vision, streamed continuation and restoration passed; the live GPU handoff was not exercised.
 
 ### v0.0.8-dev Rev 68 — Managed update recovery
 

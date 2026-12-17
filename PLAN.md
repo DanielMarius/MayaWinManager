@@ -1,5 +1,13 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 70 — Trusted media runtime and update verification — 2026-12-17
+
+- [x] Update Maya to v1.2.21 through Win-Manager, restore the selected 1214 profile, and verify the live API is idle with vision and 262,144-token context.
+- [x] Require a locally trusted Authenticode signature for the native media server before any Broker handoff. Sign and verify newly built media runtimes.
+- [x] Run all 14 native regression groups and 18 offline Broker targets. Verify real CPU SD 1.5 generation, gallery SHA-256, fixture vision, streamed continuation and mock Maya restoration.
+- [x] Install the signed Rev 70 Manager, Worker and Broker with verified backups. Verify one Manager window and a read-only Broker preflight while Maya remains running.
+- [ ] Live GPU handoff and exact KV recovery remain unverified. A self-signed local publisher can still produce the Windows Open File warning.
+
 ## v0.0.8-dev Rev 69 — Final transcript repaint — 2026-12-17
 
 - [x] Reproduce a live image response leaving stale partial text on screen. Saved history and accessibility text contain one answer.
@@ -12,7 +20,9 @@
 - [x] Verify live Agent search and fetch, parallel searches and fetches, and the Oradea two-day forecast.
 - [x] Verify the signed candidate with native regressions and isolated Worker update fixtures. Keep one Manager open and Maya running.
 - [x] Run offline Broker smoke tests and the native service integration with a mock Maya runtime.
-- [ ] Live GPU media generation and handoff remain pending explicit authorization and the required local media backend and weights. Private Hugging Face repository access remains unverified.
+- [x] Run the isolated real CPU media integration. SD 1.5 generation, gallery SHA-256, fixture vision, streamed continuation and mock Maya restoration passed. The live Maya engine remained untouched.
+- [x] Verify local media runtime, checkpoint and CUDA preflight from the Manager. The runtime and checkpoint are present.
+- [ ] Live GPU media generation and handoff require explicit authorization to unload and reload live Maya. Private Hugging Face repository access remains unverified.
 
 ## v0.0.8-dev Rev 65 — Post-update chat recovery — 2026-12-17
 

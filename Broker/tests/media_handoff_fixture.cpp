@@ -1,3 +1,4 @@
+#define MAYA_BROKER_SYNTHETIC_MEDIA_FIXTURE 1
 #include "../src/http_server.h"
 #include "../src/media_backend.h"
 #include <filesystem>

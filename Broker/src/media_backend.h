@@ -6,6 +6,7 @@
 #include "broker_policy.h"
 #include "maya_control.h"
 #include "maya_proxy.h"
+#include "../../src/authenticode.h"
 #include <filesystem>
 #include <functional>
 #include <sstream>
@@ -33,6 +34,16 @@ inline void ThrowIfMcpCancelled(const std::function<bool()>& isCancelled) {
     if (McpCancelled(isCancelled)) throw McpRequestCancelled();
 }
 
+inline void RequireTrustedMediaServer(const fs::path& executable) {
+    if (!fs::is_regular_file(executable) ||
+        (GetFileAttributesW(executable.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT))
+        throw std::runtime_error("The native media server is missing or is not a regular file. Maya was left unchanged.");
+#ifndef MAYA_BROKER_SYNTHETIC_MEDIA_FIXTURE
+    if (!MayaAuthenticodeValid(executable))
+        throw std::runtime_error("The native media server is not locally signed and trusted. Rebuild the Broker media runtime. Maya was left unchanged.");
+#endif
+}
+
 class OwnedMediaServer {
 public:
     OwnedMediaServer() = default;
@@ -45,8 +56,9 @@ public:
                const std::function<bool()>& isCancelled = {}, bool offloadToCpu = false) {
         ThrowIfMcpCancelled(isCancelled);
         if (process_) throw std::runtime_error("The Broker media server is already running.");
-        if (!fs::is_regular_file(executable) || IsReparse(executable))
-            throw std::runtime_error("The native media server is missing or is not a regular file.");
+        RequireTrustedMediaServer(executable);
+        if (IsReparse(executable))
+            throw std::runtime_error("The native media server is not a regular file.");
         if (modelRoots.empty() || modelRoots.size() > 8)
             throw std::runtime_error("Configure between one and eight media model folders in Maya Win-Manager.");
         std::vector<fs::path> canonicalRoots;
@@ -280,8 +292,7 @@ inline MediaRunResult RunMediaGeneration(const fs::path& managerRoot,
     const auto brokerRoot = managerRoot / L"Broker";
     const auto galleryRoot = BrokerEnsureDirectories(managerRoot, {L"Broker", L"gallery"});
     const auto serverExecutable = managerRoot / L"builds" / L"Broker" / L"bin" / L"sd-server.exe";
-    if (!fs::is_regular_file(serverExecutable))
-        throw std::runtime_error("The native media runtime has not been built yet. Maya was left loaded.");
+    RequireTrustedMediaServer(serverExecutable);
     for (const auto& root : modelRoots)
         if (!fs::is_directory(root)) throw std::runtime_error("A configured media model folder is unavailable. Maya was left loaded.");
 
@@ -358,8 +369,7 @@ inline Json RunMediaCatalog(const fs::path& managerRoot,
     const auto brokerRoot = managerRoot / L"Broker";
     const auto galleryRoot = BrokerEnsureDirectories(managerRoot, {L"Broker", L"gallery"});
     const auto serverExecutable = managerRoot / L"builds" / L"Broker" / L"bin" / L"sd-server.exe";
-    if (!fs::is_regular_file(serverExecutable))
-        throw std::runtime_error("The native media runtime has not been built yet. Maya was left unchanged.");
+    RequireTrustedMediaServer(serverExecutable);
 
     MayaControl maya(mayaRoot, profile, L"127.0.0.1", mayaPort);
     const auto status = maya.Status();

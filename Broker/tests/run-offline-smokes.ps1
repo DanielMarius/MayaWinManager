@@ -68,7 +68,7 @@ $tests = @(
     'ui_midcheck_smoke'
 )
 if ($CredentialStoreSmoke) { $tests += 'hf_account_store_smoke' }
-$libraries = 'winhttp.lib advapi32.lib crypt32.lib ole32.lib oleaut32.lib shell32.lib ws2_32.lib bcrypt.lib wbemuuid.lib iphlpapi.lib comctl32.lib urlmon.lib'
+$libraries = 'winhttp.lib advapi32.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib shell32.lib ws2_32.lib bcrypt.lib wbemuuid.lib iphlpapi.lib comctl32.lib urlmon.lib'
 $commands = [Collections.Generic.List[string]]::new()
 $commands.Add('@echo off')
 $commands.Add('setlocal')

@@ -1,5 +1,15 @@
 # Maya Broker plan
 
+## Verification checkpoint — v0.0.8-dev Rev 70 — 2026-12-17
+
+- Require a trusted locally signed media server before handoff. The build script signs and verifies the server; synthetic fixtures use a test-only exception.
+- The isolated real CPU SD 1.5 integration passed after this change. Evidence is in `builds/Broker/tests/service-20261217-005731-194-de492a`. Live GPU handoff and exact KV recovery remain unverified.
+
+## Verification checkpoint — v0.0.8-dev Rev 69 — 2026-12-17
+
+- Win-Manager's Broker preflight passed against Maya v1.2.21 with the 1214 model loaded and idle. CUDA 12.8 and the local SD 1.5 checkpoint were present.
+- The isolated native service integration generated a real SD 1.5 image on CPU, verified gallery SHA-256, fixture vision, streamed agent continuation and restoration of mock Maya. Evidence is in `builds/Broker/tests/service-20261217-004115-018-738340`.
+- The test used a bounded Windows job and a mock Maya server. Live GPU handoff and restoration remain unverified and would interrupt the live engine. Exact in-memory KV preservation is not guaranteed.
 ## Verification checkpoint — v0.0.8-dev Rev 41 — 2026-12-16
 
 - The isolated native Broker integration suite passed against the Maya HTTP server using a scripted CPU-only engine. It verified authenticated MCP tools, synthetic media generation, gallery SHA-256, fixture vision, streamed agent continuation, failure recovery, and restoration of the mock service.
