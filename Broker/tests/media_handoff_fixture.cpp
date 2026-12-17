@@ -127,6 +127,18 @@ int wmain(int argc, wchar_t** argv) {
             Require(!unloaded && actions == std::vector<std::string>{"unload", "load"}, "Successful handoff did not restore Maya.");
             actions.clear();
         }
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            actions.clear();
+            unloaded = true;
+        }
+        const auto initiallyUnloaded = run("already-unloaded");
+        Require(!initiallyUnloaded.artifact.empty(), "An initially unloaded model prevented media generation.");
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            Require(unloaded && actions.empty(), "Broker changed an initially unloaded Maya model.");
+            unloaded = false;
+        }
         bool failed = false;
         try { (void)run("fail-media"); } catch (const std::runtime_error&) { failed = true; }
         Require(failed, "Synthetic media failure was not reported.");

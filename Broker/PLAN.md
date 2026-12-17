@@ -1,5 +1,10 @@
 # Maya Broker plan
 
+## Rev 76 — Continuity verification — 2026-12-17
+
+- The signed native build passed 19 offline Broker targets. Isolated real CPU SD 1.5 generation, gallery SHA-256, fixture vision, streamed continuation and mock Maya restoration passed in builds/Broker/tests/service-20261217-073938-060-c0e09e.
+- Maya was untouched during this integration test. Live GPU handoff and matching non-ablated slot reuse remain unverified.
+
 ## Startup trust — v0.0.8-dev Rev 71 — 2026-12-17
 
 - Require a trusted native media runtime before Broker takes over Maya. Report untrusted runtimes as not ready.

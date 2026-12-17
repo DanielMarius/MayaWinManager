@@ -1,5 +1,11 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## Rev 76 — Broker continuity accuracy — 2026-12-17
+
+- [x] Document the engine's ablation restriction on DeepSeek disk slots and distinguish transcript replay from KV reuse.
+- [x] Verify 14 native regression groups, 19 offline Broker targets, and isolated real CPU SD 1.5 generation with gallery, fixture vision, streamed continuation and mock Maya restoration.
+- [ ] Verify a live GPU handoff and matching non-ablated slot reuse in an explicitly authorized idle window. The running 1214 profile defaults to ablation on.
+
 ## v0.0.8-dev Rev 75 — Broker profile compatibility — 2026-12-17
 
 - [x] Accept null optional environment and MCP settings in Broker profiles. All 19 offline Broker checks and 14 native regression groups passed; signed Manager, Worker and Broker were installed and the single Manager window verified.

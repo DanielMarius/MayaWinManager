@@ -8086,11 +8086,14 @@ void AttachSelectedBrokerArtifactToChat()
 std::wstring BrokerSlotContinuityText()
 {
     const auto retention = g_brokerData.find("kv_slot_retention_enabled");
-    if (retention == g_brokerData.end() || !retention->is_boolean())
-        return L"This Broker version has not reported DeepSeek disk-slot retention. For an in-flight MCP tool call, Maya keeps the transcript in server memory and prepares a new prompt after the tool returns; KV is rebuilt, not resumed. Restarting Maya's server mid-call loses that pending turn.";
-    if (retention->get<bool>())
-        return L"DeepSeek disk-slot retention is enabled. Matching prompt and tool histories may restore from disk; this is not a snapshot of active KV. Maya's running server keeps an in-flight MCP transcript and prepares a new prompt after the tool returns; KV is rebuilt, not resumed. Restarting Maya mid-call loses that pending turn.";
-    return L"DeepSeek disk-slot retention is disabled. Maya's running server keeps an in-flight MCP transcript and prepares a new prompt after the tool returns; KV is rebuilt, not resumed. Restarting Maya mid-call loses that pending turn.";
+    std::wstring text = retention == g_brokerData.end() || !retention->is_boolean()
+        ? L"This Broker version has not reported DeepSeek disk-slot retention. "
+        : retention->get<bool>() ? L"DeepSeek disk-slot retention is enabled. "
+                                 : L"DeepSeek disk-slot retention is disabled. ";
+    text += L"DeepSeek skips saving and restoring slots for ablated requests. Eligible matching non-ablated slots may restore from disk. "
+            L"No active KV snapshot is taken. Maya's running server keeps an in-flight MCP transcript and prepares a new prompt after the tool returns. "
+            L"Without a matching eligible slot, Maya reads the prompt again. Restarting Maya's server mid-call loses that pending turn.";
+    return text;
 }
 
 void UpdateBrokerStatusDisplay()
@@ -13779,8 +13782,8 @@ void DrawMonitorBrokerCard(HDC dc, const RECT &card)
         {L"MEDIA LEASE", !mediaLeaseKnown ? L"Unknown" : mediaLease ? L"In use" : L"Idle",
          mediaLease ? C_PURPLE_TEXT : C_SOFT},
         {L"ACTIVE MODEL", brokerProcess && !model.empty() ? W(model) : L"—", C_CYAN_TEXT},
-        {L"DISK SLOT RETENTION", !slotRetentionKnown ? L"Unknown" : slotRetention ? L"On" : L"Off",
-         slotRetention ? C_GREEN_TEXT : C_WARN},
+        {L"DISK SLOT RETENTION", !slotRetentionKnown ? L"Unknown" : slotRetention ? L"On · conditional" : L"Off",
+         C_WARN},
         {L"LIVE KV SNAPSHOT", kvSnapshot ? L"Saved" : L"Not preserved",
          kvSnapshot ? C_GREEN_TEXT : C_MUTED}
     };

@@ -128,7 +128,7 @@ inline Json ToolSchemas()
                 "Broker temporarily unloads and reloads Maya to inspect the catalog. Maya Win-Manager keeps the chat transcript and prepares a new model request after Broker returns; active Maya KV is not snapshotted.";
         else if (remote == "media_generation")
             description = "Generate one image or short video using a compatible recipe and the exact file IDs returned by media_catalog. "
-                "Broker may unload and reload Maya during the call. A returned still-image MCP block is attached to the next model request when Maya Vision is enabled and the image passes the supported format and size checks. Videos remain in the gallery and may include Broker's separate frame-review text; the video itself is not attached as model input. Maya Win-Manager keeps the transcript but does not restore active KV across the handoff.";
+                "Broker may unload and reload Maya during the call. A returned still-image MCP block is attached to the next model request when Maya Vision is enabled and the image passes the supported format and size checks. Videos remain in the gallery and may include Broker's separate frame-review text; the video itself is not attached as model input. Maya Win-Manager keeps the transcript. No active KV snapshot is taken, and eligible non-ablated DeepSeek slots may be reused. Otherwise the prompt is read again.";
         result.push_back(Json{{"type", "function"}, {"function", {
             {"name", std::string(BrokerToolPrefix) + remote},
             {"description", description},

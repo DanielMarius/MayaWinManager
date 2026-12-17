@@ -20,9 +20,9 @@ bool BrokerHealthMatchesProfile(const Health& health, std::string_view expectedM
 
 inline std::string BrokerSessionContinuityText(bool slotRetentionEnabled) {
     std::string text = slotRetentionEnabled
-        ? "MAYA_DS4_SLOT_KEEP=1 is enabled in the Broker-only profile. Matching DeepSeek slots may restore from disk; this is not a snapshot of the active in-memory KV. "
+        ? "MAYA_DS4_SLOT_KEEP=1 is enabled in the Broker-only profile. DeepSeek skips saving and restoring slots for ablated requests. Eligible matching non-ablated slots may restore from disk. "
         : "MAYA_DS4_SLOT_KEEP=1 is disabled for this profile, so disk-slot restoration is not enabled. ";
-    text += "For Maya's own MCP call, the running Maya API server retains the in-flight transcript in memory and prepares a fresh prompt after the tool returns; KV is rebuilt, not resumed. Restarting Maya's API server before the tool returns loses that pending turn. External API clients must retain and replay their own history.";
+    text += "For Maya's own MCP call, the running Maya API server retains the in-flight transcript in memory and prepares a fresh prompt after the tool returns. Without a matching eligible slot, Maya reads the prompt again. No active KV snapshot is taken. Restarting Maya's API server before the tool returns loses that pending turn. External API clients must retain and replay their own history.";
     return text;
 }
 

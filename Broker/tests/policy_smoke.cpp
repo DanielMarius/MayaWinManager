@@ -43,7 +43,9 @@ int main() {
             "Broker accepted an empty selected model identity.");
     const auto continuityEnabled = maya_broker::BrokerSessionContinuityText(true);
     Require(continuityEnabled.find("running Maya API server retains the in-flight transcript in memory") != std::string::npos &&
-            continuityEnabled.find("KV is rebuilt, not resumed") != std::string::npos &&
+            continuityEnabled.find("DeepSeek skips saving and restoring slots for ablated requests") != std::string::npos &&
+            continuityEnabled.find("Without a matching eligible slot, Maya reads the prompt again") != std::string::npos &&
+            continuityEnabled.find("No active KV snapshot is taken") != std::string::npos &&
             continuityEnabled.find("Restarting Maya's API server before the tool returns loses that pending turn") != std::string::npos,
             "Broker session continuity text does not distinguish transcript retention from KV restoration.");
     const auto continuityDisabled = maya_broker::BrokerSessionContinuityText(false);
@@ -122,7 +124,7 @@ int main() {
     Require(videoMediaRequest.payload["output_format"] == "avi",
             "Video generation did not choose the native-player-compatible AVI default.");
     const auto mediaToolDescription = maya_broker::MediaGenerationToolDefinition()["description"].get<std::string>();
-    Require(mediaToolDescription.find("KV is rebuilt, not resumed") != std::string::npos &&
+    Require(mediaToolDescription.find("DeepSeek skips saving and restoring slots for ablated requests") != std::string::npos &&
             mediaToolDescription.find("Restarting Maya's API server before the tool returns loses that pending turn") != std::string::npos,
             "The MCP media tool description omits the limits of Maya transcript/KV continuity.");
     Require(mediaToolDescription.find("first, middle, and final JPEG frames") != std::string::npos &&

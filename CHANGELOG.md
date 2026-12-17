@@ -1,5 +1,11 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 76 — Broker continuity
+
+- Explain that DeepSeek skips saved-slot reuse for ablated requests. Show disk retention as conditional and clarify the transcript replay fallback.
+- Extend the isolated Broker handoff fixture to preserve an initially unloaded Maya model.
+- Verify the signed build and isolated real CPU media handoff. Live GPU handoff remains unverified.
+
 ### v0.0.8-dev Rev 75 — Broker profile compatibility
 
 - Accept null optional environment and MCP settings in Maya profiles when preparing the Broker copy.
