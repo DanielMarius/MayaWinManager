@@ -1,5 +1,9 @@
 # Maya Win-Manager changelog
 
+### v0.0.8-dev Rev 74 — Local Maya profile follow-up
+
+- Preserve DSpark and `MAYA_DS4_SLOT_KEEP=1` in the local 1214 profile for its next launch. The current running engine was left unchanged, so DSpark startup remains unverified.
+
 ### v0.0.8-dev Rev 74 — Installed model details
 
 - Count Qwen files and DeepSeek weight shards from their configured locations. Show catalog-matched sources and separate source and setup lines on installed model cards.

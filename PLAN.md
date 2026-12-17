@@ -1,5 +1,13 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## v0.0.8-dev Rev 74 — Maya update and profile follow-up — 2026-12-17
+
+- [x] Correct the managed update's Windows process-stop race and update Maya through Win-Manager to v1.2.21. Verify the 1214 model, vision, 262,144-token context and idle health.
+- [x] Restore the local 1214 profile's DSpark and `MAYA_DS4_SLOT_KEEP=1` settings for the next launch. The running engine still has DSpark off and was not restarted for this profile change. A verified backup is in Maya's update-backups folder.
+- [x] Verify the saved profile using Maya's own settings parser and environment exporter. The 1214 pack contains DSpark tensors.
+- [ ] Verify DSpark startup and performance during a separately authorized restart. The previous running engine remains available.
+- [ ] Verify the live GPU Broker handoff and recovery when an authorized idle window is available. Offline CPU media generation and mock-Maya recovery passed.
+
 ## v0.0.8-dev Rev 74 — Installed model details — 2026-12-17
 
 - [x] Install Qwen4 35B A3B UD-Q8_K_XL and its CUDA engine, with pinned file hashes checked. Keep the existing DeepSeek runtime online.
