@@ -4,7 +4,7 @@
 
 - Display image search results and Broker artifacts in chat, preserve attribution and support images in subsequent vision requests. Enable Broker MCP tools in Chat defaults to use them.
 - Fix Windows test fixture creation and remove obsolete Win-Control references from the worker path. All 14 native regression groups passed.
-- Verify a live GPU-generated image and its visual description through Win-Manager. A single comparable prompt measured 18.04 tok/s with automatic threads and 31.28 tok/s with 16 threads. Results vary by workload.
+- Verify a live GPU-generated image and its visual description through Win-Manager. One comparable prompt measured 18.04 tok/s on automatic threads, 31.28 at 16, 32.94 at 20, and 16.40 at 12. All four outputs contained 1-200 in order. Results vary by workload.
 
 ### v0.0.8-dev Rev 77 — Parallel search result limits
 

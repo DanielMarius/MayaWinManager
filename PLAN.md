@@ -5,7 +5,7 @@
 - [x] Add native image search previews with attribution, persistent attachments and Broker artifact handoff to vision-capable chats. Remove stale Win-Control worker references.
 - [x] Verify flower search and a live GPU Broker image generation, inline display and visual description through Win-Manager. Broker MCP tools must be enabled in Chat defaults.
 - [x] Fix Windows web-tool fixture creation with unique paths and bounded retries. Run all 14 native regression groups and verify local executable signatures.
-- [x] Compare the same counting prompt via Manager. Automatic 24-thread selection produced 18.04 tok/s and 16 threads produced 31.28 tok/s in one run each. Keep 16 threads for further testing. Output lengths differed, and throughput varies by prompt.
+- [x] Compare the same counting prompt via Manager. Automatic 24-thread selection produced 18.04 tok/s, 16 threads 31.28, 20 threads 32.94, and 12 threads 16.40 in one run each. All outputs contained 1-200 in order. Keep 20 threads as the best observed setting. Output lengths differed, and throughput varies by workload.
 - [x] Restore Maya-only mode after testing through Win-Manager. Keep the 1214 profile, 262144 context, DSpark and ablation settings.
 
 ## v0.0.8-dev Rev 77 — Parallel search result limits — 2026-12-17
