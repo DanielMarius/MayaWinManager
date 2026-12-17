@@ -6,6 +6,9 @@
 - Verify a Manager-controlled restart on Windows. The engine wrote two slots and reused 5,336 tokens from disk on the next non-ablated turn. Restore the original ablation default after the test. All 14 native regression groups passed.
 - DeepSeek deliberately does not save ablated conversation slots. The chat transcript remains available for replay.
 
+- Verify live GPU Broker image handoff and restoration through Win-Manager. A non-ablated turn reused 11,553 saved tokens. Ablated requests still skip saved slots.
+- Repeated counting tests measured 31.28 and 19.68 tok/s at 16 threads and 32.94 and 17.80 tok/s at 20. Both preserved the requested sequence. Keep 20 threads while recording the variability.
+
 ### v0.0.8-dev Rev 79 — Image chat and Windows tools
 
 - Display image search results and Broker artifacts in chat, preserve attribution and support images in subsequent vision requests. Enable Broker MCP tools in Chat defaults to use them.

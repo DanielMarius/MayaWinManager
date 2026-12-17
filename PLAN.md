@@ -6,6 +6,9 @@
 - [x] Request and verify model unload before stopping the verified Maya server. Refuse busy or unverified endpoints and cover the decision with native fixtures.
 - [x] Build, test and deploy the locally signed Manager. All 14 native regression groups passed. A Manager-controlled restart wrote two slots, and a non-ablated follow-up reused 5,336 tokens from disk. Restore ablation and verify idle health.
 
+- [x] Verify a live GPU Broker image handoff through Win-Manager and restore Maya-only mode with ablation enabled. A non-ablated handoff reused 11,553 cached tokens. DeepSeek skips slot reuse for ablated requests.
+- [x] Repeat the counting test at 16 and 20 CPU threads. The 16-thread runs measured 31.28 and 19.68 tok/s, and the 20-thread runs measured 32.94 and 17.80 tok/s. All outputs contained 1-200 in order. Retain the prior 20-thread setting. The two-run averages are similar and do not establish a reliable winner.
+
 ## v0.0.8-dev Rev 79 — Image handoff and web tools — 2026-12-17
 
 - [x] Add native image search previews with attribution, persistent attachments and Broker artifact handoff to vision-capable chats. Remove stale Win-Control worker references.
