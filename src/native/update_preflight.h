@@ -5,6 +5,12 @@
 #include <filesystem>
 #include <string_view>
 
+inline std::string MayaUpdateStringOr(const Json &object, const char *key, const std::string &fallback)
+{
+    if (!object.is_object() || !object.contains(key) || !object[key].is_string()) return fallback;
+    return object[key].get<std::string>();
+}
+
 inline bool MayaUpdateCheckEligible(bool checked, bool inFlight, bool watching, bool recovering) noexcept
 {
     return !checked && !inFlight && !watching && !recovering;
@@ -45,11 +51,19 @@ inline bool MayaUpdateManagerFallbackForBlocker(std::string_view blocker) noexce
 {
     if (blocker.find("changed by hand") != std::string_view::npos)
         return true;
+    if (blocker.find("not a git checkout") != std::string_view::npos &&
+        blocker.find("downloaded as an archive") != std::string_view::npos)
+        return true;
     if (blocker.find("Local tracked changes conflict with Maya ") != std::string_view::npos)
         return true;
     return blocker.find("not started by") != std::string_view::npos &&
            blocker.find("setup.sh") != std::string_view::npos &&
            blocker.find("START-MAYA.bat") != std::string_view::npos;
+}
+
+inline bool MayaUpdateCheckBrokerMediaGateFallback(std::string_view blocker) noexcept
+{
+    return blocker == "Maya is reserved for a media job. Retry after the Broker restores the model.";
 }
 
 inline bool MayaUpdateRecheckedTagMatches(const Json &check, const std::string &requestedTag)
@@ -77,6 +91,39 @@ inline bool MayaUpdateCheckVerified(const Json &update)
     return update["newer"].get<bool>()
         ? update["current"].get<std::string>() != update["latest"]["version"].get<std::string>()
         : update["current"].get<std::string>() == update["latest"]["version"].get<std::string>();
+}
+
+// The engine's update endpoint can lag behind Project Maya's official GitHub
+// release metadata. Win-Manager may use the GitHub result only after both
+// sources agree on the installed version and the Manager result is verified.
+inline bool MayaUpdateManagerReleaseCanReconcile(const Json &engine, const Json &manager)
+{
+    if (!MayaUpdateCheckVerified(engine) || !MayaUpdateCheckVerified(manager) ||
+        !manager["newer"].get<bool>())
+        return false;
+    return engine["current"].get<std::string>() == manager["current"].get<std::string>();
+}
+
+inline std::string MayaUpdateOwnershipBlocker(bool apiResponding)
+{
+    if (apiResponding)
+        return "Maya is responding, but Win-Manager cannot verify ownership of its process. It may be running at a different Windows privilege level or from another Maya folder. No update was started; use the same Maya folder and privilege level in Win-Manager, then retry.";
+    return "Maya stopped after preflight; check its status and retry the update.";
+}
+
+inline bool MayaUpdateStartConfirmed(const Json &response)
+{
+    if (!response.is_object()) return false;
+    const auto completed = response.find("managed_complete");
+    if (completed != response.end() && completed->is_boolean() && completed->get<bool>()) return false;
+    const auto updateStarted = response.find("update_started");
+    if (updateStarted != response.end() && updateStarted->is_boolean() && updateStarted->get<bool>()) return true;
+    const auto update = response.find("update");
+    if (update == response.end() || !update->is_object()) return false;
+    const auto state = update->find("state");
+    if (state == update->end() || !state->is_string()) return false;
+    const auto &value = state->get_ref<const std::string &>();
+    return value == "accepted" || value == "updating";
 }
 
 inline std::wstring MayaDependencyCheckModel(const Json &config)
@@ -183,16 +230,24 @@ inline std::string MayaUpdatePreflightText(const Json &result)
     std::string out = "Maya v" + text(latest, "version") + " is available.\n";
     const bool online = boolean(result, "online");
     out += online ? "Check mode: Maya API online.\n"
-                  : "Check mode: Maya API offline; Manager will apply the source update and start Maya.\n";
+                  : "Check mode: Maya API offline.\n";
     const bool ready = boolean(result, "ready") && boolean(result, "dependency_ok");
     out += ready ? "Preflight passed.\n" : "Preflight is blocked.\n";
     if (boolean(result, "managed_restart"))
         out += online ? "Update route: Manager will wait for Maya's request queue, make and verify backups, update the source, restart Maya and verify the model.\n"
                       : "Update route: Manager will make and verify backups, update the source, start Maya and verify the model.\n";
+    else if (ready && !online)
+        out += "Update route: Manager will make and verify backups, update the source, and leave Maya stopped.\n";
     const auto blocker = text(update, "blocker");
+    const auto apiTag = text(update, "api_reported_tag");
+    const auto officialTag = text(latest, "tag");
+    if (!apiTag.empty() && !officialTag.empty() && apiTag != officialTag)
+        out += "Maya's update API reported " + apiTag + "; Win-Manager rechecked Project Maya on GitHub and will use " + officialTag + ".\n";
     if (boolean(update, "preserve_tracked_changes"))
         out += std::to_string(preservedCount(update)) +
-               " locally changed files will be backed up and reapplied.\n";
+               (boolean(update, "preserve_source_files_in_place")
+                    ? " locally changed Maya source files will be left in place.\n"
+                    : " locally changed files will be backed up and reapplied.\n");
     if (boolean(update, "normalized_version"))
         out += "The local VERSION value will follow the Maya release; its previous file is backed up.\n";
     if (!ready)

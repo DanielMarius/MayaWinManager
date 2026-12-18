@@ -1,5 +1,6 @@
 #pragma once
 
+#include "broker_paths.h"
 #include "../../src/config.h"
 #include <wincrypt.h>
 #include <algorithm>
@@ -14,7 +15,8 @@ namespace maya_broker {
 
 class MediaArtifactStore {
 public:
-    explicit MediaArtifactStore(std::filesystem::path galleryRoot) : root_(std::move(galleryRoot)) {}
+    explicit MediaArtifactStore(std::filesystem::path galleryRoot)
+        : root_(std::move(galleryRoot)), brokerRoot_(root_.parent_path()), dataRoot_(brokerRoot_.parent_path()) {}
 
     Json Save(const std::string& mode, const Json& request, const Json& completedJob) const {
         if (mode != "image" && mode != "video") throw std::runtime_error("Unknown media artifact type.");
@@ -88,10 +90,11 @@ public:
 
     Json List() const {
         Json result = Json::array();
-        if (!std::filesystem::exists(root_)) return result;
-        if (IsReparsePoint(root_)) throw std::runtime_error("The Broker gallery directory cannot be a reparse point.");
+        if (!ExistingSafeDirectory(dataRoot_, true)) return result;
+        BrokerRequireSafeDirectoryChain(dataRoot_);
+        if (!ExistingSafeDirectory(brokerRoot_, true) || !ExistingSafeDirectory(root_, true)) return result;
         for (const auto& entry : std::filesystem::directory_iterator(root_)) {
-            if (entry.is_symlink() || entry.path().extension() != L".json") continue;
+            if (entry.is_symlink() || IsReparsePoint(entry.path()) || entry.path().extension() != L".json") continue;
             const auto size = entry.file_size();
             if (size > 1024 * 1024) continue;
             std::ifstream file(entry.path(), std::ios::binary);
@@ -102,8 +105,8 @@ public:
             if (!item.is_object() || !item.contains("file") || !item["file"].is_string()) continue;
             const auto name = item["file"].get<std::string>();
             if (name.find_first_of("/\\:") != std::string::npos || name == "." || name == "..") continue;
-            const auto mediaPath = root_ / Wide(name);
-            if (!std::filesystem::is_regular_file(mediaPath) || IsReparsePoint(mediaPath)) continue;
+            const auto mediaPath = BrokerExistingGalleryFile(dataRoot_, Wide(name));
+            if (mediaPath.empty() || !std::filesystem::is_regular_file(mediaPath)) continue;
             result.push_back(item);
         }
         return result;
@@ -115,11 +118,34 @@ private:
         return attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
     }
 
-    void EnsureGalleryDirectory() const {
-        std::error_code error;
-        std::filesystem::create_directories(root_, error);
-        if (error || !std::filesystem::is_directory(root_) || IsReparsePoint(root_))
+    static bool ExistingSafeDirectory(const std::filesystem::path& path, bool allowMissing) {
+        const DWORD attributes = GetFileAttributesW(path.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            const DWORD error = GetLastError();
+            if (allowMissing && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) return false;
+            throw std::runtime_error("The Broker gallery path could not be inspected safely.");
+        }
+        if (attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+            throw std::runtime_error("The Broker gallery path cannot pass through a reparse point.");
+        if (!(attributes & FILE_ATTRIBUTE_DIRECTORY))
+            throw std::runtime_error("A Broker gallery path component is not a directory.");
+        return true;
+    }
+
+    static void EnsureManagedDirectory(const std::filesystem::path& path) {
+        if (ExistingSafeDirectory(path, true)) return;
+        if (!CreateDirectoryW(path.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
             throw std::runtime_error("The Broker gallery directory could not be created safely.");
+        if (!ExistingSafeDirectory(path, false))
+            throw std::runtime_error("The Broker gallery directory could not be verified safely.");
+    }
+
+    void EnsureGalleryDirectory() const {
+        if (!ExistingSafeDirectory(dataRoot_, false))
+            throw std::runtime_error("The Maya data directory is not available for the Broker gallery.");
+        BrokerRequireSafeDirectoryChain(dataRoot_);
+        EnsureManagedDirectory(brokerRoot_);
+        EnsureManagedDirectory(root_);
     }
 
     static std::wstring NewId() {
@@ -188,6 +214,8 @@ private:
     }
 
     std::filesystem::path root_;
+    std::filesystem::path brokerRoot_;
+    std::filesystem::path dataRoot_;
 };
 
 } // namespace maya_broker

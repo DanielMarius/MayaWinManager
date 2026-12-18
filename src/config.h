@@ -5,6 +5,7 @@
 #include <fstream>
 #include <string>
 #include <stdexcept>
+#include <system_error>
 #include "third_party/nlohmann/json.hpp"
 using Json=nlohmann::ordered_json;
 inline std::wstring Wide(const std::string& text) {
@@ -47,16 +48,127 @@ inline bool ClearMayaApiKeyOverride() {
     if(CredDeleteW(MayaApiKeyCredentialName(),CRED_TYPE_GENERIC,0)) return true;
     return GetLastError()==ERROR_NOT_FOUND;
 }
+inline const wchar_t* MayaWebSearchCredentialName() { return L"MayaXS.NativeManager.TavilyApiKey"; }
+inline bool MayaWebSearchApiKeyTextValid(const std::wstring& key) {
+    if(key.size()<8 || key.size()>1024) return false;
+    for(const auto c:key) if(c<0x21 || c>0x7e) return false;
+    return true;
+}
+inline std::wstring ReadMayaWebSearchApiKey() {
+    PCREDENTIALW credential=nullptr;
+    if(!CredReadW(MayaWebSearchCredentialName(),CRED_TYPE_GENERIC,0,&credential)) return {};
+    std::wstring key;
+    if(credential->CredentialBlob && credential->CredentialBlobSize<=CRED_MAX_CREDENTIAL_BLOB_SIZE &&
+       credential->CredentialBlobSize % sizeof(wchar_t)==0)
+        key.assign(reinterpret_cast<const wchar_t*>(credential->CredentialBlob),credential->CredentialBlobSize/sizeof(wchar_t));
+    CredFree(credential);
+    while(!key.empty() && key.back()==L'\0') key.pop_back();
+    if(!MayaWebSearchApiKeyTextValid(key)) {
+        if(!key.empty()) SecureZeroMemory(key.data(),key.size()*sizeof(wchar_t));
+        return {};
+    }
+    return key;
+}
+inline bool HasMayaWebSearchApiKey() {
+    auto key=ReadMayaWebSearchApiKey();
+    const bool present=!key.empty();
+    if(!key.empty()) SecureZeroMemory(key.data(),key.size()*sizeof(wchar_t));
+    return present;
+}
+inline bool SaveMayaWebSearchApiKey(const std::wstring& key) {
+    if(!MayaWebSearchApiKeyTextValid(key) || key.size()*sizeof(wchar_t)>CRED_MAX_CREDENTIAL_BLOB_SIZE) return false;
+    CREDENTIALW credential{};
+    credential.Type=CRED_TYPE_GENERIC;
+    credential.TargetName=const_cast<LPWSTR>(MayaWebSearchCredentialName());
+    credential.Persist=CRED_PERSIST_LOCAL_MACHINE;
+    credential.UserName=const_cast<LPWSTR>(L"Maya Agent Tavily Search");
+    credential.CredentialBlob=reinterpret_cast<LPBYTE>(const_cast<wchar_t*>(key.c_str()));
+    credential.CredentialBlobSize=static_cast<DWORD>(key.size()*sizeof(wchar_t));
+    return CredWriteW(&credential,0)!=FALSE;
+}
+inline bool ClearMayaWebSearchApiKey() {
+    if(CredDeleteW(MayaWebSearchCredentialName(),CRED_TYPE_GENERIC,0)) return true;
+    return GetLastError()==ERROR_NOT_FOUND;
+}
+inline const wchar_t* MayaBraveSearchCredentialName() { return L"MayaXS.NativeManager.BraveSearchApiKey"; }
+inline bool MayaBraveSearchApiKeyTextValid(const std::wstring& key) {
+    if(key.size()<8 || key.size()>1024) return false;
+    for(const auto c:key) if(c<0x21 || c>0x7e) return false;
+    return true;
+}
+inline std::wstring ReadMayaBraveSearchApiKey() {
+    PCREDENTIALW credential=nullptr;
+    if(!CredReadW(MayaBraveSearchCredentialName(),CRED_TYPE_GENERIC,0,&credential)) return {};
+    std::wstring key;
+    if(credential->CredentialBlob && credential->CredentialBlobSize<=CRED_MAX_CREDENTIAL_BLOB_SIZE &&
+       credential->CredentialBlobSize % sizeof(wchar_t)==0)
+        key.assign(reinterpret_cast<const wchar_t*>(credential->CredentialBlob),credential->CredentialBlobSize/sizeof(wchar_t));
+    CredFree(credential);
+    while(!key.empty() && key.back()==L'\0') key.pop_back();
+    if(!MayaBraveSearchApiKeyTextValid(key)) {
+        if(!key.empty()) SecureZeroMemory(key.data(),key.size()*sizeof(wchar_t));
+        return {};
+    }
+    return key;
+}
+inline bool HasMayaBraveSearchApiKey() {
+    auto key=ReadMayaBraveSearchApiKey();
+    const bool present=!key.empty();
+    if(!key.empty()) SecureZeroMemory(key.data(),key.size()*sizeof(wchar_t));
+    return present;
+}
+inline bool SaveMayaBraveSearchApiKey(const std::wstring& key) {
+    if(!MayaBraveSearchApiKeyTextValid(key) || key.size()*sizeof(wchar_t)>CRED_MAX_CREDENTIAL_BLOB_SIZE) return false;
+    CREDENTIALW credential{};
+    credential.Type=CRED_TYPE_GENERIC;
+    credential.TargetName=const_cast<LPWSTR>(MayaBraveSearchCredentialName());
+    credential.Persist=CRED_PERSIST_LOCAL_MACHINE;
+    credential.UserName=const_cast<LPWSTR>(L"Maya Agent Brave Search");
+    credential.CredentialBlob=reinterpret_cast<LPBYTE>(const_cast<wchar_t*>(key.c_str()));
+    credential.CredentialBlobSize=static_cast<DWORD>(key.size()*sizeof(wchar_t));
+    return CredWriteW(&credential,0)!=FALSE;
+}
+inline bool ClearMayaBraveSearchApiKey() {
+    if(CredDeleteW(MayaBraveSearchCredentialName(),CRED_TYPE_GENERIC,0)) return true;
+    return GetLastError()==ERROR_NOT_FOUND;
+}
+inline bool SamePath(std::wstring a,std::wstring b);
+inline bool MayaModelProfileFilename(const std::wstring& name) {
+    return name.size()>=11 && name.compare(0,5,L"maya-")==0 &&
+        name.compare(name.size()-5,5,L".json")==0 &&
+        name.find(L".shared-settings.json")==std::wstring::npos;
+}
+inline std::filesystem::path ResolveMayaProfilePath(const std::filesystem::path& root,
+                                                    const std::filesystem::path& profile,
+                                                    const std::filesystem::path& privateRuntimeDirectory={}) {
+    std::error_code error;
+    const auto canonicalRoot=std::filesystem::canonical(root,error);
+    if(error || !std::filesystem::is_directory(canonicalRoot,error) || error)
+        throw std::runtime_error("The selected Maya folder is unavailable.");
+    const auto requested=profile.is_absolute()?profile:canonicalRoot/profile;
+    const auto canonicalProfile=std::filesystem::canonical(requested,error);
+    if(error || !std::filesystem::is_regular_file(canonicalProfile,error) || error)
+        throw std::runtime_error("Cannot read the selected Maya model profile.");
+    bool allowedParent=SamePath(canonicalProfile.parent_path().wstring(),canonicalRoot.wstring());
+    if(!allowedParent && !privateRuntimeDirectory.empty()) {
+        error.clear();
+        const auto canonicalRuntime=std::filesystem::canonical(privateRuntimeDirectory,error);
+        allowedParent=!error && std::filesystem::is_directory(canonicalRuntime,error) && !error &&
+            SamePath(canonicalProfile.parent_path().wstring(),canonicalRuntime.wstring());
+    }
+    if(!allowedParent || !MayaModelProfileFilename(canonicalProfile.filename().wstring()))
+        throw std::runtime_error("Maya profiles must be maya-*.json files in the selected Maya folder or the explicitly trusted Broker runtime folder.");
+    return canonicalProfile;
+}
 struct Configuration {
     std::wstring host=L"127.0.0.1",model=L"Maya";
     std::wstring apiKey;
     bool apiKeyOverride=false;
     unsigned short port=8082;
     explicit Configuration(const std::filesystem::path& root,const std::filesystem::path& profile=L"maya-ds4.json",
-                           bool readCredentialOverride=true) {
-        auto config=profile.is_absolute()?profile:root/profile;
-        auto name=config.filename().wstring();
-        if(name!=L"maya-ds4.json" && name!=L"maya-ds4-abliterated.json") throw std::runtime_error("Unknown Maya profile.");
+                           bool readCredentialOverride=true,
+                           const std::filesystem::path& privateRuntimeDirectory={}) {
+        const auto config=ResolveMayaProfilePath(root,profile,privateRuntimeDirectory);
         std::ifstream file(config); if(!file) throw std::runtime_error("Cannot read the selected Maya profile.");
         Json data; file>>data;
         host=Wide(data.value("host",std::string("127.0.0.1")));

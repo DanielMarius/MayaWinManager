@@ -168,6 +168,10 @@ try {
     $line = $responseTask.Result
     if ([string]::IsNullOrWhiteSpace($line)) { throw 'The native MCP bridge returned an empty response.' }
     $response = $line | ConvertFrom-Json
+    $mcpResultError = $false
+    if ($response.result -and $response.result.PSObject.Properties['isError']) {
+        $mcpResultError = [bool]$response.result.isError
+    }
     $bridge.StandardInput.Close()
     $inputClosed = $true
     if (-not $bridge.WaitForExit(15000)) { throw 'The native MCP bridge did not exit after its response.' }
@@ -197,6 +201,7 @@ try {
     $gpuReleaseVerified = $mayaUnloadedObserved -and $null -ne $gpuDropMiB -and $gpuDropMiB -ge 1024
 
     "request_error=$([bool]$response.error)"
+    "mcp_result_error=$mcpResultError"
     "mcp_timeout_cancel_sent=$cancelSent"
     "media_samples=$($duringSamples.Count) maya_unloaded_observed=$mayaUnloadedObserved media_process_observed=$mediaObserved"
     "gpu_before_mib=$($beforeSnapshot.gpuUsedMiB) gpu_min_during_mib=$gpuMinimumDuring gpu_drop_mib=$gpuDropMiB gpu_after_mib=$($afterSnapshot.gpuUsedMiB)"
@@ -206,7 +211,7 @@ try {
     "broker_state=$($afterBroker.state) media_lease=$($afterBroker.media_lease) maya_health=$($afterHealth.status) unloaded=$($afterHealth.unloaded) model=$($afterHealth.model) busy=$($afterMaya.busy) queued=$($afterMaya.queued)"
     "gallery_before=$($galleryBefore.Count) gallery_after=$($galleryAfter.Count) new_artifact_count=$($newArtifacts.Count)"
 
-    if ($response.error -or -not $response.result -or $cancelSent -or
+    if ($response.error -or -not $response.result -or $mcpResultError -or $cancelSent -or
         $afterBroker.state -ne 'ready' -or $afterBroker.media_lease -or
         $afterHealth.status -ne 'ok' -or $afterHealth.unloaded -or
         $afterHealth.model -ne $beforeHealth.model -or

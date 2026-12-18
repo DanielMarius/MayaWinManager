@@ -10,7 +10,7 @@ class MayaRuntime {
 public:
     explicit MayaRuntime(std::filesystem::path directory, unsigned short port = 65535,
         std::filesystem::path profile=L"maya-ds4.json", std::wstring loopbackHostOverride={},
-        std::filesystem::path mcpConfig={});
+        std::filesystem::path mcpConfig={}, std::filesystem::path privateRuntimeDirectory={});
     std::vector<Process> Owned();
     void CheckStopAccess();
     bool PortAvailable() const;
@@ -23,6 +23,7 @@ public:
 private:
     std::filesystem::path root;
     std::filesystem::path configPath;
+    std::filesystem::path privateRuntimeDirectory;
     std::wstring python;
     unsigned short port;
     std::wstring host;

@@ -58,18 +58,46 @@ inline std::shared_ptr<WinHttpHandles> OpenLoopbackRequest(const wchar_t* method
                                     WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0);
     if (!h->request) throw std::runtime_error("Windows could not create the Broker loopback HTTP request.");
 
+    struct WipeWideString {
+        std::wstring& value;
+        void Wipe() noexcept {
+            if (!value.empty()) SecureZeroMemory(value.data(), value.size() * sizeof(wchar_t));
+        }
+        ~WipeWideString() noexcept { Wipe(); }
+    };
+
     std::wstring extra;
+    WipeWideString wipeExtra{extra};
+    size_t headerCapacity = 0;
     for (const auto& [name, value] : headers) {
         if (ProxyHopByHopHeader(name) || name.empty() || name.find_first_of("\r\n:") != std::string::npos ||
             value.find_first_of("\r\n") != std::string::npos) continue;
-        extra += Wide(name) + L": " + Wide(value) + L"\r\n";
+        const size_t lineCapacity = name.size() + value.size() + 4;
+        if (lineCapacity > extra.max_size() - headerCapacity)
+            throw std::runtime_error("The Maya proxy request headers are too large.");
+        headerCapacity += lineCapacity;
+    }
+    extra.reserve(headerCapacity);
+    for (const auto& [name, value] : headers) {
+        if (ProxyHopByHopHeader(name) || name.empty() || name.find_first_of("\r\n:") != std::string::npos ||
+            value.find_first_of("\r\n") != std::string::npos) continue;
+        std::wstring wideName = Wide(name);
+        WipeWideString wipeName{wideName};
+        std::wstring wideValue = Wide(value);
+        WipeWideString wipeValue{wideValue};
+        extra += wideName;
+        extra += L": ";
+        extra += wideValue;
+        extra += L"\r\n";
     }
     DWORD extraLength = extra.empty() ? 0 : static_cast<DWORD>(extra.size());
     const DWORD bodyLength = static_cast<DWORD>(body.size());
-    if (!WinHttpSendRequest(h->request,
+    const BOOL sent = WinHttpSendRequest(h->request,
             extra.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : extra.c_str(), extraLength,
             body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
-            bodyLength, bodyLength, 0) || !WinHttpReceiveResponse(h->request, nullptr))
+            bodyLength, bodyLength, 0);
+    wipeExtra.Wipe();
+    if (!sent || !WinHttpReceiveResponse(h->request, nullptr))
         throw std::runtime_error("Maya's private API did not return an HTTP response.");
     return h;
 }

@@ -1,7 +1,9 @@
 #pragma once
 #include "config.h"
+#include "authenticode.h"
 inline Json RunWorker(const std::filesystem::path& executable,const std::filesystem::path& root,const wchar_t* action,DWORD timeoutMs=45000,
     const std::filesystem::path& profile=L"maya-ds4.json",const std::string& input={},size_t outputLimit=131072) {
+    if(!MayaAuthenticodeValid(executable)) throw std::runtime_error("Maya Win-Manager blocked its Worker because its local Authenticode signature is missing or untrusted.");
     SECURITY_ATTRIBUTES security{sizeof(security),nullptr,TRUE};
     HANDLE read=nullptr,write=nullptr,inputRead=nullptr,inputWrite=nullptr,nullFile=INVALID_HANDLE_VALUE; PROCESS_INFORMATION process{};
     std::string output;
@@ -21,7 +23,7 @@ inline Json RunWorker(const std::filesystem::path& executable,const std::filesys
         if(inputRead) startup.hStdInput=inputRead;
         std::wstring command=L"\""+executable.wstring()+L"\" "+action+L" \""+root.wstring()+L"\" \""+(profile.is_absolute()?profile:root/profile).wstring()+L"\"";
         if(!CreateProcessW(executable.c_str(),command.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,
-            executable.parent_path().c_str(),&startup,&process)) throw std::runtime_error("MayaControlWorker.exe could not start.");
+            executable.parent_path().c_str(),&startup,&process)) throw std::runtime_error("MayaManagerWorker.exe could not start.");
         CloseHandle(write); write=nullptr;
         if(inputRead){CloseHandle(inputRead);inputRead=nullptr;}
         if(inputWrite){size_t offset=0;while(offset<input.size()){DWORD sent=0;const DWORD chunk=static_cast<DWORD>(std::min<size_t>(input.size()-offset,32768));if(!WriteFile(inputWrite,input.data()+offset,chunk,&sent,nullptr)||!sent)throw std::runtime_error("Could not send the secure worker input.");offset+=sent;}CloseHandle(inputWrite);inputWrite=nullptr;}

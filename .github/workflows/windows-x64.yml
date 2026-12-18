@@ -4,10 +4,16 @@ on:
   push:
     branches:
       - dev
+      - beta
       - main
+    tags:
+      - 'v*'
     paths:
       - '.github/workflows/windows-x64.yml'
       - 'build.ps1'
+      - 'package-release.ps1'
+      - 'release-lane.ps1'
+      - 'release-lane-tests.ps1'
       - 'src/**'
       - 'Broker/build.ps1'
       - 'Broker/build-media.ps1'
@@ -15,19 +21,27 @@ on:
       - 'Broker/tests/**'
       - 'installer/**'
       - 'VERSION'
+      - 'CHANNEL'
+      - 'REVISION'
       - 'LICENSE'
-
-permissions:
-  contents: read
+  workflow_dispatch:
+    inputs:
+      package_release:
+        description: 'Also package the unsigned ZIP and installer'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build:
     name: Build native apps and installer
     runs-on: windows-2022
     timeout-minutes: 90
+    permissions:
+      contents: write
     steps:
       - name: Check out Project Maya for release build layout
-        if: github.ref_name == 'main'
+        if: github.ref_name == 'main' || startsWith(github.ref_name, 'v1.')
         uses: actions/checkout@v7
         with:
           repository: mw00/project-maya
@@ -40,6 +54,19 @@ jobs:
         uses: actions/checkout@v7
         with:
           path: Maya-XS/WinManager
+
+      - name: Validate release lane policy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
+          Set-Location -LiteralPath $repo
+          & .\release-lane-tests.ps1
+          . .\release-lane.ps1
+          $version = (Get-Content -LiteralPath 'VERSION' -Raw).Trim()
+          $channel = (Get-Content -LiteralPath 'CHANNEL' -Raw).Trim()
+          Assert-MayaWinManagerReleaseLane -Version $version -Channel $channel -RefName $env:GITHUB_REF_NAME `
+            -RefType $env:GITHUB_REF_TYPE -RepoRoot $repo
 
       - name: Find Visual Studio x64 tools
         id: vs
@@ -59,7 +86,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
           Set-Location -LiteralPath $repo
-          & .\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -BuildRoot 'builds\ci\manager' -CandidateOnly
+          # The workflow packages an unsigned artifact for a later release-signing step; do not launch it.
+          & .\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -BuildRoot 'builds\ci\manager' -CandidateOnly -AllowUnsigned
 
       - name: Build Broker
         shell: pwsh
@@ -67,7 +95,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
           Set-Location -LiteralPath $repo
-          & .\Broker\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -OutputRoot 'builds\ci\broker' -CandidateOnly
+          & .\Broker\build.ps1 -VcVars64Path '${{ steps.vs.outputs.vcvars }}' -OutputRoot 'builds\ci\broker' -CandidateOnly -AllowUnsigned
 
       - name: Run offline Broker smoke checks
         if: hashFiles('Maya-XS/WinManager/Broker/tests/run-offline-smokes.ps1') != ''
@@ -89,16 +117,20 @@ jobs:
 
       - name: Package portable ZIP and installer
         id: package
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package_release == true)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $repo = Join-Path $env:GITHUB_WORKSPACE 'Maya-XS\WinManager'
           Set-Location -LiteralPath $repo
           $version = (Get-Content -LiteralPath 'VERSION' -Raw).Trim()
-          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION: $version" }
+          $channel = (Get-Content -LiteralPath 'CHANNEL' -Raw).Trim()
+          . .\release-lane.ps1
+          Assert-MayaWinManagerReleaseLane -Version $version -Channel $channel -RefName $env:GITHUB_REF_NAME `
+            -RefType $env:GITHUB_REF_TYPE -RepoRoot $repo
           $manager = Get-ChildItem -LiteralPath 'builds\ci\manager' -Directory -Filter '.build-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
           $broker = Get-ChildItem -LiteralPath 'builds\ci\broker' -Directory -Filter 'candidate-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
-          if ($env:GITHUB_REF_NAME -eq 'dev') {
+          if ($channel -eq 'dev') {
             $dist = Join-Path $repo 'builds\ci\dist'
           } else {
             $dist = Join-Path $env:RUNNER_TEMP 'MayaWinManager-dist'
@@ -116,10 +148,10 @@ jobs:
           $portableBroker = Join-Path $portable 'builds\Broker'
           New-Item -ItemType Directory -Path $portableBroker -Force | Out-Null
           Copy-Item -LiteralPath (Join-Path $broker.FullName 'MayaBroker.exe') -Destination $portableBroker
-          foreach ($file in @('VERSION','LICENSE','README.md','CHANGELOG.md','REQUIREMENTS.md')) {
+          foreach ($file in @('VERSION','CHANNEL','REVISION','LICENSE','README.md','CHANGELOG.md','REQUIREMENTS.md')) {
             if (Test-Path -LiteralPath $file -PathType Leaf) { Copy-Item -LiteralPath $file -Destination $portable }
           }
-          Copy-Item -LiteralPath 'build.ps1' -Destination $portable
+          Copy-Item -LiteralPath 'build.ps1','release-lane.ps1' -Destination $portable
           $portableBrokerSource = Join-Path $portable 'Broker'
           New-Item -ItemType Directory -Path $portableBrokerSource -Force | Out-Null
           Copy-Item -LiteralPath 'Broker\build.ps1','Broker\build-media.ps1' -Destination $portableBrokerSource -Force
@@ -138,12 +170,24 @@ jobs:
           & $iscc "/DAppVersion=$version" "/DManagerBuildDir=$($manager.FullName)" "/DBrokerBuildDir=$($broker.FullName)" "/DRepoRoot=$repo" "/DOutputDir=$dist" (Join-Path $repo 'installer\MayaWinManager.iss')
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installer compilation failed.' }
           Write-Output "Built unsigned x64 ZIP and installer for v$version. No signing credentials were used."
-          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "dist=$dist$([Environment]::NewLine)", [Text.UTF8Encoding]::new($false))
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "dist=$dist$([Environment]::NewLine)channel=$channel$([Environment]::NewLine)", [Text.UTF8Encoding]::new($false))
 
       - name: Upload unsigned distribution artifacts
         uses: actions/upload-artifact@v7
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.package_release == true)
         with:
           name: MayaWinManager-windows-x64-${{ github.sha }}
           path: ${{ steps.package.outputs.dist }}/*
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Maya Win-Manager ${{ github.ref_name }}
+          prerelease: ${{ steps.package.outputs.channel != 'main' }}
+          generate_release_notes: true
+          files: ${{ steps.package.outputs.dist }}/*
+          fail_on_unmatched_files: true

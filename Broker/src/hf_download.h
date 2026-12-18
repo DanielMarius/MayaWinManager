@@ -1,5 +1,7 @@
 #pragma once
 
+#include "broker_paths.h"
+#include "hf_account_policy.h"
 #include "hf_asset_policy.h"
 #include "hf_catalog.h"
 #include "hf_integrity.h"
@@ -29,6 +31,18 @@ struct HfDownloadResponse {
     HfDownloadResponse& operator=(const HfDownloadResponse&) = delete;
 };
 
+inline Json MakeHfDownloadResult(const char* status, const std::string& repository,
+                                 const std::string& category, const std::string& commit,
+                                 const std::filesystem::path& finalPath, uint64_t size,
+                                 const HubFileIntegrity& integrity) {
+    Json value{{"status", status}, {"repository", repository}, {"category", category},
+               {"revision", commit}, {"path", Utf8(finalPath.wstring())}, {"size_bytes", size},
+               {"integrity", Json{{"algorithm", integrity.algorithm}}}, {"token_exposed", false}};
+    if (!integrity.expected.empty()) value["integrity"]["expected"] = integrity.expected;
+    if (integrity.algorithm == "sha256") value["sha256"] = integrity.expected;
+    else value["sha256"] = nullptr;
+    return value;
+}
 class HfDownloader {
 public:
     Json DownloadSelectedFile(const std::filesystem::path& managerRoot, const std::wstring& accountId,
@@ -73,13 +87,7 @@ public:
         const auto statePath = std::filesystem::path(finalPath.wstring() + L".partial.json");
         const auto manifestPath = std::filesystem::path(finalPath.wstring() + L".download.json");
         const auto result = [&](const char* status) {
-            Json value{{"status", status}, {"repository", repository}, {"category", category},
-                       {"revision", commit}, {"path", Utf8(finalPath.wstring())}, {"size_bytes", size},
-                       {"integrity", Json{{"algorithm", integrity.algorithm}}}};
-            if (!integrity.expected.empty()) value["integrity"]["expected"] = integrity.expected;
-            if (integrity.algorithm == "sha256") value["sha256"] = integrity.expected;
-            else value["sha256"] = nullptr;
-            return value;
+            return MakeHfDownloadResult(status, repository, category, commit, finalPath, size, integrity);
         };
 
         EnsureDirectories(managerRoot, assetRoot, finalPath.parent_path());
@@ -150,8 +158,7 @@ public:
                     if (location.Empty()) throw std::runtime_error("Hugging Face storage returned an invalid redirect.");
                     auto nextUrl = ParseTrustedRedirect(location.Get(), url.host);
                     location.Clear();
-                    sendToken = sendToken && IsHfTokenOriginHost(url.host) &&
-                                IsHfTokenOriginHost(nextUrl.host);
+                    sendToken = CanForwardHfToken(sendToken, url.host, nextUrl.host);
                     url.host = std::move(nextUrl.host);
                     urlPath = SecretText(std::move(nextUrl.path));
                     continue;
@@ -338,21 +345,16 @@ private:
         URL_COMPONENTS components{};
         components.dwStructSize = sizeof(components);
         components.dwSchemeLength = components.dwHostNameLength = -1;
-        components.dwUrlPathLength = components.dwExtraInfoLength = components.dwUserNameLength = -1;
-        if (!WinHttpCrackUrl(location.c_str(), 0, 0, &components) || components.nScheme != INTERNET_SCHEME_HTTPS ||
-            components.nPort != INTERNET_DEFAULT_HTTPS_PORT || components.dwUserNameLength != 0 ||
+        components.dwUrlPathLength = components.dwExtraInfoLength = components.dwUserNameLength =
+            components.dwPasswordLength = -1;
+        if (!WinHttpCrackUrl(location.c_str(), 0, 0, &components) || components.dwUserNameLength != 0 ||
+            components.dwPasswordLength != 0 ||
             components.dwHostNameLength == 0 || components.dwHostNameLength > 253)
             throw std::runtime_error("Hugging Face returned an unsafe download redirect.");
-        const std::wstring host(components.lpszHostName, components.dwHostNameLength);
-        const auto lowerHost = [&] { std::wstring s = host; std::transform(s.begin(), s.end(), s.begin(), towlower); return s; }();
-        const auto endsWith = [&](const wchar_t* suffix) {
-            const size_t length = wcslen(suffix);
-            return lowerHost.size() > length && lowerHost.compare(lowerHost.size() - length, length, suffix) == 0 &&
-                   lowerHost[lowerHost.size() - length - 1] == L'.';
-        };
-        if (lowerHost != L"huggingface.co" && lowerHost != L"hf.co" &&
-            !endsWith(L"huggingface.co") && !endsWith(L"hf.co"))
+        const std::wstring_view hostView(components.lpszHostName, components.dwHostNameLength);
+        if (!IsTrustedHfStorageOrigin(components.nScheme == INTERNET_SCHEME_HTTPS, components.nPort, hostView))
             throw std::runtime_error("Hugging Face redirected the file outside its trusted HTTPS storage domains.");
+        const std::wstring host(hostView);
         std::wstring path(components.lpszUrlPath, components.dwUrlPathLength);
         if (components.dwExtraInfoLength) path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
         if (path.empty() || path.front() != L'/' || path.find(L'#') != std::wstring::npos)
@@ -400,6 +402,7 @@ private:
                                   const std::filesystem::path& leaf) {
         const auto manager = managerRoot.lexically_normal();
         const auto normalizedRoot = root.lexically_normal();
+        BrokerRequireSafeDirectoryChain(manager);
         const auto rootRelative = normalizedRoot.lexically_relative(manager);
         if (rootRelative.empty() || rootRelative.is_absolute() || rootRelative.native().rfind(L"..", 0) == 0)
             throw std::runtime_error("The Broker asset root is outside the Win-Manager directory.");

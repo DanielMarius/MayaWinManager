@@ -30,6 +30,22 @@ struct HttpRequest {
     std::vector<char> body;
 };
 
+struct HttpStringWiper {
+    std::string& value;
+    ~HttpStringWiper() noexcept {
+        if (!value.empty()) SecureZeroMemory(value.data(), value.size());
+    }
+};
+
+struct HttpAuthorizationWiper {
+    HttpRequest& request;
+    ~HttpAuthorizationWiper() noexcept {
+        const auto found = request.headers.find("authorization");
+        if (found != request.headers.end() && !found->second.empty())
+            SecureZeroMemory(found->second.data(), found->second.size());
+    }
+};
+
 struct HttpResponse {
     USHORT status = 200;
     std::string contentType = "application/json; charset=utf-8";
@@ -178,8 +194,10 @@ private:
     class SocketReader {
     public:
         explicit SocketReader(SOCKET socket) : socket_(socket) {}
+        ~SocketReader() { SecureZeroMemory(buffer_.data(), buffer_.size()); }
 
         bool ReadLine(std::string& line, size_t maximum) {
+            if (!line.empty()) SecureZeroMemory(line.data(), line.size());
             line.clear();
             bool sawCarriageReturn = false;
             for (;;) {
@@ -253,11 +271,11 @@ private:
         return value;
     }
 
-    static std::string Trim(std::string value) {
+    static std::string Trim(std::string_view value) {
         const auto first = value.find_first_not_of(" \t");
         if (first == std::string::npos) return {};
         const auto last = value.find_last_not_of(" \t");
-        return value.substr(first, last - first + 1);
+        return std::string(value.substr(first, last - first + 1));
     }
 
     static bool ValidHeaderValue(const std::string& value) noexcept {
@@ -280,6 +298,7 @@ private:
         SocketReader reader(socket);
         size_t totalHeaderBytes = 0;
         std::string line;
+        HttpStringWiper wipeLine{line};
         if (!reader.ReadLine(line, 8192)) return false;
         totalHeaderBytes += line.size() + 2;
         const auto firstSpace = line.find(' ');
@@ -302,6 +321,7 @@ private:
         catch (...) { throw HttpProtocolError(400, "HTTP request target is not valid UTF-8."); }
 
         for (;;) {
+            HttpStringWiper wipeLine{line};
             if (!reader.ReadLine(line, 16 * 1024)) throw HttpProtocolError(400, "HTTP headers ended unexpectedly.");
             totalHeaderBytes += line.size() + 2;
             if (totalHeaderBytes > MaximumHeaderBytes) throw HttpProtocolError(431, "HTTP headers exceed 64 KiB.");
@@ -315,12 +335,13 @@ private:
             if (!std::all_of(name.begin(), name.end(), [](unsigned char c) { return IsTokenChar(c); }))
                 throw HttpProtocolError(400, "HTTP header name is invalid.");
             name = Lower(std::move(name));
-            auto value = Trim(line.substr(colon + 1));
+            auto value = Trim(std::string_view(line).substr(colon + 1));
+            HttpStringWiper wipeValue{value};
             if (!ValidHeaderValue(value)) throw HttpProtocolError(400, "HTTP header value is invalid.");
             const auto previous = request.headers.find(name);
             if (previous != request.headers.end()) {
-                if (name == "content-length" || name == "transfer-encoding" || name == "host")
-                    throw HttpProtocolError(400, "Duplicate framing or host headers are not accepted.");
+                if (name == "content-length" || name == "transfer-encoding" || name == "host" || name == "authorization")
+                    throw HttpProtocolError(400, "Duplicate framing, host, or authorization headers are not accepted.");
                 previous->second += ", " + value;
             } else request.headers.emplace(std::move(name), std::move(value));
         }
@@ -479,6 +500,7 @@ private:
                        reinterpret_cast<const char*>(&receiveTimeoutMs), sizeof(receiveTimeoutMs));
             try {
                 HttpRequest request;
+                HttpAuthorizationWiper wipeAuthorization{request};
                 if (ReadRequest(client, request)) {
                     const bool head = request.method == "HEAD";
                     auto response = handler_(std::move(request));

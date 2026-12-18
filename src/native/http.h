@@ -32,11 +32,24 @@ inline std::string NativeHttpApiErrorText(const std::string &body, unsigned stat
     return fallback;
 }
 
+inline bool NativeMayaIsLoopbackHost(std::wstring host)
+{
+    std::transform(host.begin(), host.end(), host.begin(), [](wchar_t ch) { return static_cast<wchar_t>(towlower(ch)); });
+    return host == L"localhost" || host == L"127.0.0.1" || host == L"::1" || host == L"[::1]";
+}
+
 class MayaHttp {
 public:
     explicit MayaHttp(Configuration config) : cfg(std::move(config)) {}
-    HttpReply Request(const wchar_t* method,const wchar_t* path,const Json* body=nullptr) const {
-        auto session=OpenSession(); auto conn=WinHttpConnect(session,cfg.ConnectHost().c_str(),cfg.port,0);
+    HttpReply Request(const wchar_t* method,const wchar_t* path,const Json* body=nullptr,
+                      DWORD perOperationTimeoutMs=0) const {
+        auto session=OpenSession();
+        if(!session)throw std::runtime_error("Maya API connection failed.");
+        if(perOperationTimeoutMs && !WinHttpSetTimeouts(session,perOperationTimeoutMs,perOperationTimeoutMs,
+                                                         perOperationTimeoutMs,perOperationTimeoutMs)) {
+            WinHttpCloseHandle(session);throw std::runtime_error("Maya API timeout could not be configured.");
+        }
+        auto conn=WinHttpConnect(session,cfg.ConnectHost().c_str(),cfg.port,0);
         auto req=conn?WinHttpOpenRequest(conn,method,path,nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,0):nullptr;
         if(!req){if(conn)WinHttpCloseHandle(conn);WinHttpCloseHandle(session);throw std::runtime_error("Maya API connection failed.");}
         auto headers=Headers(body!=nullptr);std::string data=body?body->dump(-1,' ',false,Json::error_handler_t::replace):std::string();
@@ -47,7 +60,9 @@ public:
         if(!sent)throw std::runtime_error("Maya API request failed.");
         return out;
     }
-    Json Get(const wchar_t* path) const { auto r=Request(L"GET",path);if(r.status<200||r.status>=300)ApiError(r);return Parse(r.body); }
+    Json Get(const wchar_t* path,DWORD perOperationTimeoutMs=0) const {
+        auto r=Request(L"GET",path,nullptr,perOperationTimeoutMs);if(r.status<200||r.status>=300)ApiError(r);return Parse(r.body);
+    }
     Json Post(const wchar_t* path,const Json& body) const { auto r=Request(L"POST",path,&body);if(r.status<200||r.status>=300)ApiError(r);return Parse(r.body); }
     Json ExtractAttachment(const std::string& encodedName,const std::string& bytes,
                            std::atomic<HINTERNET>& active,const std::atomic_bool& cancelled) const {
@@ -100,7 +115,16 @@ public:
                 DWORD n=sizeof(lastStatus);WinHttpQueryHeaders(req,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&lastStatus,&n,nullptr);
                 if(lastStatus<200||lastStatus>=300){std::string err;ReadAll(req,err,2*1024*1024);if(NativeChatNeedsApiKeyHint(lastStatus,payload!=nullptr))throw std::runtime_error(NativeChatApiKeyRequiredMessage);throw std::runtime_error(NativeHttpApiErrorText(err,lastStatus,true));}
                 std::string pending;char buf[8192];DWORD got=0;bool ended=false;
-                for(;;){got=0;if(!WinHttpReadData(req,buf,sizeof(buf),&got)){
+                for(;;){DWORD available=0;if(!WinHttpQueryDataAvailable(req,&available)){
+                        const DWORD error=GetLastError();
+                        if(job.empty())throw std::runtime_error(error==ERROR_WINHTTP_TIMEOUT?
+                            "Maya chat stream timed out before providing a resumable job ID.":
+                            "Maya chat stream disconnected before providing a resumable job ID.");
+                        break;
+                    }
+                    if(!available)break;
+                    const DWORD toRead=std::min<DWORD>(available,static_cast<DWORD>(sizeof(buf)));
+                    got=0;if(!WinHttpReadData(req,buf,toRead,&got)){
                         const DWORD error=GetLastError();
                         if(job.empty())throw std::runtime_error(error==ERROR_WINHTTP_TIMEOUT?
                             "Maya chat stream timed out before providing a resumable job ID.":
@@ -142,7 +166,13 @@ public:
     void Cancel(std::atomic<HINTERNET>& active) const {auto h=active.exchange(nullptr);if(h)WinHttpCloseHandle(h);}
 private:
     Configuration cfg;
-    static HINTERNET OpenSession(){auto s=WinHttpOpen(L"Maya Native Manager/1",WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,nullptr,nullptr,0);if(s)WinHttpSetTimeouts(s,5000,5000,30000,30000);return s;}
+    HINTERNET OpenSession() const {
+        const DWORD access = NativeMayaIsLoopbackHost(cfg.ConnectHost())
+            ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_DEFAULT_PROXY;
+        auto s=WinHttpOpen(L"Maya Native Manager/1",access,nullptr,nullptr,0);
+        if(s)WinHttpSetTimeouts(s,5000,5000,30000,30000);
+        return s;
+    }
     std::wstring Headers(bool json, bool stream=false) const {std::wstring h=L"Accept: "+std::wstring(stream?L"text/event-stream":L"application/json")+L"\r\n";if(json)h+=L"Content-Type: application/json\r\n";if(!cfg.apiKey.empty()){if(cfg.apiKey.find_first_of(L"\r\n")!=std::wstring::npos)throw std::runtime_error("Maya API key contains invalid characters.");h+=L"Authorization: Bearer "+cfg.apiKey+L"\r\n";}return h;}
     static void ReadAll(HINTERNET h,std::string& out,size_t limit){char b[8192];DWORD n=0;while(out.size()<limit&&WinHttpReadData(h,b,(DWORD)std::min<size_t>(sizeof(b),limit-out.size()),&n)&&n)out.append(b,n);}
     static Json Parse(const std::string& s){auto j=Json::parse(s,nullptr,false);if(j.is_discarded())throw std::runtime_error("Maya returned invalid JSON.");return j;}

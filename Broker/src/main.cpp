@@ -11,6 +11,7 @@
 #include "broker_service.h"
 #include "mcp_stdio.h"
 #include "../../src/native/broker_process.h"
+#include "../../src/authenticode.h"
 #include <fstream>
 #include <iostream>
 #include <cwchar>
@@ -32,12 +33,7 @@ int Preflight(const fs::path& mayaRoot, const fs::path& selectedProfile) {
         if (!fs::exists(mayaRoot / L"maya.py") || !fs::exists(mayaRoot / L"serve" / L"web"))
             throw std::runtime_error("The selected folder is not a complete Maya-XS installation.");
 
-        fs::path profile = selectedProfile.is_absolute() ? selectedProfile : mayaRoot / selectedProfile;
-        const auto normalProfile = mayaRoot / L"maya-ds4.json";
-        const auto abliteratedProfile = mayaRoot / L"maya-ds4-abliterated.json";
-        if (!SamePath(profile.wstring(), normalProfile.wstring()) &&
-            !SamePath(profile.wstring(), abliteratedProfile.wstring()))
-            throw std::runtime_error("Broker currently accepts only Maya's two installed DeepSeek profiles.");
+        const fs::path profile = ResolveMayaProfilePath(mayaRoot, selectedProfile);
 
         Configuration config(mayaRoot, profile);
         std::ifstream file(profile);
@@ -71,7 +67,10 @@ int Preflight(const fs::path& mayaRoot, const fs::path& selectedProfile) {
             const auto health = maya.Health();
             if (!health.contains("unloaded") || !health["unloaded"].is_boolean())
                 throw std::runtime_error("Maya did not confirm its current model state; Broker will not change it.");
+            if (!maya_broker::BrokerHealthMatchesProfile(health, Utf8(config.model)))
+                throw std::runtime_error("Maya's running model does not match the selected profile; Broker will not unload or stop it.");
             result["maya_model_loaded"] = !health["unloaded"].get<bool>();
+            result["maya_active_model"] = health["model"];
         } else if (runtime.Ready()) {
             result["maya_running"] = true;
             result["maya_api_responding"] = true;
@@ -87,10 +86,13 @@ int Preflight(const fs::path& mayaRoot, const fs::path& selectedProfile) {
             const auto health = maya.Health();
             if (!health.contains("unloaded") || !health["unloaded"].is_boolean())
                 throw std::runtime_error("Maya's API is responding, but neither its process identity nor model state is verifiable. Broker left it untouched.");
+            if (!maya_broker::BrokerHealthMatchesProfile(health, Utf8(config.model)))
+                throw std::runtime_error("Maya's running model does not match the selected profile; Broker will not take over the API.");
             result["maya_model_loaded"] = !health["unloaded"].get<bool>();
+            result["maya_active_model"] = health["model"];
             if (status["busy"].get<bool>() || status["queued"].get<int64_t>() != 0)
                 throw std::runtime_error("Maya has active or queued requests; Broker will not change it.");
-            throw std::runtime_error("Maya is healthy and idle, but Windows will not expose its elevated process identity to this Broker. Run Maya and Broker under the same non-elevated user token before enabling Broker.");
+            throw std::runtime_error("Maya's API is healthy and idle, but Broker could not match the listener process to the selected Maya profile. Nothing was stopped. If Maya is already running under Broker's private profile, check Broker status; otherwise verify the selected profile before retrying.");
         } else if (!runtime.PortAvailable()) {
             result["maya_running"] = false;
             result["maya_api_responding"] = false;
@@ -148,7 +150,7 @@ int CopyBrokerAccessKey() {
     }
 }
 
-std::wstring ReadHfToken() {
+maya_broker::SecretText ReadHfToken() {
     const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     DWORD originalMode = 0;
     const bool console = input != INVALID_HANDLE_VALUE && GetConsoleMode(input, &originalMode) != FALSE;
@@ -165,19 +167,24 @@ std::wstring ReadHfToken() {
     } restore{input, originalMode, console};
 
     std::wstring token;
+    struct WipeInput {
+        std::wstring& value;
+        ~WipeInput() noexcept {
+            if (!value.empty()) SecureZeroMemory(value.data(), value.size() * sizeof(wchar_t));
+        }
+    } wipeInput{token};
     std::getline(std::wcin, token);
     if (!std::wcin || token.empty()) {
-        if (!token.empty()) SecureZeroMemory(token.data(), token.size() * sizeof(wchar_t));
         throw std::runtime_error("No Hugging Face token was received on standard input.");
     }
     if (console) std::wcerr << L"\n";
-    return token;
+    return maya_broker::SecretText(token);
 }
 
 int SaveHfAccount(const std::wstring& id, const std::wstring& label) {
     try {
         auto token = ReadHfToken();
-        maya_broker::HfAccountStore().Save(id, label, maya_broker::SecretText(std::move(token)));
+        maya_broker::HfAccountStore().Save(id, label, std::move(token));
         return WriteResult(Json{{"saved", true}, {"id", Utf8(id)}, {"label", Utf8(label)}, {"token_returned", false}}, 0);
     } catch (const std::exception& e) {
         return WriteResult(Json{{"error", e.what()}, {"token_returned", false}}, 2);
@@ -213,8 +220,9 @@ int DownloadHfFile(const fs::path& managerRoot, const std::wstring& accountId,
                    const std::string& repository, const std::string& repositoryPath,
                    const std::string& category, const std::string& revision) {
     try {
+        const auto dataRoot = maya_broker::BrokerWritableDataRoot(managerRoot);
         return WriteResult(maya_broker::HfDownloader().DownloadSelectedFile(
-            managerRoot, accountId, repository, revision, repositoryPath, category), 0);
+            dataRoot, accountId, repository, revision, repositoryPath, category), 0);
     } catch (const std::exception& e) {
         return WriteResult(Json{{"error", e.what()}, {"token_exposed", false}}, 2);
     }
@@ -227,7 +235,7 @@ int ListMcpTools() {
 
 int ListGallery(const fs::path& managerRoot) {
     try {
-        const auto gallery = managerRoot / L"Broker" / L"gallery";
+        const auto gallery = maya_broker::BrokerWritableDataRoot(managerRoot) / L"Broker" / L"gallery";
         return WriteResult(Json{{"artifacts", maya_broker::MediaArtifactStore(gallery).List()}}, 0);
     } catch (const std::exception& e) {
         return WriteResult(Json{{"error", e.what()}}, 2);
@@ -236,10 +244,11 @@ int ListGallery(const fs::path& managerRoot) {
 
 int ListMediaRoots(const fs::path& managerRoot) {
     try {
+        const auto dataRoot = maya_broker::BrokerWritableDataRoot(managerRoot);
         Json roots = Json::array();
-        for (const auto& root : maya_broker::BrokerSettingsStore().ModelRoots(managerRoot))
+        for (const auto& root : maya_broker::BrokerSettingsStore().ModelRoots(dataRoot))
             roots.push_back(Utf8(root.wstring()));
-        return WriteResult(Json{{"roots", std::move(roots)}, {"default_root", Utf8((managerRoot / L"Broker" / L"assets").wstring())}}, 0);
+        return WriteResult(Json{{"roots", std::move(roots)}, {"default_root", Utf8((dataRoot / L"Broker" / L"assets").wstring())}}, 0);
     } catch (const std::exception& e) {
         return WriteResult(Json{{"error", e.what()}}, 2);
     }
@@ -247,13 +256,14 @@ int ListMediaRoots(const fs::path& managerRoot) {
 
 int SaveMediaRoots(const fs::path& managerRoot) {
     try {
+        const auto dataRoot = maya_broker::BrokerWritableDataRoot(managerRoot);
         std::string input((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
         if (input.size() > 64 * 1024) throw std::runtime_error("The media folder list exceeds the Broker input limit.");
         auto request = Json::parse(input, nullptr, false);
         if (!request.is_object() || !request.contains("roots") || !request["roots"].is_array())
             throw std::runtime_error("The media folder request is invalid.");
 
-        const auto defaultRoot = managerRoot / L"Broker" / L"assets";
+        const auto defaultRoot = dataRoot / L"Broker" / L"assets";
         std::vector<fs::path> extraRoots;
         for (const auto& item : request["roots"]) {
             if (!item.is_string()) throw std::runtime_error("Each media folder must be an absolute path.");
@@ -263,7 +273,7 @@ int SaveMediaRoots(const fs::path& managerRoot) {
         }
         maya_broker::BrokerSettingsStore().SaveModelRoots(extraRoots);
         Json roots = Json::array();
-        for (const auto& root : maya_broker::BrokerSettingsStore().ModelRoots(managerRoot))
+        for (const auto& root : maya_broker::BrokerSettingsStore().ModelRoots(dataRoot))
             roots.push_back(Utf8(root.wstring()));
         return WriteResult(Json{{"saved", true}, {"roots", std::move(roots)}}, 0);
     } catch (const std::exception& e) {
@@ -333,11 +343,14 @@ int ReadBrokerStatus(const fs::path& mayaRoot, const fs::path& profile) {
             return WriteResult(Json{{"broker_enabled", false}, {"state", "disabled"},
                 {"status", "Maya Broker is not running."}}, 0);
         Json result = reply.body;
-        result["broker_enabled"] = result.value("state", std::string()) != "disabled" &&
-                                   result.value("state", std::string()) != "failed";
-        result["status"] = result["broker_enabled"].get<bool>()
-            ? "Maya Broker is " + result.value("state", std::string("starting")) + "."
-            : "Maya Broker is not running.";
+        const auto state = result.value("state", std::string());
+        const bool active = state != "disabled" &&
+            (state != "failed" || result.value("maya_private", false));
+        result["broker_enabled"] = active;
+        const auto stopError = result.value("stop_error", std::string());
+        const auto recoveryError = result.value("media_recovery_error", std::string());
+        result["status"] = !recoveryError.empty() ? recoveryError : !stopError.empty() ? stopError : active
+            ? "Maya Broker is " + state + "." : "Maya Broker is not running.";
         return WriteResult(result, 0);
     } catch (const std::exception& e) {
         return WriteResult(Json{{"broker_enabled", false}, {"state", "disabled"},
@@ -359,7 +372,12 @@ int StopBroker(const fs::path& mayaRoot, const fs::path& profile, bool ensureMay
                 {"status", "Maya Broker is not running."}}, 0);
         }
         const auto brokerState = current.body.value("state", std::string("unknown"));
-        if (brokerState != "ready") {
+        const bool mediaLease = current.body.value("media_lease", false);
+        const bool mediaRecoveryAvailable = current.body.value("media_recovery_available", false);
+        if (!BrokerStopRequestCanProceed(brokerState, current.body.value("maya_private", false),
+                                         mediaLease, mediaRecoveryAvailable)) {
+            if (mediaLease && !mediaRecoveryAvailable)
+                throw std::runtime_error("A media job is still running. Broker remains active and keeps Maya's API protected until it finishes.");
             if (!brokerProcessPresent && !ensureMayaRunning)
                 return WriteResult(Json{{"broker_enabled", false}, {"state", "disabled"},
                     {"status", "Maya Broker is not running."}}, 0);
@@ -367,8 +385,6 @@ int StopBroker(const fs::path& mayaRoot, const fs::path& profile, bool ensureMay
         }
         if (!brokerProcessPresent)
             throw std::runtime_error("Broker status says ready but its ownership lock is missing. No runtime was changed; refresh Broker status.");
-        if (current.body.value("media_lease", false))
-            throw std::runtime_error("A media job is still active. Broker was left running; retry after it finishes.");
         const auto runningState = current.body.find("maya_was_running_before_broker");
         if (runningState == current.body.end() || !runningState->is_boolean())
             throw std::runtime_error("Broker did not report whether Maya was running before handoff. It was left running.");
@@ -394,13 +410,29 @@ int StopBroker(const fs::path& mayaRoot, const fs::path& profile, bool ensureMay
         const ULONGLONG deadline = GetTickCount64() + 15ULL * 60 * 1000;
         bool brokerStopped = false;
         while (GetTickCount64() < deadline) {
-            bool brokerEndpointGone = false;
+            bool brokerEndpointGone = true;
+            bool stopPending = false;
+            Json activeStatus = Json::object();
             try {
                 const auto status = BrokerRequest(config, L"GET", L"/broker/status");
                 brokerEndpointGone = status.status != 200 || !status.body.is_object();
+                if (!brokerEndpointGone) {
+                    activeStatus = status.body;
+                    stopPending = activeStatus.value("stop_pending", true);
+                }
             } catch (...) { brokerEndpointGone = true; }
-            brokerStopped = BrokerStopServiceExited(brokerEndpointGone, !MayaBrokerProcessPresent());
+            const bool brokerMutexGone = !MayaBrokerProcessPresent();
+            brokerStopped = BrokerStopServiceExited(brokerEndpointGone, brokerMutexGone);
             if (brokerStopped) break;
+            if (!BrokerStopShouldContinueWaiting(brokerEndpointGone, brokerMutexGone, stopPending)) {
+                activeStatus["broker_enabled"] = true;
+                    const auto recoveryError = activeStatus.value("media_recovery_error", std::string());
+                    const auto stopError = activeStatus.value("stop_error", std::string());
+                    activeStatus["status"] = !recoveryError.empty() ? recoveryError : stopError.empty()
+                    ? "Maya Broker remains active; stop was not completed and no second Maya engine was started."
+                    : stopError;
+                return WriteResult(activeStatus, 0);
+            }
             Sleep(500);
         }
         if (!brokerStopped) throw std::runtime_error("Broker has not released its API endpoint and ownership lock. It was left running; refresh status before retrying.");
@@ -445,6 +477,19 @@ int StopBroker(const fs::path& mayaRoot, const fs::path& profile, bool ensureMay
                     : "Broker stopped; Maya remains stopped as it was before Broker was enabled."}}, 0);
     } catch (const std::exception& e) {
         const bool brokerStillPresent = MayaBrokerProcessPresent();
+        if (brokerStillPresent) {
+            try {
+                const Configuration config(mayaRoot, profile);
+                const auto status = BrokerRequest(config, L"GET", L"/broker/status");
+                if (status.status == 200 && status.body.is_object()) {
+                    Json activeStatus = status.body;
+                    activeStatus["broker_enabled"] = true;
+                    const auto stopError = activeStatus.value("stop_error", std::string());
+                    activeStatus["status"] = stopError.empty() ? e.what() : stopError;
+                    return WriteResult(activeStatus, 0);
+                }
+            } catch (...) {}
+        }
         return WriteResult(Json{{"broker_enabled", brokerStillPresent},
             {"state", brokerStillPresent ? "unknown" : "disabled"},
             {"maya_running", false}, {"status", e.what()}}, 2);
@@ -466,8 +511,8 @@ int RunService(const fs::path& mayaRoot, const fs::path& managerRoot, const fs::
         return 0;
     } catch (const std::exception& e) {
         try {
-            const auto logDirectory = managerRoot / L"Broker" / L"logs";
-            fs::create_directories(logDirectory);
+            const auto logDirectory = maya_broker::BrokerEnsureDirectories(
+                maya_broker::BrokerWritableDataRoot(managerRoot), {L"Broker", L"logs"});
             std::ofstream log(logDirectory / L"latest.log", std::ios::binary | std::ios::trunc);
             if (log) log << "Maya Broker startup/runtime error: " << e.what() << "\r\n";
         } catch (...) {}
@@ -483,6 +528,11 @@ int RunService(const fs::path& mayaRoot, const fs::path& managerRoot, const fs::
 }
 
 int wmain(int argc, wchar_t** argv) {
+    wchar_t executablePath[32768]{};
+    const DWORD executableLength = GetModuleFileNameW(nullptr, executablePath, static_cast<DWORD>(sizeof(executablePath) / sizeof(executablePath[0])));
+    if (!executableLength || executableLength >= sizeof(executablePath) / sizeof(executablePath[0]) ||
+        !MayaAuthenticodeValid(fs::path(executablePath)))
+        return WriteResult(Json{{"error", "Maya Broker was blocked because its local Authenticode signature is missing or untrusted."}}, 2);
     if (argc == 2 && std::wstring_view(argv[1]) == L"--version")
         return WriteResult(Json{{"name", "Maya Broker"}, {"version", BrokerVersion}, {"architecture", "x64"}}, 0);
     if (argc == 3 && std::wstring_view(argv[1]) == L"--mcp-stdio") {

@@ -18,6 +18,14 @@ $BuildRoot = if ([string]::IsNullOrWhiteSpace($BuildRoot)) {
     [IO.Path]::GetFullPath((Join-Path $root $BuildRoot))
 }
 $version = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw).Trim()
+$channelPath = Join-Path $root 'CHANNEL'
+if (!(Test-Path -LiteralPath $channelPath -PathType Leaf)) { throw 'CHANNEL file is missing.' }
+$channel = (Get-Content -LiteralPath $channelPath -Raw).Trim()
+$revision = (Get-Content -LiteralPath (Join-Path $root 'REVISION') -Raw).Trim()
+if ($revision -notmatch '^(0|[1-9][0-9]{0,8})$') { throw 'REVISION must be a nonnegative integer.' }
+. (Join-Path $root 'release-lane.ps1')
+Assert-MayaWinManagerReleaseLane -Version $version -Channel $channel -RefName $env:GITHUB_REF_NAME `
+    -RefType $env:GITHUB_REF_TYPE -RepoRoot $root
 
 function Get-Sha256Hex([string]$Path) {
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -31,7 +39,7 @@ function Get-Sha256Hex([string]$Path) {
 
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION value: $version" }
 if (!$CandidateOnly -and !(Test-Path -LiteralPath (Join-Path $mayaRoot 'maya.py') -PathType Leaf)) {
-    throw 'Place WinManager directly under the Maya-XS folder containing maya.py.'
+    throw 'Place WinManager directly under the Maya folder containing maya.py.'
 }
 if (!(Test-Path -LiteralPath $VcVars64Path -PathType Leaf)) { throw "Visual Studio x64 setup not found: $VcVars64Path" }
 
@@ -65,13 +73,34 @@ if (!$signTool) {
         Where-Object { $_.DirectoryName -match '\\x64$' } |
         Sort-Object FullName -Descending | Select-Object -ExpandProperty FullName -First 1
 }
-if ($signingCertificate -and !$signTool) { throw 'A local signing certificate exists, but SignTool is unavailable.' }
+$ciUnsignedBuild = $AllowUnsigned -and $CandidateOnly -and
+    $env:GITHUB_ACTIONS -eq 'true' -and
+    ![string]::IsNullOrWhiteSpace($env:GITHUB_WORKSPACE) -and
+    ![string]::IsNullOrWhiteSpace($env:GITHUB_RUN_ID)
+if ($AllowUnsigned -and !$ciUnsignedBuild) {
+    throw '-AllowUnsigned is reserved for candidate-only artifacts built by GitHub Actions.'
+}
+if ($ciUnsignedBuild) {
+    $signingCertificate = $null
+} else {
+    if (!$signingCertificate) {
+        throw 'A local code-signing certificate with a private key is required for every launchable build.'
+    }
+    if (!$signTool) { throw 'A local signing certificate exists, but SignTool is unavailable.' }
+    $trustedRoot = Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $signingCertificate.Thumbprint
+    $trustedPublisher = Get-ChildItem Cert:\CurrentUser\TrustedPublisher | Where-Object Thumbprint -eq $signingCertificate.Thumbprint
+    if (!$trustedRoot -or !$trustedPublisher) {
+        throw 'The local signing certificate must be trusted in CurrentUser Root and TrustedPublisher before building.'
+    }
+}
 $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6)
 New-Item -ItemType Directory -Path $BuildRoot -Force | Out-Null
 $build = Join-Path $BuildRoot ('.build-' + $stamp)
 $release = $root
 New-Item -ItemType Directory -Path $build | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $build 'obj-app'),(Join-Path $build 'obj-worker'),(Join-Path $build 'obj-icon') | Out-Null
+$webviewSdk = Join-Path $build 'webview2'
+& (Join-Path $source 'native\webview2_sdk.ps1') -Destination $webviewSdk
 
 $manifest = @"
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -95,7 +124,7 @@ $versionBlock = @"
 FILEVERSION $fileVersion
 PRODUCTVERSION $fileVersion
 FILEFLAGSMASK 0x3fL
-FILEFLAGS 0x0L
+FILEFLAGS $(if ($channel -eq 'dev') { '0x8L' } else { '0x0L' })
 FILEOS 0x00040004L
 FILETYPE 0x00000001L
 FILESUBTYPE 0x00000000L
@@ -105,9 +134,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "CompanyName", "DanielMarius\0"
+      VALUE "Comments", "$channel\0"
       VALUE "FileVersion", "$version\0"
       VALUE "ProductName", "Maya Win-Manager\0"
       VALUE "ProductVersion", "$version\0"
+      VALUE "PrivateBuild", "$(if ($channel -eq 'dev') { "Rev $revision" } else { '' })\0"
     END
   END
   BLOCK "VarFileInfo"
@@ -119,6 +150,12 @@ END
 $nativeRc = @"
 101 ICON "$($build.Replace('\','/'))/Maya.ico"
 102 ICON "$($build.Replace('\','/'))/DeepSeek.ico"
+103 ICON "$($build.Replace('\','/'))/Qwen.ico"
+104 ICON "$($build.Replace('\','/'))/GLM.ico"
+105 ICON "$($build.Replace('\','/'))/MiniMax.ico"
+106 ICON "$($build.Replace('\','/'))/Hy4.ico"
+107 ICON "$($build.Replace('\','/'))/InclusionAI.ico"
+108 ICON "$($build.Replace('\','/'))/ThinkingMachines.ico"
 1 24 "$($manifestPath.Replace('\','/'))"
 $versionBlock
 "@
@@ -141,13 +178,25 @@ cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /
 if errorlevel 1 exit /b 1
 "$build\IconBuilder.exe" "$build\Maya.ico" "$source\assets\maya-icon-192.png"
 if errorlevel 1 exit /b 1
-"$build\IconBuilder.exe" "$build\DeepSeek.ico" "$source\assets\deepseek-icon.png"
+"$build\IconBuilder.exe" "$build\DeepSeek.ico" "$source\assets\provider-icons\logo-deepseek.png"
+if errorlevel 1 exit /b 1
+"$build\IconBuilder.exe" "$build\Qwen.ico" "$source\assets\provider-icons\logo-qwen.png"
+if errorlevel 1 exit /b 1
+"$build\IconBuilder.exe" "$build\GLM.ico" "$source\assets\provider-icons\logo-glm.png"
+if errorlevel 1 exit /b 1
+"$build\IconBuilder.exe" "$build\MiniMax.ico" "$source\assets\provider-icons\logo-minimax.png"
+if errorlevel 1 exit /b 1
+"$build\IconBuilder.exe" "$build\Hy4.ico" "$source\assets\provider-icons\logo-hy4.png"
+if errorlevel 1 exit /b 1
+"$build\IconBuilder.exe" "$build\InclusionAI.ico" "$source\assets\provider-icons\logo-inclusionai.png"
+if errorlevel 1 exit /b 1
+"$build\IconBuilder.exe" "$build\ThinkingMachines.ico" "$source\assets\provider-icons\logo-thinkingmachines.png"
 if errorlevel 1 exit /b 1
 rc /nologo /fo "$build\MayaNative.res" "$nativeRcPath"
 if errorlevel 1 exit /b 1
 rc /nologo /fo "$build\MayaManagerWorker.res" "$workerRcPath"
 if errorlevel 1 exit /b 1
-cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Fo"$build\obj-app\\" "$source\native\MayaNative.cpp" /Fe"$build\MayaNative.exe" /link "$build\MayaNative.res" /MANIFEST:NO /SUBSYSTEM:WINDOWS /DELAYLOAD:gdiplus.dll delayimp.lib user32.lib gdi32.lib gdiplus.lib comctl32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib winhttp.lib iphlpapi.lib wbemuuid.lib crypt32.lib comdlg32.lib dwmapi.lib urlmon.lib uxtheme.lib imm32.lib oleacc.lib mfplay.lib mfplat.lib mfuuid.lib
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /bigobj /W3 /DUNICODE /D_UNICODE /DNOMINMAX /I"$webviewSdk\include" /Fo"$build\obj-app\\" "$source\native\MayaNative.cpp" /Fe"$build\MayaNative.exe" /link "$build\MayaNative.res" /MANIFEST:NO /SUBSYSTEM:WINDOWS "$webviewSdk\x64\WebView2LoaderStatic.lib" /DELAYLOAD:gdiplus.dll delayimp.lib user32.lib gdi32.lib gdiplus.lib comctl32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib winhttp.lib ws2_32.lib iphlpapi.lib wbemuuid.lib crypt32.lib bcrypt.lib comdlg32.lib dwmapi.lib urlmon.lib shlwapi.lib uxtheme.lib imm32.lib oleacc.lib mfplay.lib mfplat.lib mfuuid.lib version.lib wintrust.lib
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Fo"$build\obj-worker\\" "$source\worker.cpp" "$source\runtime.cpp" /Fe"$build\MayaManagerWorker.exe" /link "$build\MayaManagerWorker.res" user32.lib shell32.lib ole32.lib oleaut32.lib wbemuuid.lib iphlpapi.lib winhttp.lib advapi32.lib urlmon.lib crypt32.lib wintrust.lib
 if errorlevel 1 exit /b 1
@@ -172,16 +221,16 @@ Get-Content -LiteralPath $stdout
 Get-Content -LiteralPath $stderr
 if ($process.ExitCode -ne 0) { throw "Native build failed. Scratch files retained at $build" }
 
-if ($CandidateOnly) {
-    Write-Output "Candidate build complete: Maya Win-Manager v$version (x64). Production files were not replaced or signed. Compiler scratch retained at $build"
-    return
+foreach ($name in @('MayaNative.exe', 'MayaManagerWorker.exe')) {
+    $candidate = Join-Path $build $name
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate)
+    if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or
+        $info.ProductName -ne 'Maya Win-Manager' -or $info.Comments -ne $channel) {
+        throw "Version resource verification failed: $candidate"
+    }
 }
 
 $outputs = @('MayaNative.exe','MayaManagerWorker.exe')
-if ($AllowUnsigned) { $signingCertificate = $null }
-if (!$signingCertificate -and !$AllowUnsigned) {
-    throw 'A trusted Authenticode code-signing certificate is required for a production build. Use -AllowUnsigned only when you accept Windows security prompts.'
-}
 
 foreach ($name in $outputs) {
     $candidate = Join-Path $build $name
@@ -190,12 +239,24 @@ foreach ($name in $outputs) {
         if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed: $candidate" }
         & $signTool verify /pa $candidate | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed before installation: $candidate" }
+        $signature = Get-AuthenticodeSignature -LiteralPath $candidate
+        if ($signature.Status -ne 'Valid' -or
+            !$signature.SignerCertificate -or
+            $signature.SignerCertificate.Thumbprint -ne $signingCertificate.Thumbprint) {
+            throw "Windows did not validate the expected local publisher signature: $candidate"
+        }
         Write-Output "$name | signature verified before installation"
     }
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate)
-    if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or $info.ProductName -ne 'Maya Win-Manager') {
+    if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or $info.ProductName -ne 'Maya Win-Manager' -or $info.Comments -ne $channel) {
         throw "Version resource verification failed: $candidate"
     }
+}
+
+if ($CandidateOnly) {
+    $candidateTrust = if ($signingCertificate) { 'locally signed and verified' } else { 'unsigned CI packaging artifact only' }
+    Write-Output "Candidate build complete: Maya Win-Manager v$version (x64), $candidateTrust. Production files were not replaced. Compiler scratch retained at $build"
+    return
 }
 
 New-Item -ItemType Directory -Path $release -Force | Out-Null
@@ -233,7 +294,7 @@ foreach ($name in $outputs) {
         Write-Output "$name | unsigned by explicit -AllowUnsigned override"
     }
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($target)
-    if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or $info.ProductName -ne 'Maya Win-Manager') {
+    if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or $info.ProductName -ne 'Maya Win-Manager' -or $info.Comments -ne $channel) {
         throw "Version resource verification failed: $target"
     }
     Write-Output "$name | $($info.FileVersion) | $((Get-Item -LiteralPath $target).Length) bytes"

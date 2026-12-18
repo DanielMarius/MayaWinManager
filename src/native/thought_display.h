@@ -24,8 +24,21 @@ inline std::wstring ThoughtSummaryLabel(double seconds)
 {
     if (!std::isfinite(seconds) || seconds <= 0.0) return L"Thoughts";
     std::wostringstream text;
-    text << L"Thought for " << std::fixed << std::setprecision(1) << seconds << L" s";
+    text << L"Thoughts · " << std::fixed << std::setprecision(1) << seconds << L" s";
     return text.str();
+}
+
+inline std::wstring ThoughtHeadingLabel(double seconds, bool live)
+{
+    return live ? L"Thinking · live" : ThoughtSummaryLabel(seconds);
+}
+
+inline std::wstring ThoughtDisclosureLabel(double seconds, bool live, bool expanded)
+{
+    if (expanded) return L"▾  Hide thoughts";
+    (void)seconds;
+    (void)live;
+    return L"▸ Show thoughts";
 }
 
 inline bool ThoughtIsExpanded(const std::set<std::string> &expanded, const std::set<std::string> &collapsed,

@@ -9,9 +9,9 @@ inline bool NativeCanReuseBlankChat(bool hasCurrentChat, bool isEmpty, bool inst
     return hasCurrentChat && isEmpty && instructionsMatchDefault;
 }
 
-inline bool NativePendingChatResumeEligible(bool isCurrent, bool hasPending, bool busy) noexcept
+inline bool NativePendingChatResumeEligible(bool isCurrent, bool hasPending, bool busy, bool nativeAgent = false) noexcept
 {
-    return isCurrent && hasPending && !busy;
+    return isCurrent && hasPending && !busy && !nativeAgent;
 }
 
 inline std::vector<int> NativeChatRecentOrder(const std::vector<int64_t> &updated)
