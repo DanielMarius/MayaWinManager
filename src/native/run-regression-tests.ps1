@@ -40,6 +40,8 @@ $profileJson = '{"host":"127.0.0.1","model_name":"fixture","port":8082,"api_key"
 
 $webviewSdk = Join-Path $runRoot 'webview2'
 & (Join-Path $PSScriptRoot 'webview2_sdk.ps1') -Destination $webviewSdk
+$mobileTlsSdk = Join-Path $runRoot 'mobile-tls'
+& (Join-Path $repoRoot 'src\mobile\mobile_tls_sdk.ps1') -Destination $mobileTlsSdk
 $commandPath = Join-Path $runRoot 'run-regressions.cmd'
 $stdout = Join-Path $runRoot 'stdout.log'
 $stderr = Join-Path $runRoot 'stderr.log'
@@ -126,6 +128,24 @@ if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\maya_agent_web_tests.exe"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_voice_fixture.cpp /Fe"$objectRoot\maya_voice_fixture.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\agent_plugin_voice_tests.cpp /Fe"$objectRoot\agent_plugin_voice_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\agent_plugin_voice_tests.exe" "$repoRoot\skills" "$objectRoot\maya_voice_fixture.exe" "$workspaceFixtureRoot"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:"$mobileTlsSdk\BouncyCastle.Cryptography.dll" /resource:"$mobileTlsSdk\BouncyCastle.Cryptography.dll",MayaMobile.BouncyCastle.dll /resource:src\mobile\BouncyCastle-LICENSE.md,MayaMobile.BouncyCastle.LICENSE /out:"$objectRoot\MayaMobileBridge.fixture.exe" src\mobile\MayaMobileBridge.cs src\mobile\MayaMobileTls.cs
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /platform:x64 /reference:System.Web.Extensions.dll /out:"$objectRoot\MayaMobileBridgeTests.exe" src\mobile\MayaMobileBridgeTests.cs
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\MayaMobileBridgeTests.exe" "$objectRoot\MayaMobileBridge.fixture.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\monitor_window_geometry_tests.cpp /Fe"$objectRoot\monitor_window_geometry_tests.exe" /link user32.lib gdi32.lib
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
@@ -173,4 +193,4 @@ exit /b %errorlevel%
         throw 'Desktop fixture failed. An interactive desktop is required.'
     }
 }
-Write-Output "Win-Manager native regression fixtures passed (14). Output: $runRoot"
+Write-Output "Win-Manager native regression fixtures passed (16). Output: $runRoot"

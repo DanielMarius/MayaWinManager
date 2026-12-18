@@ -1,5 +1,16 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 0 — Dev
+
+- Add a Settings catalog for built-in plugins, configured MCP connectors and 36 new portable skills. Enable capabilities individually and inspect their permissions and instructions.
+- Add 31 read-only GitHub and Hugging Face catalog tools, with fixed HTTPS hosts, validated arguments and bounded results.
+- Add opt-in, individually approved search and reading of exported EML mail in the selected workspace.
+- Add an optional named chat companion with response styles and explicit quick actions.
+- Add local Whisper dictation with a live microphone level display. Configure a separate whisper-cli executable and model in Companion settings.
+- Add an opt-in encrypted Android pairing bridge and native Android client. Pair with the displayed certificate fingerprint and one-time code to browse history and thoughts, change chat reasoning, inspect models, monitor and usage, send messages, interrupt a reply, share images and dictate using the PC's Whisper installation.
+- Bundle the pinned Bouncy Castle TLS library in the signed mobile bridge and include its license.
+- Add isolated native, voice pipe and TLS pairing tests. Physical microphone, Android device and live-model validation remain separate checks.
+
 ## 0.0.9 Rev 1 — Dev
 
 - Include starter Agent skills in future portable ZIPs and verify their presence in CI. The published 0.0.9 and 1.0.9 ZIPs omit them. The installers include them.

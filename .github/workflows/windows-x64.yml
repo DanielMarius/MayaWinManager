@@ -137,7 +137,7 @@ jobs:
             $dist = Join-Path $env:RUNNER_TEMP 'MayaWinManager-dist'
           }
           if (!$manager -or !$broker) { throw 'A compiled candidate directory is missing.' }
-          foreach ($file in @('MayaNative.exe','MayaManagerWorker.exe')) {
+          foreach ($file in @('MayaNative.exe','MayaManagerWorker.exe','MayaMobileBridge.exe')) {
             if (!(Test-Path -LiteralPath (Join-Path $manager.FullName $file) -PathType Leaf)) { throw "Missing Manager output: $file" }
           }
           if (!(Test-Path -LiteralPath (Join-Path $broker.FullName 'MayaBroker.exe') -PathType Leaf)) { throw 'Missing Broker output.' }
@@ -145,7 +145,7 @@ jobs:
           New-Item -ItemType Directory -Path $dist -Force | Out-Null
           $portable = Join-Path $dist "MayaWinManager-$version-win-x64-unsigned"
           New-Item -ItemType Directory -Path $portable -Force | Out-Null
-          foreach ($file in @('MayaNative.exe','MayaManagerWorker.exe')) { Copy-Item -LiteralPath (Join-Path $manager.FullName $file) -Destination $portable }
+          foreach ($file in @('MayaNative.exe','MayaManagerWorker.exe','MayaMobileBridge.exe')) { Copy-Item -LiteralPath (Join-Path $manager.FullName $file) -Destination $portable }
           $portableBroker = Join-Path $portable 'builds\Broker'
           New-Item -ItemType Directory -Path $portableBroker -Force | Out-Null
           Copy-Item -LiteralPath (Join-Path $broker.FullName 'MayaBroker.exe') -Destination $portableBroker

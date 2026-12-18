@@ -1,0 +1,61 @@
+#pragma once
+
+#include "chat_preferences.h"
+#include "maya_agent_catalog.h"
+#include "agent_skills.h"
+
+namespace maya_plugin_settings
+{
+struct Card
+{
+    std::string id, title, description, kind;
+    bool enabled{};
+    std::size_t index{};
+};
+
+inline bool Allowed(const Json &settings, const std::string &id)
+{
+    const auto disabled = settings.value("disabled_plugins", Json::array());
+    return !disabled.is_array() || std::find(disabled.begin(), disabled.end(), Json(id)) == disabled.end();
+}
+
+inline Json SetAllowed(Json settings, const std::string &id, bool enabled)
+{
+    auto &disabled = settings["disabled_plugins"];
+    if (!disabled.is_array()) disabled = Json::array();
+    const auto found = std::find(disabled.begin(), disabled.end(), Json(id));
+    if (enabled && found != disabled.end()) disabled.erase(found);
+    if (!enabled && found == disabled.end()) disabled.push_back(id);
+    return NormalizeHarnessChatSettings(settings);
+}
+
+inline std::vector<Card> Cards(const Json &settings, const std::vector<maya_agent_skills::Skill> &skills)
+{
+    std::vector<Card> cards;
+    const auto &plugins = maya_agent_catalog::PluginCatalog();
+    for (const auto &p : plugins)
+    {
+        if (p.kind != maya_agent_catalog::PluginKind::nativeTool || p.id == "maya.vision") continue;
+        bool configured = p.id == "maya.web-research" ? settings.value("web_search", true) :
+            p.id == "maya.workspace" ? !settings.value("workspace", std::string()).empty() :
+            p.id == "maya.desktop" ? settings.value("desktop", false) :
+            p.id == "maya.mail-archive" ? settings.value("mail_archive", false) && !settings.value("workspace", std::string()).empty() :
+            p.id == "maya.broker-media" ? settings.value("mcp", false) : true;
+        cards.push_back({p.id, p.title, p.summary, "Plugin", configured && Allowed(settings, p.id), 0});
+    }
+    cards.push_back({"maya.public-catalog", "GitHub and Hugging Face",
+        "Read public repository, issue, release, model and dataset information over HTTPS.", "Plugin",
+        Allowed(settings, "maya.public-catalog"), 0});
+    const auto servers = settings.value("mcp_servers", Json::array());
+    if (servers.is_array()) for (std::size_t i = 0; i < servers.size(); ++i)
+    {
+        const auto &server = servers[i];
+        if (!server.is_object() || !server.contains("id") || !server["id"].is_string()) continue;
+        const auto id = server["id"].get<std::string>();
+        cards.push_back({id, id, "Configured MCP connector. Each tool call requires approval.", "MCP", server.value("enabled", false), i});
+    }
+    for (std::size_t i = 0; i < skills.size(); ++i)
+        cards.push_back({skills[i].name, skills[i].name, skills[i].description, "Skill", skills[i].enabled, i});
+    return cards;
+}
+}

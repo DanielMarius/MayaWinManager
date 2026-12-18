@@ -1,5 +1,9 @@
 # Maya Win-Manager v0.0.8-dev plan
 
+## 0.0.10 development
+
+The current scope, acceptance checks and deployment boundaries are in [the 0.0.10 plan](docs/plan-0.0.10.md). Maya Engine and existing workloads must remain untouched during isolated validation.
+
 ## v0.0.8-dev Rev 80 — Graceful stop — 2026-12-17
 
 - [x] Restore the original ablation default after the live context test. DeepSeek skips saving ablated slots.

@@ -101,6 +101,8 @@ New-Item -ItemType Directory -Path $build | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $build 'obj-app'),(Join-Path $build 'obj-worker'),(Join-Path $build 'obj-icon') | Out-Null
 $webviewSdk = Join-Path $build 'webview2'
 & (Join-Path $source 'native\webview2_sdk.ps1') -Destination $webviewSdk
+$mobileTlsSdk = Join-Path $build 'mobile-tls'
+& (Join-Path $source 'mobile\mobile_tls_sdk.ps1') -Destination $mobileTlsSdk
 
 $manifest = @"
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -200,6 +202,8 @@ cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /bigobj /W3 /DUNICODE /D_UNICODE /DNO
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Fo"$build\obj-worker\\" "$source\worker.cpp" "$source\runtime.cpp" /Fe"$build\MayaManagerWorker.exe" /link "$build\MayaManagerWorker.res" user32.lib shell32.lib ole32.lib oleaut32.lib wbemuuid.lib iphlpapi.lib winhttp.lib advapi32.lib urlmon.lib crypt32.lib wintrust.lib
 if errorlevel 1 exit /b 1
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:"$mobileTlsSdk\BouncyCastle.Cryptography.dll" /resource:"$mobileTlsSdk\BouncyCastle.Cryptography.dll",MayaMobile.BouncyCastle.dll /resource:"$source\mobile\BouncyCastle-LICENSE.md",MayaMobile.BouncyCastle.LICENSE /win32res:"$build\MayaManagerWorker.res" /out:"$build\MayaMobileBridge.exe" "$source\mobile\MayaMobileBridge.cs" "$source\mobile\MayaMobileTls.cs"
+if errorlevel 1 exit /b 1
 dumpbin /headers "$build\MayaNative.exe" | findstr /c:"8664 machine (x64)" >nul
 if errorlevel 1 (echo MayaNative.exe is not x64.& exit /b 1)
 dumpbin /headers "$build\MayaManagerWorker.exe" | findstr /c:"8664 machine (x64)" >nul
@@ -221,7 +225,7 @@ Get-Content -LiteralPath $stdout
 Get-Content -LiteralPath $stderr
 if ($process.ExitCode -ne 0) { throw "Native build failed. Scratch files retained at $build" }
 
-foreach ($name in @('MayaNative.exe', 'MayaManagerWorker.exe')) {
+foreach ($name in @('MayaNative.exe', 'MayaManagerWorker.exe', 'MayaMobileBridge.exe')) {
     $candidate = Join-Path $build $name
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate)
     if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or
@@ -230,7 +234,7 @@ foreach ($name in @('MayaNative.exe', 'MayaManagerWorker.exe')) {
     }
 }
 
-$outputs = @('MayaNative.exe','MayaManagerWorker.exe')
+$outputs = @('MayaNative.exe','MayaManagerWorker.exe','MayaMobileBridge.exe')
 
 foreach ($name in $outputs) {
     $candidate = Join-Path $build $name

@@ -30,7 +30,7 @@ ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=admin
 CloseApplications=yes
-CloseApplicationsFilter=MayaNative.exe,MayaManagerWorker.exe
+CloseApplicationsFilter=MayaNative.exe,MayaManagerWorker.exe,MayaMobileBridge.exe
 RestartApplications=no
 OutputDir={#OutputDir}
 OutputBaseFilename=MayaWinManager-{#AppVersion}-Setup-x64-unsigned
@@ -49,6 +49,7 @@ SelectDirDesc=Select the Maya root folder. Win-Manager and Broker will be instal
 [Files]
 Source: "{#ManagerBuildDir}\MayaNative.exe"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 Source: "{#ManagerBuildDir}\MayaManagerWorker.exe"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
+Source: "{#ManagerBuildDir}\MayaMobileBridge.exe"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 Source: "{#BrokerBuildDir}\MayaBroker.exe"; DestDir: "{app}\MayaWinManager\builds\Broker"; Flags: ignoreversion
 Source: "{#RepoRoot}\VERSION"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 Source: "{#RepoRoot}\CHANNEL"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion

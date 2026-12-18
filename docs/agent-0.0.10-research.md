@@ -1,0 +1,26 @@
+# Agent, voice and Android design
+
+## Research and choices
+
+- [DeepSeek Harness capability seams](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/capability-seams.md) separates tool definitions, providers and consumers. Its [skills subsystem](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/skills.md) loads relevant instructions on demand.
+- [Hermes skills](https://hermesagent.com/docs/user-guide/features/skills) use a discoverable catalog and progressive loading. [Hermes plugins](https://hermesagent.com/docs/user-guide/features/plugins) register tools and hooks. Win-Manager uses its existing native registry, permissions and MCP support. It does not install either harness or execute imported skill scripts.
+- [ChatGPT Pets](https://learn.chatgpt.com/docs/pets) separates optional companion appearance from task execution. The initial Win-Manager companion provides a configurable name, response style and explicit quick actions. A floating animated character and autonomous background tasks are future work.
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) provides a local CPU CLI. The Manager passes a bounded 16 kHz mono WAV through pipes without writing recordings to disk. A configured executable and model are required. The Android app sends its recording to that same PC over the paired connection.
+- [Android Keystore](https://developer.android.com/privacy-and-security/keystore) protects a device-local AES key used to encrypt pairing details. [Android network security](https://developer.android.com/privacy-and-security/security-ssl) informed the TLS design. The user verifies the PC's certificate fingerprint before pairing. The bridge uses a short-lived, single-use code and a random bearer token. The certificate and token expire when the bridge is stopped. Re-enable pairing to connect again.
+- [GitHub REST API](https://docs.github.com/en/rest) and [Hugging Face Hub APIs](https://huggingface.co/docs/hub/api-getting-started) provide public read-only catalog data. Requests go to fixed HTTPS hosts without credentials or redirects. Responses are bounded and presented as untrusted reference data.
+- The opt-in mail archive reads exported EML messages within the selected workspace. It extracts bounded plain text and headers, skips attachments and requires individual approval. Live mail needs a separately configured MCP connector.
+- [Bouncy Castle](https://www.bouncycastle.org/) supplies the TLS server on Windows. The build pins the NuGet package by SHA-256 and embeds its MIT-style license with the library. Windows Schannel rejected the ephemeral certificate key in the isolated test environment, so the bridge uses the managed TLS implementation.
+
+## Permissions and limits
+
+Skills are instructions loaded by the agent. Mail and calendar skills need separately configured MCP connectors. Desktop actions, workspace writes and commands, external MCP calls and Broker actions retain their individual approval gates. A skill cannot grant permissions.
+
+Android pairing is opt-in. The bridge listens on the LAN only while enabled, uses TLS 1.2 with a freshly generated certificate and forwards requests over a current-user-only named pipe restricted to the child process. The pairing code expires after ten minutes. A new bridge invalidates the previous token. The app does not discover hosts automatically. Use a trusted network and compare the complete fingerprint on the PC. No public certificate authority or remote relay is involved.
+
+The initial mobile interface supports paginated chat history, new chats, sending, stopping the current Manager response, image attachments and viewing, dictation, reasoning selection and a read-only overview of models, GPU telemetry and usage. It omits Windows installation, system settings and Broker controls. Overview fields are explicitly allowlisted. Mobile images are limited to 450 KB. A local draft or a busy Manager prevents remote sends from overwriting work. A separate install of whisper.cpp is needed for transcription.
+
+## Validation
+
+Native tests cover catalog discovery and toggles, all bundled skill instructions, tool schemas, argument rejection, bounded responses, WAV formatting and a test-only transcription subprocess. The isolated TLS fixture checks certificate pinning, one-time pairing, unauthorized requests and forwarding without connecting to Maya. Android builds use the Android SDK and Gradle. Physical microphone capture, real Whisper transcription, Android hardware pairing and live model tool selection require separate user-authorized acceptance tests.
+
+The 16 native regression groups passed, including the isolated TLS bridge. All 31 public catalog tools also passed requests against the actual GitHub and Hugging Face APIs using public example repositories. The Android debug APK built successfully. The optional live catalog test is in src/native/agent_public_live_tests.cpp and is kept out of the default offline regression suite. Catalog schemas are exposed on demand to keep ordinary chat requests small.

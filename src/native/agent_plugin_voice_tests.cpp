@@ -1,0 +1,126 @@
+#include <winsock2.h>
+#include "maya_agent.h"
+#include "agent_plugin_settings.h"
+#include "maya_agent_public_catalog.h"
+#include "maya_agent_mail_archive.h"
+#include "maya_voice.h"
+#include "maya_mobile.h"
+#include "maya_mobile_overview.h"
+#include <cassert>
+#include <iostream>
+
+int wmain(int argc, wchar_t **argv)
+{
+    assert(argc == 4);
+    using namespace maya_agent_skills;
+    const auto initial = LoadFromRoots({std::filesystem::path(argv[1])}, Json::array());
+    assert(initial.size() >= 30);
+    Json names = Json::array();
+    for (const auto &s : initial) names.push_back(s.name);
+    const auto catalog = LoadFromRoots({std::filesystem::path(argv[1])}, names);
+    assert(catalog.size() == initial.size());
+    const auto enabled = Enabled(catalog);
+    assert(enabled.size() == catalog.size());
+    for (const auto &s : enabled)
+    {
+        Json args = {{"name", s.name}};
+        assert(ToolArgumentsValid("skill_view", args, enabled));
+        assert(ExecuteTool("skill_view", args, enabled).find(s.name) != std::string::npos);
+    }
+    assert(!ToolArgumentsValid("skill_view", Json{{"name", "../secret"}}, enabled));
+    assert(!ToolArgumentsValid("skill_view", Json{{"name", "unknown"}}, enabled));
+    auto prefs = NormalizeHarnessChatSettings();
+    auto cards = maya_plugin_settings::Cards(prefs, catalog);
+    assert(cards.size() >= catalog.size() + 4);
+    prefs = maya_plugin_settings::SetAllowed(prefs, "maya.public-catalog", false);
+    assert(!maya_plugin_settings::Allowed(prefs, "maya.public-catalog"));
+    prefs = maya_plugin_settings::SetAllowed(prefs, "maya.public-catalog", true);
+    assert(maya_plugin_settings::Allowed(prefs, "maya.public-catalog"));
+    assert(maya_agent_mail_archive::ToolSchemas().size() == 3);
+    std::string mailFailure;
+    assert(maya_agent_mail_archive::ArgumentsValid("mail_archive_list", Json::object(), &mailFailure));
+    assert(!maya_agent_mail_archive::ArgumentsValid("mail_archive_read", Json{{"path", "../mail.eml"}}, &mailFailure));
+    assert(!maya_agent_mail_archive::ArgumentsValid("mail_archive_read", Json{{"path", "file.txt"}}, &mailFailure));
+    assert(maya_agent_catalog::RequiresPerCallApproval(maya_agent_catalog::Kind::workspace, "mail_archive_read"));
+    const auto mail = maya_agent_mail_archive::Parse("From: Alice\r\nSubject: Test\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\nSGVsbG8=");
+    assert(mail.from == "Alice" && mail.subject == "Test" && mail.body == "Hello");
+    const auto multipart = maya_agent_mail_archive::Parse("Content-Type: multipart/mixed; boundary=\"abc\"\r\n\r\n--abc\r\nContent-Type: text/plain\r\n\r\nHello\r\n--abc--");
+    assert(multipart.body == "Hello");
+    const std::filesystem::path mailRoot(argv[3]);
+    const auto mailPath = mailRoot / L"fixture-message.eml";
+    HANDLE mailFile = CreateFileW(mailPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    assert(mailFile != INVALID_HANDLE_VALUE);
+    const char message[] = "From: Alice\r\nSubject: Schedule\r\n\r\nMeeting tomorrow";
+    DWORD written = 0;
+    assert(WriteFile(mailFile, message, sizeof(message) - 1, &written, nullptr) && written == sizeof(message) - 1);
+    CloseHandle(mailFile);
+    const auto rootText = Utf8(mailRoot.wstring());
+    assert(maya_agent_mail_archive::Execute("mail_archive_list", Json::object(), rootText).find("Schedule") != std::string::npos);
+    assert(maya_agent_mail_archive::Execute("mail_archive_search", Json{{"query", "tomorrow"}}, rootText).find("Schedule") != std::string::npos);
+    assert(maya_agent_mail_archive::Execute("mail_archive_read", Json{{"path", "fixture-message.eml"}}, rootText).find("Meeting tomorrow") != std::string::npos);
+    const auto schemas = maya_agent_public_catalog::ToolSchemas();
+    assert(schemas.size() == 31);
+    maya_agent_catalog::Registry registry;
+    for (const auto &schema : schemas)
+    {
+        assert(registry.AddOpenAi(schema, maya_agent_catalog::Kind::catalog, "public-catalog"));
+        const auto name = schema["function"]["name"].get<std::string>();
+        const bool search = name.find("_search") != std::string::npos;
+        const bool numbered = name == "github_issue_read" || name == "github_pull_request_read" || name == "github_issue_comments";
+        Json arguments = {{search ? "query" : "repository", search ? "test" : "owner/repo"}};
+        if (numbered) arguments["number"] = 3;
+        if (name == "github_file_read") arguments["path"] = "src/main.cpp";
+        assert(maya_agent_public_catalog::ArgumentsValid(name, arguments));
+        assert(!maya_agent_public_catalog::Path(name, arguments).empty());
+    }
+    assert(maya_agent_catalog::Deferred(maya_agent_catalog::Kind::catalog));
+    assert(MayaAgentInitialToolNames(registry).empty());
+    assert(!MayaAgentRelevantDeferredToolNames(registry, "Read the GitHub repository README", {}).empty());
+    const auto compact = maya_agent_public_catalog::Compact("github_issue_search",
+        Json{{"items", Json::array({Json{{"title", "test"}, {"html_url", "https://example.com"}, {"secret", "omitted"}}})}});
+    assert(compact.size() == 1 && compact[0]["title"] == "test" && !compact[0].contains("secret"));
+    Json releases = Json::array();
+    for (int i = 0; i < 10; ++i) releases.push_back(Json{{"tag_name", std::to_string(i)}, {"body", std::string(3500, 'x')}});
+    const auto releaseRows = maya_agent_public_catalog::Compact("github_releases", releases);
+    assert(releaseRows.is_array() && releaseRows.size() == 10);
+    const auto readme = maya_agent_public_catalog::Compact("github_readme",
+        Json{{"encoding", "base64"}, {"content", "SGVsbG8="}});
+    assert(readme["content"] == "Hello");
+    assert(!maya_agent_public_catalog::ArgumentsValid("github_file_read",
+        Json{{"repository", "owner/repo"}, {"path", "../private"}}));
+    assert(maya_agent_public_catalog::ArgumentsValid("github_issue_read", Json{{"repository", "owner/repo"}, {"number", 3}}));
+    assert(!maya_agent_public_catalog::ArgumentsValid("github_issue_read", Json{{"repository", "../repo"}, {"number", 3}}));
+    assert(!maya_agent_public_catalog::ArgumentsValid("github_issue_read", Json{{"repository", "owner/repo"}, {"number", -1}}));
+    assert(!maya_agent_public_catalog::ArgumentsValid("huggingface_model_search", Json{{"query", "x"}, {"url", "http://localhost"}}));
+    assert(maya_agent_public_catalog::Path("github_issue_read", Json{{"repository", "owner/repo"}, {"number", 3}}) == L"/repos/owner/repo/issues/3");
+    std::vector<int16_t> pcm(4000, -1234);
+    auto wav = maya_voice::Wav(pcm);
+    DWORD size = 0;
+    assert(CryptBinaryToStringA(wav.data(), static_cast<DWORD>(wav.size()), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &size));
+    std::string encoded(size, '\0');
+    assert(CryptBinaryToStringA(wav.data(), static_cast<DWORD>(wav.size()), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, encoded.data(), &size));
+    encoded.resize(size);
+    std::vector<int16_t> decoded;
+    assert(maya_mobile::AudioSamples(encoded, decoded) && decoded == pcm);
+    assert(!maya_mobile::AudioSamples("invalid!", decoded));
+    wav[24] = 0;
+    DWORD badSize = 0;
+    assert(CryptBinaryToStringA(wav.data(), static_cast<DWORD>(wav.size()), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &badSize));
+    std::string bad(badSize, '\0');
+    assert(CryptBinaryToStringA(wav.data(), static_cast<DWORD>(wav.size()), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, bad.data(), &badSize));
+    bad.resize(badSize);
+    assert(!maya_mobile::AudioSamples(bad, decoded));
+    const Json overview = maya_mobile::MobileOverview(
+        Json{{"model_label", "DeepSeek"}, {"api_key", "not-for-mobile"}, {"max_context", 272000}},
+        Json{{"live", {{"state", "generating"}, {"tok_s", 10}}}, {"hardware", {{"gpus", Json::array({Json{{"index", 0}, {"power", 200}}})}}}},
+        Json{{"models", Json::array({Json{{"model", "DeepSeek"}, {"file", "private-path"}, {"running", true}}})}},
+        Json{{"totals", {{"read", 20}}}}, Json{{"usd", 2.5}}, true, "today");
+    assert(overview["context"] == 272000 && overview["models"][0]["running"] == true && overview["gpus"][0]["power_w"] == 200);
+    assert(overview.dump().find("not-for-mobile") == std::string::npos && overview.dump().find("private-path") == std::string::npos);
+    assert(maya_mobile::MobileReasoningAllowed("high", {"none", "high"}));
+    assert(!maya_mobile::MobileReasoningAllowed("invalid", {"none", "high"}));
+    std::atomic_bool cancel{false};
+    const auto transcript = maya_voice::Transcribe(argv[2], argv[2], pcm, cancel);
+    assert(transcript.error.empty() && transcript.text == "Fixture transcription");
+    std::wcout << L"Plugin, " << catalog.size() << L" skill, public schema and audio validation fixtures passed.\n";
+}

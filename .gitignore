@@ -55,3 +55,10 @@ config.local.json
 models/
 *.gguf
 *.safetensors
+
+# Android build output and local signing material
+src/android/.gradle/
+src/android/**/build/
+src/android/local.properties
+*.jks
+*.keystore

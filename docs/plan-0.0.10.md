@@ -1,0 +1,22 @@
+# Maya Win-Manager 0.0.10 development plan
+
+## Scope and safeguards
+
+Work on the dev branch and publish only to Gitea. Maya Engine and Drakula are active workflows and must remain untouched. Use isolated builds and local test fixtures. Keep credentials out of source, logs and commits.
+
+## Delivery
+
+1. Add Settings → Plugins and Skills with discovered built-ins, configured MCP connectors and local skills. Provide individual settings, enable controls and clear permission requirements.
+2. Provide at least 30 useful capabilities through portable skills, public GitHub/Hugging Face tools and an approved EML archive connector. Exercise discovery, selection and execution boundaries.
+3. Add a configurable chat companion with quick actions and explicit user control.
+4. Add microphone capture, live level display and local Whisper transcription with configurable executable and model paths. Test using recorded fixtures and exercise errors without changing Maya.
+5. Add an explicitly paired Android client and encrypted transport for history, messages, live interruption, reasoning, images, dictation and read-only model, monitor and usage information. Authenticate every request and protect stored pairing credentials. Verify the protocol with isolated clients and test Android builds.
+6. Run native and Android tests, review security and packaging, update the changelog and commit to dev on Gitea only. Document any unverified physical-device behavior.
+
+## Acceptance
+
+All enabled tools must be discoverable and usable by Maya Agent under their existing permission rules. A build alone does not establish microphone, device or live-model acceptance. Record the actual checks and limitations for each revision.
+
+## Revision 0 verification
+
+The signed x64 candidate and Android debug APK built successfully. All 16 native regression groups and all 31 public API calls passed. The TLS fixture verified fingerprint pinning, one-time pairing and authentication. Maya Engine and the running Manager were not restarted or used for these tests. Physical microphone, real Whisper, Android device pairing and live model tool selection remain unverified. The companion provides explicit quick actions and the Android app covers chat and read-only monitoring, with Windows installation and Broker controls still local to the PC.

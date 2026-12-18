@@ -18,6 +18,7 @@ enum class Kind
     native,
     toolDiscovery,
     web,
+    catalog,
     workspace,
     desktop,
     skill,
@@ -25,11 +26,17 @@ enum class Kind
     externalMcp
 };
 
+inline bool Deferred(Kind kind) noexcept
+{
+    return kind == Kind::catalog || kind == Kind::broker || kind == Kind::externalMcp;
+}
+
 inline bool RequiresPerCallApproval(Kind kind, const std::string &name = {}) noexcept
 {
     return kind == Kind::broker || kind == Kind::externalMcp || kind == Kind::desktop ||
            (kind == Kind::web && (name == "browser_click" || name == "browser_type")) ||
-           (kind == Kind::workspace && (name == "workspace_edit" || name == "workspace_create" || name == "workspace_run"));
+             (kind == Kind::workspace && (name == "workspace_edit" || name == "workspace_create" || name == "workspace_run" ||
+                                           name.rfind("mail_archive_", 0) == 0));
 }
 
 enum class PluginKind
@@ -83,6 +90,13 @@ inline const std::vector<PluginCatalogEntry> &PluginCatalog()
          "Windows x64", {"user-selected workspace folder"},
          {"workspace_list", "workspace_search", "workspace_read", "workspace_edit", "workspace_create", "workspace_run"},
          {"workspace read access and individually approved edits and development commands"}, false, true},
+        {"maya.mail-archive", "Mail archive",
+         PluginKind::nativeTool, "Read and search exported EML messages in the selected workspace with approval.",
+         "Maya Win-Manager source", "0.0.10", "Compiled into the Manager executable.",
+         "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
+         "Windows x64", {"user-selected workspace and exported .eml files"},
+         {"mail_archive_list", "mail_archive_search", "mail_archive_read"},
+         {"approved access to exported email headers and plain text"}, false, true},
         {"maya.vision", "Maya Vision", PluginKind::nativeTool,
          "Image and video attachments go to the selected Maya model when Vision is available.",
          "Maya Engine API", "engine-provided", "No separate plugin payload; capability is provided by Maya Engine.",
