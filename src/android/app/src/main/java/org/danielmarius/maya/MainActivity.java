@@ -46,7 +46,7 @@ public final class MainActivity extends Activity {
     private Spinner chats;
     private EditText input;
     private TextView status;
-    private Button mic, stop, attachment, older;
+    private Button mic, stop, attachment, older, approval;
     private String image = "";
     private int before = -1, nextBefore;
     private Wave wave;
@@ -105,6 +105,8 @@ public final class MainActivity extends Activity {
         older.setOnClickListener(v -> { before = before < 0 ? nextBefore : -1; generation++; refresh(); });
         scroll = new ScrollView(this); messages = column(); messages.setPadding(0, dp(10), 0, dp(10)); scroll.addView(messages);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        approval = button("Review pending tool request"); approval.setVisibility(View.GONE); root.addView(approval);
+        approval.setOnClickListener(v -> reviewApproval());
         status = label("Pair with Maya Win-Manager to begin.", 13, MUTED); root.addView(status);
         composer = column(); composer.setPadding(dp(10), dp(8), dp(10), dp(8)); composer.setBackground(shape(CARD, 20, BLUE));
         input = new EditText(this); input.setTextColor(TEXT); input.setHintTextColor(MUTED); input.setHint("Ask anything");
@@ -168,6 +170,7 @@ public final class MainActivity extends Activity {
                         older.setText(pageBefore < 0 ? "Older messages" : "Back to latest");
                         older.setEnabled(pageBefore >= 0 || nextBefore > 0);
                         showMessages(history.optJSONArray("messages")); stop.setEnabled(history.optBoolean("running"));
+                        approval.setVisibility(history.optBoolean("approval_pending") ? View.VISIBLE : View.GONE);
                     }
                     status.setText("Connected to Maya Win-Manager");
                 });
@@ -237,6 +240,37 @@ public final class MainActivity extends Activity {
                 if (reply.has("error")) throw new Exception(reply.optString("error"));
                 ui.post(() -> { selected = reply.optString("id"); before = -1; generation++; refresh(); });
             } catch (Exception e) { ui.post(() -> error(e)); }
+        });
+    }
+    private void reviewApproval() {
+        final String id = selected;
+        if (id.isEmpty()) return;
+        approval.setEnabled(false);
+        network.execute(() -> {
+            try {
+                JSONObject review = connection.request(op("approval").put("id", id));
+                if (review.has("error")) throw new Exception(review.optString("error"));
+                String nonce = review.getString("nonce");
+                String details = review.getString("tool") + "\n" + review.optString("reason") + "\n\n" + review.getString("arguments");
+                ui.post(() -> {
+                    if (destroyed) return;
+                    approval.setEnabled(true);
+                    if (!selected.equals(id)) return;
+                    new AlertDialog.Builder(this).setTitle("Review tool request once").setMessage(details)
+                        .setNegativeButton("Deny", (d, w) -> decideApproval(id, nonce, false))
+                        .setPositiveButton("Allow once", (d, w) -> decideApproval(id, nonce, true))
+                        .setNeutralButton("Cancel", null).show();
+                });
+            } catch (Exception e) { ui.post(() -> { approval.setEnabled(true); error(e); refresh(); }); }
+        });
+    }
+    private void decideApproval(String id, String nonce, boolean allow) {
+        network.execute(() -> {
+            try {
+                JSONObject result = connection.request(op("approve").put("id", id).put("nonce", nonce).put("allow", allow));
+                if (result.has("error")) throw new Exception(result.optString("error"));
+                ui.post(this::refresh);
+            } catch (Exception e) { ui.post(() -> { error(e); refresh(); }); }
         });
     }
     private void details() {

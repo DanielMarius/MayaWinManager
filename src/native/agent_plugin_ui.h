@@ -6,14 +6,14 @@ namespace maya_plugin_ui
 constexpr int First = 15000, Previous = First, Next = First + 1, Details = First + 2,
     Toggle = First + 3, Configure = First + 4, Import = First + 5, CompanionSave = First + 6,
     CompanionOpen = First + 7, VoiceExeBrowse = First + 9, VoiceModelBrowse = First + 10,
-    MobileToggle = First + 11, MobileCopy = First + 12, CardFirst = First + 20, CardToggleFirst = First + 32;
+    MobileToggle = First + 11, MobileCopy = First + 12, MobileSave = First + 13, CardFirst = First + 20, CardToggleFirst = First + 32;
 constexpr int PageSize = 6;
 struct CardControls { HWND title{}, description{}, button{}, toggle{}; };
 static CardControls rows[PageSize];
 static HWND heading{}, subtitle{}, pageLabel{}, previous{}, next{}, details{}, detailText{}, toggle{}, configure{}, import{}, back{};
 static HWND companionTitle{}, companionHelp{}, companionEnabled{}, companionName{}, companionStyle{},
     companionSave{}, companionOpen{}, companionStatus{}, voiceLabel{}, voiceExe{}, voiceModel{}, voiceExeBrowse{}, voiceModelBrowse{},
-    mobileTitle{}, mobileStatus{}, mobileToggle{}, mobileCopy{};
+    mobileTitle{}, mobileStatus{}, mobileToggle{}, mobileCopy{}, mobileApprove{}, mobileSave{};
 static std::vector<maya_plugin_settings::Card> cards;
 static std::size_t page = 0, selected = 0;
 static bool detailOpen = false;
@@ -68,6 +68,10 @@ inline void Create()
     mobileStatus = Label(L"Pairing is off. Enable it only on a trusted network.");
     mobileToggle = Button(L"Enable pairing", MobileToggle);
     mobileCopy = Button(L"Copy pairing details", MobileCopy);
+    mobileApprove = CreateWindowW(L"BUTTON", L"Allow paired devices to review and approve tool calls", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
+                                    0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    StyleNativeToggle(mobileApprove);
+    mobileSave = Button(L"Save approvals", MobileSave);
 }
 
 inline void Refresh()
@@ -127,6 +131,7 @@ inline void LoadCompanion()
     const auto voice = g_harnessPrefs.value("voice", Json::object());
     SetText(voiceExe, W(voice.value("exe", std::string())));
     SetText(voiceModel, W(voice.value("model", std::string())));
+    SendMessageW(mobileApprove, BM_SETCHECK, g_harnessPrefs.value("mobile_approval", false) ? BST_CHECKED : BST_UNCHECKED, 0);
 }
 
 inline void Visible(bool plugins, bool companion)
@@ -144,7 +149,7 @@ inline void Visible(bool plugins, bool companion)
     }
     for (HWND h : {companionTitle, companionHelp, companionEnabled, companionName, companionStyle,
                     companionSave, companionOpen, companionStatus, voiceLabel, voiceExe, voiceModel, voiceExeBrowse, voiceModelBrowse,
-                    mobileTitle, mobileStatus, mobileToggle, mobileCopy})
+                    mobileTitle, mobileStatus, mobileToggle, mobileCopy, mobileApprove, mobileSave})
         SetPageControlVisible(h, companion ? SW_SHOW : SW_HIDE);
 }
 
@@ -201,6 +206,8 @@ inline void Layout(int x, int y, int width)
         Place(mobileTitle, x + 12, y + 460, width - 24, 24);
         Place(mobileStatus, x + 12, y + 492, width - 24, 88);
         Place(mobileToggle, x + 12, y + 586, 152, 34);
+        Place(mobileApprove, x + 12, y + 632, std::max(1, width - 154), 32);
+        Place(mobileSave, x + width - 132, y + 632, 120, 32);
         Place(mobileCopy, x + 176, y + 586, 152, 34);
     }
 }
@@ -221,6 +228,12 @@ inline bool Command(int id)
     if (g_page == COMPANION)
     {
         if (id == MobileToggle) { ToggleMobileBridge(); ShowMobilePairing(); return true; }
+        if (id == MobileSave) {
+            auto settings = g_harnessPrefs;
+            settings["mobile_approval"] = SendMessageW(mobileApprove, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            if (Save(settings)) SetText(companionStatus, L"Mobile approval preference saved.");
+            return true;
+        }
         if (id == MobileCopy)
         {
             if (!g_mobilePort || g_mobileCode.empty()) return true;
@@ -266,6 +279,7 @@ inline bool Command(int id)
             if ((!exe.empty() && !maya_voice::AbsoluteFile(W(exe))) || (!model.empty() && !maya_voice::AbsoluteFile(W(model))))
             { SetText(companionStatus, L"Whisper paths must point to existing absolute files."); return true; }
             settings["voice"] = {{"exe", exe}, {"model", model}};
+            settings["mobile_approval"] = SendMessageW(mobileApprove, BM_GETCHECK, 0, 0) == BST_CHECKED;
             settings["companion"] = {{"enabled", SendMessageW(companionEnabled, BM_GETCHECK, 0, 0) == BST_CHECKED},
                 {"name", name}, {"style", style == 1 ? "concise" : style == 2 ? "coach" : "balanced"}};
             if (Save(settings)) SetText(companionStatus, L"Companion settings saved.");

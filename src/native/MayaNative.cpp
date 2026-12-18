@@ -10018,7 +10018,9 @@ void StyleDropdown(HWND);
 void StyleNativeToggle(HWND);
 #include "maya_mobile.h"
 #include "maya_mobile_overview.h"
+#include "maya_mobile_approval.h"
 maya_mobile::Bridge g_mobileBridge;
+maya_mobile::ApprovalTicket *g_mobileApproval = nullptr; // UI thread, while the review dialog is open.
 std::wstring g_mobileCode, g_mobileFingerprint;
 std::wstring g_mobileAddresses;
 int g_mobilePort = 0;
@@ -15413,6 +15415,13 @@ Json HandleMobileRequest(const Json &input)
     if (op == "overview")
         return maya_mobile::MobileOverview(g_health, g_metrics, g_modelData, g_usageData, g_savingsData,
                                            g_online, g_usagePeriod);
+    if (op == "approval" || op == "approve")
+    {
+        if (!g_harnessPrefs.value("mobile_approval", false) || !g_mobileApproval)
+            return {{"error", "No mobile tool review is available."}};
+        if (op == "approval") return g_mobileApproval->Review(input.value("id", std::string()));
+        return g_mobileApproval->Decide(input) ? Json{{"ok", true}} : Json{{"error", "This review has expired or changed."}};
+    }
     if (op == "list")
     {
         Json list = Json::array();
@@ -15487,7 +15496,9 @@ Json HandleMobileRequest(const Json &input)
         if (running && end == it->messages.size()) messages.push_back({{"role", "assistant"}, {"text", g_answer.text.substr(0, 16000)},
             {"reasoning", g_answer.reasoning.substr(0, 8000)}, {"index", it->messages.size()}, {"live", true}});
         const auto efforts = ChatSamplingEfforts(ChatSamplingFamily(g_health.value("model", std::string())));
-        return {{"messages", messages}, {"running", running}, {"before", first},
+        const bool approvalPending = running && g_mobileApproval && g_harnessPrefs.value("mobile_approval", false) &&
+            g_mobileApproval->Matches(U(id), g_mobileApproval->nonce);
+        return {{"messages", messages}, {"running", running}, {"before", first}, {"approval_pending", approvalPending},
                 {"reasoning", U(ChatThinking(*it))}, {"reasoning_options", efforts}};
     }
     if (op == "stop")
@@ -15772,9 +15783,30 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 prompt += L"\n\nComplete streamed arguments:\n";
                 prompt += W(formattedArguments);
                 prompt += L"\n\nAllow this tool request once? No tool action has run yet.";
-                allow = MessageBoxW(h, prompt.c_str(),
-                                    mayaAgentRequest ? L"Maya Agent · one-time tool approval" : L"Maya tool · one-time tool approval",
-                                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) == IDYES;
+                const auto title = mayaAgentRequest ? L"Maya Agent · one-time tool approval" : L"Maya tool · one-time tool approval";
+                if (g_mobileBridge.Running() && g_harnessPrefs.value("mobile_approval", false))
+                {
+                    maya_mobile::ApprovalTicket ticket;
+                    ticket.chat = U(g_jobChatId);
+                    ticket.call = reviewedTool.value("call_id", std::string());
+                    ticket.nonce = U(NewId());
+                    ticket.tool = reviewedTool.value("tool", std::string());
+                    ticket.arguments = formattedArguments;
+                    ticket.reason = pending->request.value("reason", std::string());
+                    ticket.current = [pending] {
+                        if (g_cancelled.load() || g_busy != J_CHAT) return false;
+                        std::lock_guard<std::mutex> lock(g_harnessApprovalMutex);
+                        if (g_pendingHarnessApproval != pending) return false;
+                        std::lock_guard<std::mutex> answerLock(pending->mutex);
+                        return !pending->answered;
+                    };
+                    g_mobileApproval = &ticket;
+                    allow = ticket.Ask(h, title, L"Review the complete arguments below. A paired device may also decide this request.",
+                                       W(ticket.tool + "\n" + ticket.reason + "\n\n" + ticket.arguments));
+                    g_mobileApproval = nullptr;
+                }
+                else allow = MessageBoxW(h, prompt.c_str(), title,
+                                         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND) == IDYES;
             }
             if (!SetHarnessToolCallApprovalResult(g_answer.tools, reviewedTool.value("call_id", std::string()), allow))
             {
@@ -16242,7 +16274,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             DrawResponsiveNeonPanel(dc, {contentX, bodyY, contentX + bodyW, bodyY + 324}, C_CYAN, 16);
             DrawResponsiveNeonPanel(dc, {contentX, bodyY + 330, contentX + bodyW, bodyY + 450}, C_CARD_EDGE, 16);
-            DrawResponsiveNeonPanel(dc, {contentX, bodyY + 456, contentX + bodyW, bodyY + 632}, C_CYAN, 16);
+            DrawResponsiveNeonPanel(dc, {contentX, bodyY + 456, contentX + bodyW, bodyY + 676}, C_CYAN, 16);
         }
         else if (g_page == SETTINGS)
         {

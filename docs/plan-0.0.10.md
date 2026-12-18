@@ -21,6 +21,14 @@ All enabled tools must be discoverable and usable by Maya Agent under their exis
 
 The signed x64 candidate and Android debug APK built successfully. All 16 native regression groups and all 31 public API calls passed. The TLS fixture verified fingerprint pinning, one-time pairing and authentication. Maya Engine and the running Manager were not restarted or used for these tests. Physical microphone, real Whisper, Android device pairing and live model tool selection remain unverified. The companion provides explicit quick actions and the Android app covers chat and read-only monitoring, with Windows installation and Broker controls still local to the PC.
 
+## Revision 2 mobile review
+
+A paired device can review and decide one pending tool call when the PC user explicitly enables mobile approvals. Requests are bound to the active chat and a single-use ticket. The desktop retains its own review dialog and cancellation path.
+
 ## Revision 1 verification
 
 The private browser passed live navigation, snapshots, screenshots, clicking and typing on public pages. Windows UI Automation passed list, inspect, text entry and invoke on a private desktop. The optional -DesktopFixture regression switch uses a private desktop and bounds only its own test job. Neither test targets the working desktop or Maya Engine.
+
+## Revision 2 verification
+
+All 16 native regression groups passed with private desktop fixtures. The mobile review dialog passed allow, deny, stale and single-use checks. The signed x64 candidate and Android debug APK built successfully. Physical Android pairing, microphone capture with a real Whisper model and live model tool selection still need verification. The running Maya Engine and Manager were left unchanged.

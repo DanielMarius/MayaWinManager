@@ -116,6 +116,9 @@ internal static class MayaMobileBridgeTests
             Call("{\"op\":\"transcribe\"}", token, Fingerprint, 200);
             Check(Call("{\"op\":\"overview\"}", token, Fingerprint, 200).Contains("ok"), "Overview did not reach Manager.");
             Call("{\"op\":\"reasoning\",\"id\":\"fixture\",\"effort\":\"high\"}", token, Fingerprint, 200);
+            Call("{\"op\":\"approval\",\"id\":\"fixture\"}", token, Fingerprint, 200);
+            Call("{\"op\":\"approve\",\"id\":\"fixture\"}", token, Fingerprint, 200);
+            Call("{\"op\":\"approve\"}", null, Fingerprint, 401);
             Call("{\"op\":\"unknown\"}", token, Fingerprint, 400);
             Console.WriteLine("Mobile TLS pinning, one-time pairing, authentication and loopback forwarding passed.");
             return 0;

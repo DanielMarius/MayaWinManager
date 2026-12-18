@@ -1,5 +1,9 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 2 — Paired tool reviews
+
+- Add an optional mobile review of pending tool requests. The paired device shows the complete arguments and can allow once or deny. Enable this separately in Companion settings.
+
 ## 0.0.10 Rev 1 — Isolated agent validation
 
 - Add a repeatable Windows UI Automation test on a private desktop, keeping the user's desktop untouched. The test owns and bounds its child processes.

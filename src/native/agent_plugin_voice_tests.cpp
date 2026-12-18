@@ -6,6 +6,7 @@
 #include "maya_voice.h"
 #include "maya_mobile.h"
 #include "maya_mobile_overview.h"
+#include "maya_mobile_approval.h"
 #include <cassert>
 #include <iostream>
 
@@ -110,6 +111,24 @@ int wmain(int argc, wchar_t **argv)
     assert(CryptBinaryToStringA(wav.data(), static_cast<DWORD>(wav.size()), CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, bad.data(), &badSize));
     bad.resize(badSize);
     assert(!maya_mobile::AudioSamples(bad, decoded));
+    {
+        // A message-only window verifies decisions without opening a dialog.
+        HWND target = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+        assert(target);
+        bool current = true;
+        maya_mobile::ApprovalTicket ticket;
+        ticket.chat = "chat-1"; ticket.nonce = "one-time"; ticket.tool = "workspace_run";
+        ticket.arguments = "{\"program\":\"test\"}"; ticket.dialog = target; ticket.current = [&] { return current; };
+        assert(ticket.Review("other").contains("error"));
+        assert(ticket.Review("chat-1")["arguments"] == ticket.arguments);
+        assert(!ticket.Decide(Json{{"id", "chat-1"}, {"nonce", "wrong"}, {"allow", true}}));
+        current = false;
+        assert(!ticket.Decide(Json{{"id", "chat-1"}, {"nonce", "one-time"}, {"allow", true}}));
+        current = true;
+        assert(ticket.Decide(Json{{"id", "chat-1"}, {"nonce", "one-time"}, {"allow", false}}));
+        assert(!ticket.Decide(Json{{"id", "chat-1"}, {"nonce", "one-time"}, {"allow", true}}));
+        DestroyWindow(target);
+    }
     const Json overview = maya_mobile::MobileOverview(
         Json{{"model_label", "DeepSeek"}, {"api_key", "not-for-mobile"}, {"max_context", 272000}},
         Json{{"live", {{"state", "generating"}, {"tok_s", 10}}}, {"hardware", {{"gpus", Json::array({Json{{"index", 0}, {"power", 200}}})}}}},

@@ -19,6 +19,8 @@ Android pairing is opt-in. The bridge listens on the LAN only while enabled, use
 
 The initial mobile interface supports paginated chat history, new chats, sending, stopping the current Manager response, image attachments and viewing, dictation, reasoning selection and a read-only overview of models, GPU telemetry and usage. It omits Windows installation, system settings and Broker controls. Overview fields are explicitly allowlisted. Mobile images are limited to 450 KB. A local draft or a busy Manager prevents remote sends from overwriting work. A separate install of whisper.cpp is needed for transcription.
 
+Mobile tool approvals are disabled by default. When enabled in Companion, a paired device can inspect the complete arguments and approve one specific pending call or deny it. A changed, cancelled or completed request invalidates the ticket. The Windows review remains available.
+
 ## Validation
 
 Native tests cover catalog discovery and toggles, all bundled skill instructions, tool schemas, argument rejection, bounded responses, WAV formatting and a test-only transcription subprocess. The isolated TLS fixture checks certificate pinning, one-time pairing, unauthorized requests and forwarding without connecting to Maya. Android builds use the Android SDK and Gradle. Physical microphone capture, real Whisper transcription, Android hardware pairing and live model tool selection require separate user-authorized acceptance tests.

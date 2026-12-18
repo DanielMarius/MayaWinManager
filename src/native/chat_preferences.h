@@ -44,7 +44,7 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
 {
     Json result{{"runtime", "maya-agent"}, {"workspace", ""}, {"tool_approval", "ask"},
                 {"reasoning", "model"}, {"mcp", false}, {"web_search", true}, {"desktop", false}, {"searxng_url", ""},
-                {"mcp_servers", Json::array()}, {"disabled_plugins", Json::array()}, {"mail_archive", false},
+                {"mcp_servers", Json::array()}, {"disabled_plugins", Json::array()}, {"mail_archive", false}, {"mobile_approval", false},
                 {"companion", {{"enabled", false}, {"name", "Maya"}, {"style", "balanced"}}},
                 {"voice", {{"exe", ""}, {"model", ""}}}};
     if (!settings.is_object()) return result;
@@ -68,7 +68,7 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
         if (reasoning == "low" || reasoning == "high" || reasoning == "max")
             result["reasoning"] = reasoning;
     }
-    for (const auto *key : {"mcp", "web_search", "desktop", "mail_archive"})
+    for (const auto *key : {"mcp", "web_search", "desktop", "mail_archive", "mobile_approval"})
         if (settings.contains(key) && settings[key].is_boolean()) result[key] = settings[key];
     if (settings.contains("searxng_url") && settings["searxng_url"].is_string())
     {

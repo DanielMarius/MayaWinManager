@@ -184,16 +184,20 @@ cd /d "$repoRoot"
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_desktop_tests.cpp /Fe"$exe" /link $libraries
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /Fo"$objectRoot\private_desktop_test_runner.obj" src\native\private_desktop_test_runner.cpp /Fe"$runner" /link user32.lib
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\approval-dialog.obj" src\native\maya_mobile_approval_dialog_tests.cpp /Fe"$objectRoot\approval-dialog.exe" /link user32.lib comctl32.lib
 exit /b %errorlevel%
 "@
     [IO.File]::WriteAllText($compile, $compileCommand, [Text.Encoding]::ASCII)
     $compiler = Start-Process $env:ComSpec -ArgumentList @('/d','/c',('"' + $compile + '"')) -WindowStyle Hidden -Wait -PassThru
     if ($compiler.ExitCode -ne 0) { throw 'Desktop fixture compilation failed.' }
-    $fixture = Start-Process $runner -ArgumentList ('"' + $exe + '"') -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput (Join-Path $runRoot 'desktop-out.log') -RedirectStandardError (Join-Path $runRoot 'desktop-err.log')
-    Get-Content -LiteralPath (Join-Path $runRoot 'desktop-out.log')
-    if ($fixture.ExitCode -ne 0) {
-        Get-Content -LiteralPath (Join-Path $runRoot 'desktop-err.log')
-        throw 'Private desktop fixture failed.'
+    foreach ($fixtureExe in @($exe, (Join-Path $objectRoot 'approval-dialog.exe'))) {
+        $fixture = Start-Process $runner -ArgumentList ('"' + $fixtureExe + '"') -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput (Join-Path $runRoot ('desktop-' + [IO.Path]::GetFileNameWithoutExtension($fixtureExe) + '-out.log')) -RedirectStandardError (Join-Path $runRoot ('desktop-' + [IO.Path]::GetFileNameWithoutExtension($fixtureExe) + '-err.log'))
+        Get-Content -LiteralPath (Join-Path $runRoot ('desktop-' + [IO.Path]::GetFileNameWithoutExtension($fixtureExe) + '-out.log'))
+        if ($fixture.ExitCode -ne 0) {
+            Get-Content -LiteralPath (Join-Path $runRoot ('desktop-' + [IO.Path]::GetFileNameWithoutExtension($fixtureExe) + '-err.log'))
+            throw 'Private desktop fixture failed.'
+        }
     }
 }
 Write-Output "Win-Manager native regression fixtures passed (16). Output: $runRoot"
