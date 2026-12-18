@@ -22,6 +22,7 @@ on:
       - 'installer/**'
       - 'VERSION'
       - 'CHANNEL'
+      - 'REVISION'
       - 'LICENSE'
   workflow_dispatch:
     inputs:
@@ -40,7 +41,7 @@ jobs:
       contents: write
     steps:
       - name: Check out Project Maya for release build layout
-        if: github.ref_name == 'main'
+        if: github.ref_name == 'main' || startsWith(github.ref_name, 'v1.')
         uses: actions/checkout@v7
         with:
           repository: mw00/project-maya
@@ -129,7 +130,7 @@ jobs:
             -RefType $env:GITHUB_REF_TYPE -RepoRoot $repo
           $manager = Get-ChildItem -LiteralPath 'builds\ci\manager' -Directory -Filter '.build-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
           $broker = Get-ChildItem -LiteralPath 'builds\ci\broker' -Directory -Filter 'candidate-*' | Sort-Object LastWriteTimeUtc | Select-Object -Last 1
-          if ($env:GITHUB_REF_NAME -eq 'dev') {
+          if ($channel -eq 'dev') {
             $dist = Join-Path $repo 'builds\ci\dist'
           } else {
             $dist = Join-Path $env:RUNNER_TEMP 'MayaWinManager-dist'
@@ -147,7 +148,7 @@ jobs:
           $portableBroker = Join-Path $portable 'builds\Broker'
           New-Item -ItemType Directory -Path $portableBroker -Force | Out-Null
           Copy-Item -LiteralPath (Join-Path $broker.FullName 'MayaBroker.exe') -Destination $portableBroker
-          foreach ($file in @('VERSION','CHANNEL','LICENSE','README.md','CHANGELOG.md','REQUIREMENTS.md')) {
+          foreach ($file in @('VERSION','CHANNEL','REVISION','LICENSE','README.md','CHANGELOG.md','REQUIREMENTS.md')) {
             if (Test-Path -LiteralPath $file -PathType Leaf) { Copy-Item -LiteralPath $file -Destination $portable }
           }
           Copy-Item -LiteralPath 'build.ps1','release-lane.ps1' -Destination $portable
@@ -169,7 +170,7 @@ jobs:
           & $iscc "/DAppVersion=$version" "/DManagerBuildDir=$($manager.FullName)" "/DBrokerBuildDir=$($broker.FullName)" "/DRepoRoot=$repo" "/DOutputDir=$dist" (Join-Path $repo 'installer\MayaWinManager.iss')
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installer compilation failed.' }
           Write-Output "Built unsigned x64 ZIP and installer for v$version. No signing credentials were used."
-          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "dist=$dist$([Environment]::NewLine)", [Text.UTF8Encoding]::new($false))
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "dist=$dist$([Environment]::NewLine)channel=$channel$([Environment]::NewLine)", [Text.UTF8Encoding]::new($false))
 
       - name: Upload unsigned distribution artifacts
         uses: actions/upload-artifact@v7
@@ -186,7 +187,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: Maya Win-Manager ${{ github.ref_name }}
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ steps.package.outputs.channel != 'main' }}
           generate_release_notes: true
           files: ${{ steps.package.outputs.dist }}/*
           fail_on_unmatched_files: true

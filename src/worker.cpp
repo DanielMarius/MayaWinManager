@@ -1,5 +1,6 @@
 #include "runtime.h"
 #include "authenticode.h"
+#include "manager_release_policy.h"
 #include "native/update_endpoint.h"
 #include "native/startup_watch.h"
 #include "native/update_preflight.h"
@@ -939,19 +940,14 @@ Json ManagerReleaseList()
 }
 Json ManagerReleaseForChannel(const std::string &channel)
 {
-    if(channel=="main")return LatestRelease("DanielMarius/MayaWinManager");
-    const auto suffix="-"+channel;
     Json newest=Json::object();
     std::vector<int> newestVersion;
     for(const auto &release:ManagerReleaseList())
     {
-        if(!release.is_object()||release.value("draft",true)||!release.value("prerelease",false))continue;
+        if(!release.is_object()||release.value("draft",true))continue;
         const auto tag=release.value("tag_name",std::string());
-        if(tag.size()<=suffix.size()||tag.compare(tag.size()-suffix.size(),suffix.size(),suffix)!=0)continue;
-        auto version=tag;
-        if(!version.empty()&&(version.front()=='v'||version.front()=='V'))version.erase(version.begin());
-        version.resize(version.size()-suffix.size());
-        const auto parts=VersionParts(version);
+        if(!MayaManagerReleaseMatchesChannel(tag,channel,release.value("prerelease",false)))continue;
+        const auto parts=VersionParts(tag);
         if(parts.empty())continue;
         if(newest.empty()||std::lexicographical_compare(newestVersion.begin(),newestVersion.end(),parts.begin(),parts.end()))
         {
@@ -993,14 +989,11 @@ Json ManagerUpdateCheck(const std::string &channel)
         throw std::runtime_error("The installed Win-Manager VERSION or CHANNEL file is invalid.");
     const auto release=ManagerReleaseForChannel(channel);
     const auto tag=release.value("tag_name",std::string());
-    const auto suffix=channel=="main"?std::string():"-"+channel;
-    if(tag.empty()||(!suffix.empty()&&(tag.size()<=suffix.size()||tag.compare(tag.size()-suffix.size(),suffix.size(),suffix)!=0)))
+    if(!MayaManagerReleaseMatchesChannel(tag,channel,release.value("prerelease",false)))
         throw std::runtime_error("GitHub returned a release tag that does not match the selected channel.");
-    std::string version=tag;
-    if(!version.empty()&&(version.front()=='v'||version.front()=='V'))version.erase(version.begin());
-    if(!suffix.empty())version.resize(version.size()-suffix.size());
+    const auto version=tag.substr(1);
     if(VersionParts(version).empty())throw std::runtime_error("GitHub returned an invalid Win-Manager release version.");
-    const auto currentTag="v"+currentVersion+(currentChannel=="main"?std::string():"-"+currentChannel);
+    const auto currentTag="v"+currentVersion;
     const auto currentParts=VersionParts(currentVersion),targetParts=VersionParts(version);
     const int compare=std::lexicographical_compare(currentParts.begin(),currentParts.end(),targetParts.begin(),targetParts.end())?-1:
         std::lexicographical_compare(targetParts.begin(),targetParts.end(),currentParts.begin(),currentParts.end())?1:0;

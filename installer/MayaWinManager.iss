@@ -52,6 +52,7 @@ Source: "{#ManagerBuildDir}\MayaManagerWorker.exe"; DestDir: "{app}\MayaWinManag
 Source: "{#BrokerBuildDir}\MayaBroker.exe"; DestDir: "{app}\MayaWinManager\builds\Broker"; Flags: ignoreversion
 Source: "{#RepoRoot}\VERSION"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 Source: "{#RepoRoot}\CHANNEL"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
+Source: "{#RepoRoot}\REVISION"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 Source: "{#RepoRoot}\LICENSE"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 Source: "{#RepoRoot}\README.md"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 #if FileExists(RepoRoot + "\CHANGELOG.md")

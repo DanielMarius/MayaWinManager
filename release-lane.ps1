@@ -16,13 +16,13 @@ function Assert-MayaWinManagerReleaseLane {
     $patch = [int]$Matches[3]
     $versionIsValid = switch ($Channel) {
         'dev'  { $major -eq 0 -and $minor -eq 0 -and $patch -ge 1; break }
-        'beta' { $major -eq 0 -and $minor -ge 1 -and $patch -eq 0; break }
+        'beta' { $major -eq 0 -and $minor -ge 1; break }
         'main' { $major -ge 1; break }
         default { $false }
     }
     if (!$versionIsValid) {
         if ($Version -eq '0.0.0') { throw '0.0.0 is the reserved baseline and cannot be packaged or released.' }
-        throw "Version $Version does not match the $Channel lane (dev 0.0.x, beta 0.x.0, main 1.x.x or later)."
+        throw "Version $Version does not match the $Channel lane (dev 0.0.x, beta 0.x.y with x >= 1, main 1.x.x or later)."
     }
 
     if ([string]::IsNullOrWhiteSpace($RefName)) {
@@ -45,7 +45,7 @@ function Assert-MayaWinManagerReleaseLane {
     }
     if ($RefType -ne 'tag') { throw "Unsupported Git ref type: $RefType" }
 
-    $expectedTag = if ($Channel -eq 'main') { "v$Version" } else { "v$Version-$Channel" }
+    $expectedTag = "v$Version"
     if ($RefName -cne $expectedTag) {
         throw "Tag $RefName does not match channel $Channel and version $Version; expected $expectedTag."
     }

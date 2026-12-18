@@ -21,6 +21,8 @@ $version = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw).Trim()
 $channelPath = Join-Path $root 'CHANNEL'
 if (!(Test-Path -LiteralPath $channelPath -PathType Leaf)) { throw 'CHANNEL file is missing.' }
 $channel = (Get-Content -LiteralPath $channelPath -Raw).Trim()
+$revision = (Get-Content -LiteralPath (Join-Path $root 'REVISION') -Raw).Trim()
+if ($revision -notmatch '^(0|[1-9][0-9]{0,8})$') { throw 'REVISION must be a nonnegative integer.' }
 . (Join-Path $root 'release-lane.ps1')
 Assert-MayaWinManagerReleaseLane -Version $version -Channel $channel -RefName $env:GITHUB_REF_NAME `
     -RefType $env:GITHUB_REF_TYPE -RepoRoot $root
@@ -122,7 +124,7 @@ $versionBlock = @"
 FILEVERSION $fileVersion
 PRODUCTVERSION $fileVersion
 FILEFLAGSMASK 0x3fL
-FILEFLAGS 0x0L
+FILEFLAGS $(if ($channel -eq 'dev') { '0x8L' } else { '0x0L' })
 FILEOS 0x00040004L
 FILETYPE 0x00000001L
 FILESUBTYPE 0x00000000L
@@ -136,6 +138,7 @@ BEGIN
       VALUE "FileVersion", "$version\0"
       VALUE "ProductName", "Maya Win-Manager\0"
       VALUE "ProductVersion", "$version\0"
+      VALUE "PrivateBuild", "$(if ($channel -eq 'dev') { "Rev $revision" } else { '' })\0"
     END
   END
   BLOCK "VarFileInfo"

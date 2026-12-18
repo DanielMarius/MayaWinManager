@@ -1,5 +1,12 @@
 # Maya Win-Manager changelog
 
+## 0.0.9 Rev 0 — Dev
+
+- Adopt numeric-only release tags and separate channel metadata. Dev builds show the revision in the window title, while Main hides it.
+- Select updates by numeric version range and prerelease status. Preserve Authenticode verification before opening installers.
+- Document independent status, local signing, unsigned CI packages, Windows warnings and the branch promotion workflow. Publish the shared project wiki on GitHub and Gitea.
+
+Use About and updates to inspect the selected channel. An unsigned CI installer cannot pass the local signature check. Build and sign locally as described in the README.
 ### v0.0.8-dev Rev 80 — Graceful Maya stop
 
 - Ask the verified Maya server to unload its model before stopping it, allowing non-ablated context slots to finish writing. Refuse to stop a busy or unverified server.

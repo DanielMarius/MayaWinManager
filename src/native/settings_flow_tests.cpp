@@ -13,6 +13,7 @@
 #include "chat_menu_policy.h"
 #include "chat_delete_policy.h"
 #include "manager_title.h"
+#include "../manager_release_policy.h"
 #include "chat_search_preview.h"
 #include "chat_message_ranges.h"
 #include "chat_preferences.h"
@@ -703,8 +704,17 @@ int main()
     assert(NativeManagerTitle(L"1.1.50", true, 272000) == L"Strata Engine | Maya 1.1.50 | Vision ON | 272K Context");
     assert(NativeManagerTitle(L"1.1.50", false, 0) == L"Strata Engine | Maya 1.1.50 | Vision OFF | Context unavailable");
     assert(NativeManagerTitle(L"1.2.18", true, 262144, L"0.0.8", L"dev",
-                              NativeManagerBuildRevision) ==
-           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8-dev Rev 80 | Vision ON | 262K Context");
+                              L"Rev 0") ==
+           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8 Rev 0 | Vision ON | 262K Context");
+    assert(NativeManagerTitle(L"1", true, 1000, L"1.0.9", L"main", L"Rev 0") ==
+           L"Strata Engine | Maya 1 | Win-Manager 1.0.9 | Vision ON | 1K Context");
+    assert(MayaManagerReleaseMatchesChannel("v0.0.9", "dev", true));
+    assert(MayaManagerReleaseMatchesChannel("v0.1.10", "beta", true));
+    assert(MayaManagerReleaseMatchesChannel("v1.0.9", "main", false));
+    assert(!MayaManagerReleaseMatchesChannel("v0.0.9-dev", "dev", true));
+    assert(!MayaManagerReleaseMatchesChannel("v0.0.9", "beta", true));
+    assert(!MayaManagerReleaseMatchesChannel("v1.0.9", "main", true));
+    assert(!MayaManagerReleaseMatchesChannel("v0.00.9", "dev", true));
     assert((NativeChatRecentOrder({10, 30, 20, 30}) == std::vector<int>{1, 3, 2, 0}));
     assert((NativeChatRecentOrder({}) == std::vector<int>{}));
     const DWORD wrappedCodeStyle = MayaCodeViewerEditStyle(true);

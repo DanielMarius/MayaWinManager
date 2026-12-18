@@ -1326,6 +1326,9 @@ void LoadManagerIdentity()
                     });
                     if (validVersion) g_managerVersion = version;
                     if (NativeManagerChannel(channel)) g_managerBuildChannel = channel;
+                    const auto revision = resourceString(L"PrivateBuild");
+                    if (channel == L"dev" && revision.rfind(L"Rev ", 0) == 0)
+                        NativeManagerBuildRevision = revision;
                 }
             }
         }
@@ -12232,8 +12235,7 @@ void CreateUi()
     SendMessageW(g_managerChannelBox, CB_SETCURSEL, ManagerChannelIndex(g_managerSelectedChannel), 0);
     g_managerUpdateAction = Button(L"Check", NativeManagerUpdateActionId);
     SetText(g_managerVersionLabel, L"Maya Win-Manager v" + g_managerVersion +
-        (g_managerBuildChannel.empty() || g_managerBuildChannel == L"main" ? std::wstring() : L"-" + g_managerBuildChannel) +
-        L" " + NativeManagerBuildRevision);
+        (g_managerBuildChannel == L"dev" && !NativeManagerBuildRevision.empty() ? L" " + NativeManagerBuildRevision : L""));
     SetText(g_managerUpdateSummary, L"Checking the selected Win-Manager release channel…");
     g_mayaProjectCredit = CreateWindowW(L"STATIC",
         L"Project Maya · Created and led by Peasant Smith · Co-maintained with @needmorevram",

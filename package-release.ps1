@@ -12,7 +12,7 @@ Assert-MayaWinManagerReleaseLane -Version $version -Channel $channel -RefName $e
     -RefType $env:GITHUB_REF_TYPE -RepoRoot $repoRoot
 
 $rootFiles = @(
-    'MayaNative.exe', 'MayaManagerWorker.exe', 'VERSION', 'CHANNEL', 'LICENSE',
+    'MayaNative.exe', 'MayaManagerWorker.exe', 'VERSION', 'CHANNEL', 'REVISION', 'LICENSE',
     'README.md', 'CHANGELOG.md', 'REQUIREMENTS.md'
 )
 $packageEntries = [System.Collections.Generic.List[object]]::new()
