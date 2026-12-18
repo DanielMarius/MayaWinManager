@@ -31,6 +31,18 @@ struct HfDownloadResponse {
     HfDownloadResponse& operator=(const HfDownloadResponse&) = delete;
 };
 
+inline Json MakeHfDownloadResult(const char* status, const std::string& repository,
+                                 const std::string& category, const std::string& commit,
+                                 const std::filesystem::path& finalPath, uint64_t size,
+                                 const HubFileIntegrity& integrity) {
+    Json value{{"status", status}, {"repository", repository}, {"category", category},
+               {"revision", commit}, {"path", Utf8(finalPath.wstring())}, {"size_bytes", size},
+               {"integrity", Json{{"algorithm", integrity.algorithm}}}, {"token_exposed", false}};
+    if (!integrity.expected.empty()) value["integrity"]["expected"] = integrity.expected;
+    if (integrity.algorithm == "sha256") value["sha256"] = integrity.expected;
+    else value["sha256"] = nullptr;
+    return value;
+}
 class HfDownloader {
 public:
     Json DownloadSelectedFile(const std::filesystem::path& managerRoot, const std::wstring& accountId,
@@ -75,13 +87,7 @@ public:
         const auto statePath = std::filesystem::path(finalPath.wstring() + L".partial.json");
         const auto manifestPath = std::filesystem::path(finalPath.wstring() + L".download.json");
         const auto result = [&](const char* status) {
-            Json value{{"status", status}, {"repository", repository}, {"category", category},
-                       {"revision", commit}, {"path", Utf8(finalPath.wstring())}, {"size_bytes", size},
-                       {"integrity", Json{{"algorithm", integrity.algorithm}}}};
-            if (!integrity.expected.empty()) value["integrity"]["expected"] = integrity.expected;
-            if (integrity.algorithm == "sha256") value["sha256"] = integrity.expected;
-            else value["sha256"] = nullptr;
-            return value;
+            return MakeHfDownloadResult(status, repository, category, commit, finalPath, size, integrity);
         };
 
         EnsureDirectories(managerRoot, assetRoot, finalPath.parent_path());

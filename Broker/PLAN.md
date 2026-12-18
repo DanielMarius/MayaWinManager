@@ -1,12 +1,100 @@
 # Maya Broker plan
 
-## Latest live validation — 2026-12-07 (recovery incomplete)
+## Rev 76 — Continuity verification — 2026-12-17
+
+- The signed native build passed 19 offline Broker targets. Isolated real CPU SD 1.5 generation, gallery SHA-256, fixture vision, streamed continuation and mock Maya restoration passed in builds/Broker/tests/service-20261217-073938-060-c0e09e.
+- Maya was untouched during this integration test. Live GPU handoff and matching non-ablated slot reuse remain unverified.
+
+## Startup trust — v0.0.8-dev Rev 71 — 2026-12-17
+
+- Require a trusted native media runtime before Broker takes over Maya. Report untrusted runtimes as not ready.
+- The 19-target offline suite verifies rejection before any mock Maya request. The signed Rev 71 service passed the real CPU SD 1.5 integration with mock Maya, gallery SHA-256, fixture vision and streamed continuation at `builds/Broker/tests/service-20261217-015818-456-d02efb`.
+- Live GPU handoff and exact KV recovery remain unverified.
+
+
+## Verification checkpoint — v0.0.8-dev Rev 70 — 2026-12-17
+
+- Require a trusted locally signed media server before handoff. The build script signs and verifies the server; synthetic fixtures use a test-only exception.
+- The isolated real CPU SD 1.5 integration passed after this change. Evidence is in `builds/Broker/tests/service-20261217-005731-194-de492a`. Live GPU handoff and exact KV recovery remain unverified.
+
+## Verification checkpoint — v0.0.8-dev Rev 69 — 2026-12-17
+
+- Win-Manager's Broker preflight passed against Maya v1.2.21 with the 1214 model loaded and idle. CUDA 12.8 and the local SD 1.5 checkpoint were present.
+- The isolated native service integration generated a real SD 1.5 image on CPU, verified gallery SHA-256, fixture vision, streamed agent continuation and restoration of mock Maya. Evidence is in `builds/Broker/tests/service-20261217-004115-018-738340`.
+- The test used a bounded Windows job and a mock Maya server. Live GPU handoff and restoration remain unverified and would interrupt the live engine. Exact in-memory KV preservation is not guaranteed.
+## Verification checkpoint — v0.0.8-dev Rev 41 — 2026-12-16
+
+- The isolated native Broker integration suite passed against the Maya HTTP server using a scripted CPU-only engine. It verified authenticated MCP tools, synthetic media generation, gallery SHA-256, fixture vision, streamed agent continuation, failure recovery, and restoration of the mock service.
+- Evidence is in builds/Broker/tests/service-20261216-100616-845-2e7f53. Reproduce with Broker/tests/build-service-integration.ps1 -MayaRoot <Maya root>. The test uses a private Windows job and loopback port.
+- The production Maya engine and Manager were not restarted. Live GPU media generation and actual Maya stop, load and restoration remain unverified and require explicit authorization. Exact in-memory KV preservation is not guaranteed.
+
+## Verification checkpoint — v0.0.8-dev Rev 39 — 2026-12-16
+
+- The signed native Broker is installed. Maya remains running in Maya-only mode. The Manager's read-only prerequisites check passed.
+- All 18 offline targets passed, including a synthetic HTTP handoff covering media output, gallery, restoration, busy rejection, and failed recovery.
+- The Broker read the saved Hugging Face account and listed 275 repositories. A pinned public Safetensors file of 65,616 bytes downloaded successfully and matched its published SHA-256. Private and gated access remain unverified.
+- The signed Manager displayed historical gallery artifacts and attached an image to Chat for a successful vision response. The repository browser was checked with a typed ID and file-size labels.
+- Live GPU generation, Broker activation, and Maya restoration are still unverified for this revision. A live handoff interrupts Maya and needs explicit authorization. Disk slot retention is conditional and exact in-memory KV persistence is not guaranteed.
+
+## Native Broker candidate build — v0.0.8-dev Rev 32 — 2026-12-16
+
+- Current Broker sources compiled as a native x64 executable at `builds/Broker/candidate-20261216-025905-561-401e58/MayaBroker.exe`; SHA-256 `6ED5E6FCD1F66301BAA3B7A10251E2C72DD482E4F28E660CD2E1A9B7AC78A131` (1,193,264 bytes).
+- Authenticode validated as `CN=Maya Win-Manager Local Publisher`. The candidate-only build's `--version` self-check passed. The root/production Broker executable was not replaced and the candidate was not started as a service.
+- The 17 current-source offline smokes passed immediately before the build. They use local/synthetic fixtures; no Maya handoff, media backend, Hugging Face asset download, or gallery UI was exercised.
+- Continue live checks only through Win-Manager after signed-candidate launch and a safe Maya-idle preflight. Keep Maya's current lifecycle unchanged until that gate passes.
+
+## External Hugging Face account check — 2026-12-16
+
+- Using the user-authorized token file `C:\Users\Daniel\Documents\HF.txt`, the official Hugging Face `whoami-v2` endpoint authenticated as `DanielMarius`; the token was read into process memory and was not printed.
+- The authenticated model-list request returned 275 repositories. The response included the `private` field and reported 0 private and 0 gated entries for this account query.
+- This verifies the account token and repository listing only. It does not prove that the Broker reads its Credential Manager alias, accesses a private/gated repository, downloads an asset through its own client, or presents that asset in the Manager gallery. No model file was downloaded.
+- Keep authenticated Broker-download and gallery acceptance open; perform it through Maya Win-Manager when the signed candidate is available for UI testing.
+
+## Current offline validation — 2026-12-16 (Win-Manager v0.0.8-dev Rev 30)
+
+- All 17 Broker offline smoke targets passed at `builds/Broker/tests/rev30/offline-smokes-20261216-011928-041-e27fc2`. Coverage included artifact/gallery path safety, HF redirect and integrity policy, video frame parsing, vision/Maya handoff payloads, HTTP/MCP cancellation, and streamed proxy behavior.
+- Tests used synthetic/local fixtures; no Maya or Broker service, ComfyUI, external media backend, or Hugging Face transfer was started.
+- Live Broker activation/handoff remains pending. Current inventory found multiple Maya-related Python launchers; resolve listener/process ownership and perform a read-only Broker preflight before any lifecycle-changing live test.
+
+## Current-source validation — 2026-12-15 (Win-Manager v0.0.8-dev Rev 14)
+
+- The current native offline smoke suite passed all 17 targets at `builds/Broker/tests/v0.0.8-dev-Rev14-current/offline-smokes-20261215-005734-311-905202`. The run covered gallery/path defenses, HF policies and integrity, HTTP/MCP cancellation, vision payloads, and streamed proxy behavior; it used synthetic fixtures and did not start a media backend.
+- The current Broker source compiled as x64 with no browser-runtime imports and a valid local Authenticode signature. Isolated candidate: `builds/Broker/v0.0.8-dev-Rev14-current/candidate-20261215-005915-197-da1001/MayaBroker.exe`, 1,193,264 bytes, SHA-256 `34524B2F63B1763F097E54431C4B80CF791DF86D0EDC39BDF5707D44C11037F4`. Production Broker was not replaced.
+- The read-only candidate preflight returned `maya_busy:true`, `maya_queued:0`, `ready:false` and declined activation. It made no Maya lifecycle changes. Current-source live handoff was therefore not attempted.
+- The candidate read the existing `daniel-hf` Credential Manager alias without returning token material. Its account-specific model repository request returned 275 entries, `token_exposed:false`, and zero private entries. Authenticated/private repository access cannot be proven from this account's currently listed repositories.
+- The current candidate also downloaded one account-owned 65,616-byte `.safetensors` file using a pinned 40-character commit. The resulting file matched Hub SHA-256 metadata, its Safetensors header parsed with one tensor, and the Broker reported `token_exposed:false`. The asset was not loaded and is only a bounded downloader/format check, not an inference model.
+- Read-only local Broker queries returned 19 gallery artifacts, the registered `media_catalog` and `media_generation` MCP tools, and one configured media-root entry. These CLI results do not prove the Win-Manager gallery UI or current-source media generation/restoration.
+- Current live Broker acceptance and visual Manager gallery acceptance remain open. Earlier live generation/restoration evidence from 2026-12-11 is retained above and is not being presented as a test of this candidate.
+
+## Offline validation — 2026-12-12
+
+- The native offline Broker smoke suite passed all 17 targets. Output is retained under `builds/Broker/tests/offline-smokes-20261212-021004-141-a90b04`; the fixtures cover media selection/artifacts, gallery path and reparse defenses, Hugging Face account/download/integrity policies, loopback HTTP and MCP cancellation, vision request/handoff, and streamed proxy responses. Tests used synthetic fixtures and did not start a media model backend.
+- A read-only post-suite Maya health check reports `ok`, v1.2.11, and `deepseek-v4.1-flash-abliterated`. The Maya Engine and Broker were not stopped or restarted. Manager gallery UI acceptance remains open.
+
+## Latest live validation — 2026-12-11 (MCP media handoff and restoration passed)
+
+- Read-only preflight through the existing Broker on port 8082 reported `ready`, no media lease, Maya idle with zero queued requests, and health `ok` with `deepseek-v4.1-flash-abliterated` loaded.
+- `live_media_memory_acceptance.ps1 -RunLiveMediaTest -Steps 18` completed one 512x512 SD 1.5 image request through the native MCP stdio bridge. The request succeeded without timeout cancellation; Maya unloaded for media generation and the media process was observed.
+- Broker returned to `ready`, the media lease cleared, and Maya health returned `ok` with the same model loaded, `busy:false`, and `queued:0`.
+- System-wide GPU use was 14,740 MiB before, 1,052 MiB minimum during handoff, and 14,733 MiB after (13,688 MiB observed drop). WDDM telemetry is aggregate and does not prove per-process GPU release. Maya working set measured 5,384 MiB before and 55,175 MiB after; available RAM measured 52,997 MiB before, 52,712 MiB minimum, and 53,125 MiB after. These samples do not establish exact RAM freed or a stable post-load baseline.
+- The gallery grew from 14 to 15 artifacts. New PNG: `gallery/artifact-EFA2716932A14DCDA6A7004846C7624C.png`, 352,907 bytes, SHA-256 `104dc0b654286246a57eee675be659c6e3622552754644b85af023fd72d481c1`; manifest records the synthetic blue-sphere prompt, SD 1.5 checkpoint, seed 43, and 512x512 dimensions. The image was visually inspected. This run did not verify the Win-Manager gallery UI or a Hugging Face download.
+- This live handoff supersedes the incomplete restoration state recorded on 2026-12-07. It does not restart the Broker service, prove live chat web search, or validate vision through Maya Agent.
+
+## Historical live validation — 2026-12-07 (recovery incomplete at that time)
 
 - Maya `VERSION` and private `/health` both report v1.2.4, which is the latest Project Maya release; no engine update or restart was needed.
 - The authorized idle media run created `Broker/gallery/artifact-213237AD24DC4E62AD93BE94B7BD7322.png`. Maya's model unloaded for media generation and returned loaded; sampled GPU use fell from 14,481 MiB to 896 MiB and returned to 14,410 MiB.
 - Overall acceptance failed after generation: the running Broker remained `failed` with `media_lease=true` because its process-ownership check recognized only root profiles, while Broker's private Maya command uses `Broker/runtime/maya-ds4-abliterated.json`.
-- Source now matches the exact selected config path. Four native regression fixtures pass, a read-only probe recognized the five actual private-runtime processes, and an x64 Broker candidate compiled. The production Broker is still the old in-memory build; its API remains in recovery. No process was force-stopped outside Win-Manager.
-- The live MCP acceptance script now checks JSON-RPC `result.isError` as well as top-level errors. Parser and success/error payload checks pass. Do not claim live recovery complete until the corrected Broker is activated through a Manager-controlled recovery and the full acceptance test returns Broker to `ready`.
+- Source now matches the exact selected config path. Four native regression fixtures passed, a read-only probe recognized the five actual private-runtime processes, and an x64 Broker candidate compiled. At that time, the production Broker was still the old in-memory build and its API remained in recovery. No process was force-stopped outside Win-Manager.
+- The live MCP acceptance script checks JSON-RPC `result.isError` as well as top-level errors. Parser and success/error payload checks passed. The unresolved recovery condition from this dated snapshot was subsequently cleared by the 2026-12-11 live acceptance above.
+- Rebuilt the native Broker candidate at `builds/Broker/candidate-20261207-121015-478-5a0721` (x64, SHA-256 `7B1E56009E03BB264673C4A839D22259C5864D3C1114BCB106A2B75757A08EF2`); all 12 offline smoke targets pass. Production Broker was not replaced, and no media request was sent.
+
+## Read-only runtime recheck — 2026-12-07
+
+- Maya `/health` is responding on `0.0.0.0:8082` with v1.2.4 and the selected DeepSeek abliterated model loaded. `GET /broker/status` returns 404 and no `MayaBroker.exe`, `MayaNative.exe`, or `MayaManagerWorker.exe` process is present, so Broker is currently inactive; this supersedes the older observation that its process remained failed in memory.
+- The current candidate's read-only `--preflight` reports Maya v1.2.4 running, model loaded, `busy:false`, `queued:0`, and `can_stop_current_maya:true`. It made no lifecycle changes. This is preflight evidence only; Broker activation, media acceptance, and restoration remain unverified in the current session.
+- Manager and Broker now share the `maya-*.json` model-profile rule instead of hardcoding the two DeepSeek files. Canonical path checks keep profiles directly under Maya's root; the offline path smoke rejects nested, outside-root, junction-escaped, shared-settings, and non-profile JSON files.
+- The updated Manager/Worker candidate at `builds/WinManager/.build-20261207-141414-245-0cccf5` compiled as x64 without browser-runtime imports; all five native Manager regression fixtures pass. Candidate SHA-256 values are `2404E639E97C7101639D2B2A74BA838FDB97568BF5602D6FE9675FC43003F003` (Manager) and `F681CAC20BC5080FAF3EAD1096543684D20869F1401EA13EA795B4C35EDC6D79` (Worker). Production executables were not replaced.
 
 ## Historical live validation snapshot — 2026-12-01
 
@@ -40,7 +128,7 @@ Add an opt-in, native x64 C/C++ Broker to Maya Win-Manager. Normal Maya startup,
 3. **Keep a stable API address.** Broker owns the configured Maya API port with an exclusive native Winsock bind that requires no HTTP.sys URLACL, and forwards normal Maya traffic to a private loopback Maya port. The gateway limits itself to four request workers, 64 KiB headers, and 64 MiB request bodies; it supports content-length and chunked request bodies and chunked streaming responses. During a media lease, Broker gates model-loading and generation traffic so a second client cannot auto-load Maya into VRAM while the media backend is running. API streaming, authentication, CORS, and route behavior still need end-to-end validation before normal use.
 4. **Use a native media engine.** Build pinned upstream `stable-diffusion.cpp` as `sd-server.exe` for recipes that the backend actually supports, including compatible diffusion safetensors, checkpoints, VAE, and LoRA components. The Broker starts a loopback-only process for a single media lease and stores successful output in the gallery. MCP calls remain synchronous. Live cancellation through the stdio bridge, native job-cancel endpoint, media-process exit, and Maya restoration passed once; Manager Chat Escape behavior remains a separate UI acceptance item. Compatibility is recipe-specific: arbitrary safetensors do not become image/video models just because they are downloadable. Keep the build x64/CUDA with bounded compiler parallelism and no model loaded during compilation.
 5. **Expose tools through Maya's own MCP support.** Maya supports `--mcp-config`; Broker starts the documented `serve/server.py` entry point only for its private session, with a generated config that starts the native `MayaBroker.exe --mcp-stdio` bridge. It passes a private copy of the selected run profile with `mcp.timeout_s` set to at least three hours; the user's normal profile and normal `maya.py` startup remain unchanged. The bridge calls Broker over loopback with a Credential Manager key and allows three hours for the bounded media job and Maya restoration. Bind Broker's public listener before starting Maya, because Maya initializes MCP and requests `tools/list` during startup. Maya releases its generation FIFO before running the MCP tool, so Broker can unload the model while Maya's API request remains open. Keep an idle check to refuse unrelated requests.
-6. **Preserve chat text, rebuild KV.** Maya's built-in `run_with_mcp` loop keeps the message transcript in memory, appends the tool result, and runs the model again after Broker reloads it. The engine's in-memory KV cache is not exported, so prefill/context must be rebuilt. External MCP/API clients must preserve and replay their own history. Do not claim exact KV restoration.
+6. **Preserve the Maya transcript and use DeepSeek disk slots when eligible.** Maya's built-in `run_with_mcp` loop keeps the message transcript in the API process, appends the media-tool result, and continues. Broker does not snapshot live RAM/VRAM state itself. Its private DeepSeek profile enables `MAYA_DS4_SLOT_KEEP=1`, which lets Maya save eligible conversation state to its slot directory and restore a matching state after graceful engine unload/reload, avoiding a full-prefix reread. This is conditional on a successful slot save and a compatible engine/model/settings plus matching prompt and image identity; if no compatible slot exists, Maya prefills from the request history. External MCP/API clients must retain and replay their own transcripts. `kv_cache_persisted=false` means there is no Broker-managed live snapshot, not that Maya disk-slot retention is disabled. Live handoff acceptance is still required.
 7. **Protect assets and credentials.** Inventory existing local model directories without moving or deleting files. Add multiple Hugging Face account entries backed by Windows Credential Manager, with per-account tokens used only for Hub REST requests and never logged or written to repository JSON. Browse repository metadata first; download only user-selected, compatible files. Pin revisions, support resumable downloads, validate size/hash when Hub metadata provides them, and write to a temporary file before promoting it into the selected asset folder.
 8. **Keep artifacts user-owned.** Store generated media and metadata under `WinManager\Broker\gallery`; show it in the native Win-Manager gallery. A vision-capable agent can inspect a result when its MCP/API client sends the artifact back as image input; the gallery itself does not make Maya's browser read local files.
 9. **Treat Unsloth as a source, not a media format.** Broker may browse and download user-selected Hugging Face files, but a repository label or `.safetensors` extension does not establish media-backend compatibility. Use only model files listed by a compatible media recipe. Unsloth fine-tunes and exports must be classified by architecture and intended runtime before download or use; they are not automatically media checkpoints.
@@ -61,9 +149,9 @@ Add an opt-in, native x64 C/C++ Broker to Maya Win-Manager. Normal Maya startup,
 - The Broker-owned server receives `--parent-pipe`; stopping Broker closes that pipe and lets Maya finish server shutdown before process-identity-checked fallback termination. The public listener starts first to serve MCP initialization, then gates ordinary API calls until Maya is ready.
 - Implement and compile the API gateway before wiring any live engine to it. Add bounded request bodies/queues, streaming passthrough, auth-header forwarding and fail-closed behavior.
 
-### Phase 3 — media tool and assets (source present; pinned native media build passed; catalog, image generation, gallery, and live MCP stdio cancellation have historical acceptance; automatic still-image review is source-only; authenticated download and video remain pending)
+### Phase 3 — media tool and assets (source present; pinned native media build passed; catalog, image generation, gallery, and live MCP stdio cancellation have historical acceptance; automatic still/video-frame review is source-only; authenticated download and live media-review acceptance remain pending)
 
-- Provide `media_catalog` and `media_generation` MCP contracts, input validation, safe paths, gallery metadata, and artifact links. Maya's current MCP adapter converts returned image blocks into text rather than vision input. Broker can now make a separate, tool-free local vision request for a generated still when Maya reports vision enabled, then add its description to the original MCP result. The original turn still receives text rather than image pixels; video-frame review is unsupported, and external agents can still fetch/attach gallery artifacts through their own image-input path.
+- Provide `media_catalog` and `media_generation` MCP contracts, input validation, safe paths, gallery metadata, and artifact links. Maya's own MCP adapter converts returned image blocks into text. The Win-Manager Harness MCP route now admits Broker image blocks as durable attachments and sends them to the selected vision-capable Maya provider; the offline 2026-12-09 synthetic PNG round-trip passed. Live model/media acceptance remains gated on Daniel's confirmation that Drakula is finished. For other Maya MCP clients and AVI/MJPEG video review, Broker can still make a separate, tool-free local vision request (sampling the first, middle, and final JPEG frames for video) when the previously loaded model reports vision enabled, then add its text description to the MCP result.
 - The MCP call is synchronous and has no progress UI. Live cancellation through the native stdio bridge stopped a real media job, returned the MCP cancellation error, exited the media server, restored the same loaded Maya model, and created no artifact. Manager Chat Escape still did not cancel its earlier request and needs its own UI event test.
 - Add a native `stable-diffusion.cpp` dependency preflight/build or verified binary acquisition path. Keep media-model weights outside Git and preserve existing local files.
 - Add multi-account Hugging Face credentials, repo/file catalog, gated-access errors, resumable selected downloads, compatibility recipes and per-file verification.
@@ -1704,3 +1792,445 @@ Official Hugging Face reference for the authenticated endpoint and pagination: h
 - Post-test checks passed: same Abliterated DeepSeek profile loaded, Maya idle with zero queued requests, Broker `ready`, and no media lease. `kv_cache_persisted=false`; this verifies process/model restoration, not preservation of the active in-memory KV snapshot. External clients still need to retain/replay their history.
 - Re-ran native Win-Manager regressions (5 fixtures) and Broker offline smokes (12 targets); all passed. A single streamed text request through Broker returned HTTP 200 and `OK`; it completed with 8 SSE events (first event 3.247 s after request, total 3.252 s).
 - The current `MayaNative.exe` is unsigned and no MayaNative UI window is open. Final visual inspection on monitors 1 or 3 remains pending; monitor 2 was left untouched. Windows Computer Use policy requires action-time confirmation before running an unrecognized unsigned executable and prohibits automating the Windows security prompt, so the app was not launched in this check.
+
+## Program Files stale-recovery profile path — 2026-12-07
+
+- Stale recovery previously built its private profile path directly under the Manager install directory. Broker startup writes the profile under `BrokerWritableDataRoot(managerRoot)`, which resolves to `UserData` for Program Files installs. Recovery now uses the same path helper as startup; developer installs retain their current layout.
+- The helper rejects non-leaf profile names. Offline fixtures cover Program Files, x86 Program Files, developer roots, and traversal/rooted names.
+- All 12 Broker offline smoke targets passed at `builds/Broker/tests/offline-smokes-20261207-152445-568-193158`. No live Maya/Broker handoff or media request was run.
+- Built isolated x64 Broker candidate `builds/Broker/candidate-20261207-154019-745-aa4a45/MayaBroker.exe` (SHA-256 `089A69D2C22E75F0201D1D65EB91BF7370D8940019946E042C500A30C4D5E5CA`); PE checks passed, and the production Broker was not replaced or launched.
+
+## Daniel resumed v0.0.5-dev UI fixes — 2026-12-07
+
+- [x] Narrowed page scrolling redraws: layout still updates the scrolled page, but redraw invalidation is limited to the viewport and visible page child controls; the pinned header and sidebar are excluded.
+- [x] Multi-monitor resize sizing now falls back to the current message position when `GetCursorPos` fails, so a denied cursor query does not force the current monitor's maximum size during a drag.
+- [x] Source already contains in-place thought disclosure, pinned-header scrolling, model-family icons, the Maya-only/Maya + Broker switch, adaptive header labels, and per-action hover/outline colors. No runtime switch or Maya lifecycle action was used.
+- [x] Rebuilt the v0.0.5 x64 Manager/Worker candidate at `builds/WinManager/.build-20261207-150159-527-132f26`. PE checks passed with no browser-runtime imports. Manager SHA-256: `BFF2FB7E2B5A49A5F217AE7DFC5EBCFFB75FE6B1312F155AE900364D324977BE`; Worker SHA-256: `3096AD4AB3022E0D90B83C95BE7FFD9C758344C34156CA211CD1BEE814E0B182`. Production binaries were not replaced or started.
+- [x] All five Win-Manager native regression fixtures passed at `builds/native-regressions/run-20261207-130058-278-ecb422`; all 12 offline Broker smokes passed at `builds/Broker/tests/offline-smokes-20261207-130403-239-da4df3`. These runs used local/synthetic fixtures and did not call Maya or start model/media workloads.
+- [ ] Visual acceptance on monitors 1 and 3 remains pending: process inventory still shows only `CHXSmartScreen.exe`, not MayaNative or its Worker. The candidate was not installed or launched, no SmartScreen control was automated, and monitor 2 was left untouched. Maya and Broker lifecycle were not changed.
+
+## Generic Maya model profile support — 2026-12-07
+
+- Broker profile resolution now uses the same `maya-*.json` profile rule as Win-Manager, allowing selected Maya model profiles while rejecting nested paths, external paths, junction escapes, shared-settings JSON, and other non-profile files.
+- The 12-target Broker offline smoke suite passed at `builds/Broker/tests/offline-smokes-20261207-143029-430-d81876`, including profile containment, Hugging Face host/redirect policy, artifact reparse protection, vision-request shape, MCP cancellation, HTTP streaming, and proxy behavior. All fixtures were synthetic; no Maya, model, HF account, or media runtime was accessed.
+- Built an isolated native x64 candidate at `builds/Broker/candidate-20261207-143109-324-5b68a7/MayaBroker.exe`; PE checks passed with no browser-runtime imports. SHA-256: `68718E21620E5D68B6BCA9E684FAE3EE0BFB3E9086886A87A7882C1E25F9F053`. Production Broker was not replaced or started.
+- Current process inventory shows no MayaNative, MayaManagerWorker, or MayaBroker process. No Maya API/lifecycle operation was performed. Live Broker activation, media acceptance, and restoration remain gated until Daniel confirms the active Drakula/Malkah API task is finished.
+
+## Private Broker runtime profile path fix — 2026-12-07
+
+- `Configuration` and `MayaRuntime` still reject nested profiles by default. Broker startup and stale recovery now explicitly provide the canonical private runtime directory, allowing only a direct `maya-*.json` file in that exact folder.
+- The 12-target offline suite passed at `builds/Broker/tests/offline-smokes-20261207-144402-952-a9ff06`, including the private-profile allow/reject cases. All test inputs were synthetic.
+- Rebuilt isolated x64 Broker candidate `builds/Broker/candidate-20261207-144707-303-9b4768/MayaBroker.exe` (SHA-256 `5ABD444E189789E72F82E5E7B402F9EE3B4A534F90917B2718938C7001C6E1A7`); PE and no-browser-runtime checks passed. Production Broker was not replaced or started.
+- The active Drakula/Malkah API task has not been declared complete, so Broker/Maya live handoff, model, and media checks remain gated.
+
+## Authenticated Hugging Face download acceptance — 2026-12-07
+
+- Used the existing `daniel-hf` account stored in Windows Credential Manager; no credential was read into output, copied to a command line, or returned by the Broker. The x64 candidate successfully listed the account's 275 model repositories and returned `token_exposed:false` on account/tree responses.
+- The candidate downloaded the pinned 152-byte `training_state.safetensors` fixture from `DanielMarius/training_state.safetensors-sha-75d7a6423d` at commit `d4fbf8b7e649a2811ce1e4c67267556c76ada396` into the ignored `builds/Broker/tests/hf-auth-transfer-20261207-1919` data root. The downloaded file and manifest are present; SHA-256 `75d7a6423d9d61d5d1909589d0c501647a621b0beb84ff1fad37d3d3500cecfd` matches the manifest, and the 128-byte Safetensors JSON header parses.
+- A second authenticated Broker download request returned `already_present` for the same repository and pinned commit after validating the existing bytes. The success response contains no token, authorization, or access-key fields.
+- This verifies the saved-account catalog/tree and native resumable-download path on a tiny public safetensors fixture. It does not yet verify gated/private repository authorization, large model transfers, or Manager UI download flow. No model/media inference or Maya/Broker runtime lifecycle action was performed.
+
+## Resumed current-tree Broker verification — 2026-12-07
+
+- All 12 current Broker offline smokes passed at `builds/Broker/tests/offline-smokes-20261207-174444-518-2a10e8`, covering profile containment, HF token redirect policy and integrity, artifact safety, MCP cancellation, streaming, and lifecycle policy.
+- Built the current sources as an isolated x64 candidate at `builds/Broker/candidate-20261207-174528-231-d4ba4b/MayaBroker.exe`; PE checks confirmed x64 and no browser-runtime imports. SHA-256: `E92920781F65C47D59EEB23D3E10BDAD20A0AE5A21445A517BC3986B5902E64E`. The production Broker was not replaced or started.
+- The candidate's read-only `--preflight` against `maya-ds4-abliterated.json` returned ready: Maya v1.2.4 API reachable at `0.0.0.0:8082`, DeepSeek V4.1 Flash Abliterated loaded, `busy:false`, `queued:0`, and `can_stop_current_maya:true`. The command reported that it performed only local/API health and process-access checks; no Maya lifecycle action occurred.
+- Current process inventory shows Maya PID 22212 and no Win-Manager, Worker, or Broker process. The previous still-image acceptance remains evidence for the earlier deployed candidate; end-to-end live acceptance of this freshly built candidate through Win-Manager is still pending. No new model/media request was run in this pass.
+
+## Current-tree Broker offline build — 2026-12-07
+
+- [x] Rebuilt the current native Broker source as an isolated x64 candidate at `builds/Broker/candidate-20261207-185908-814-d2887d/MayaBroker.exe`; PE checks passed with no browser-runtime imports. Size: 1,166,336 bytes; SHA-256: `25EB50C24E09A6ABC177E58D1F7D506C0B512E239DFB3D0F9F2D949FB2A94EE9`. Production Broker was not replaced or started.
+- [x] The adjacent current-tree verification passed all 12 offline Broker smokes and all five native Win-Manager regression fixtures. Output paths are recorded in the root `PLAN.md` checkpoint.
+- [ ] This was compile/offline validation only. The live process snapshot has Maya PID 22212 on port 8082 and no MayaNative, Worker, or Broker process. No Maya API, lifecycle, model, or media test was run; live acceptance remains gated on Daniel confirming Drakula's active Malkah task is finished.
+## Offline Broker verification — 2026-12-07
+
+- [x] All 12 current offline Broker smoke targets passed at `builds/Broker/tests/offline-smokes-20261207-201053-670-ecc1f5`. Fixtures use synthetic data and owned loopback listeners; no Maya or Hugging Face request was made.
+- [x] Current Broker source built as an isolated native x64 candidate at `builds/Broker/candidate-20261207-201139-113-6e58fc/MayaBroker.exe` (1,166,848 bytes; SHA-256 `49E70F1501A69DE7186A616A2964EED0359F8989531D003C982E82B1466AB9BF`); architecture and no-browser-runtime checks passed. Production Broker was not replaced or launched.
+- [ ] Authenticated Hugging Face download, visual Manager acceptance, and live video/media acceptance remain gated or pending. No engine/model/media lifecycle operation was performed; CUDA/RAM research is deferred.
+
+## Maya DS4 graceful unload and slot persistence source audit — 2026-12-07
+
+- Read-only review of the local Maya source confirms `/models/unload` refuses while requests are busy or queued, then calls the engine close path. That path sends `QUIT` and waits for engine exit; Maya's model-unload handler then waits for GPU release. DS4 handles graceful `QUIT` by checkpointing eligible conversation state and flushing resident slots to its slot directory. This is disk-backed recovery, not preservation of live in-memory VRAM/RAM state.
+- Slot recovery is conditional: `MAYA_DS4_SLOT_KEEP=1`, a writable slot directory, nonzero capacity, a conversation meeting `MAYA_DS4_SLOT_MIN` (default 1,024 tokens), and a later prompt/image sequence that matches the saved state. DS4 source also skips `slot_put` while its runtime ablation projection is active. That runtime flag is distinct from merely selecting a separately abliterated model pack; do not conflate them without launch evidence.
+- Broker status remains deliberately conservative: the profile flag indicates configuration only, `kv_cache_persisted` stays false for a live snapshot, and external API clients must retain/replay their own history. No new runtime or API check was made; an end-to-end reuse claim still requires an authorized idle test after Daniel confirms Drakula's Malkah work is finished.
+- No Maya source, configuration, process, or runtime was changed. The requested CUDA/RAM investigation remains deferred; no warm-cap setting was changed.
+
+## Native gallery video compatibility — 2026-12-07
+
+- Broker video requests now default to AVI/MJPEG, matching the Windows Media Foundation path used by Win-Manager's built-in video player. The gallery continues to accept existing WebM and WebP files as well as AVI.
+- Added offline parser coverage for the AVI/MJPEG default and gallery storage coverage for AVI while retaining the existing WebM case. Compilation and local synthetic file fixtures do not call Maya or start a media backend.
+- Live video generation and playback remain unverified and gated until Daniel confirms Drakula's active Malkah API task is finished. No Maya settings or processes were changed.
+
+## AVI gallery-storage regression and runtime snapshot — 2026-12-07
+
+- All 12 synthetic Broker offline smoke targets passed at `builds/Broker/tests/offline-smokes-20261207-211824-803-d202e6`. This includes the AVI default parser check, gallery persistence for synthetic AVI and WebM bytes, SHA-256 metadata, HTTP/SSE framing, API proxy policy, and HF credential-routing tests. No Maya API, HF account, model, or media backend was accessed.
+- The native x64 Broker candidate at `builds/Broker/candidate-20261207-210119-535-1119e2/MayaBroker.exe` passed PE architecture and no-browser-runtime checks; SHA-256 `0F41617A35A6CB2FD3478CAE5579C9D1B0320C19E9F5B25D719BB149FB69CFB2`.
+- A read-only post-suite snapshot shows Maya version file `1.2.5`, Maya's listener on `0.0.0.0:8082` owned by PID 380, Maya engine PID 27580, and Manager PID 12812. No Broker process is running. No Maya API or lifecycle action was performed.
+- Live Broker start/switch, media generation/playback, model restoration, and visual Manager acceptance remain open. Drakula's Malkah API task has not been confirmed finished.
+
+## Native Manager and Broker integration verification — 2026-12-07
+
+- All five native Win-Manager regression fixtures passed at `builds/native-regressions/run-20261207-212316-443-4ebab0`, covering settings flow, model-profile discovery, runtime ownership, chat streaming/switch logic, and monitor geometry. The fixtures did not start or interact with the live Manager.
+- Built isolated x64 v0.0.5 candidates at `builds/WinManager/.build-20261207-232428-098-538823`. PE checks passed with no browser-runtime imports, and both version resources report `0.0.5` / `Maya Win-Manager`. SHA-256: Manager `CB7933AA729D0B66A7F323D4B5D637D819F221D1535ADB964093FB2E5148E637`; Worker `A746B0792CC9D865830088DE5C8CED983051B5D689B7B3FAC3FBFBF474CB382D`.
+- Production Manager/Worker binaries were not replaced or launched. The read-only process snapshot still shows the existing Manager and Maya engine on port 8082, with no Broker process.
+- This validates native compilation and fixture behavior only; live Broker selection, switch/handoff, model restoration, media generation/playback, and visual acceptance remain gated until Daniel confirms Drakula's Malkah API task is finished.
+
+## Broker AVI video-frame vision review — 2026-12-07
+
+- Maya's DS4 encoder accepts multiple ordered image blocks, but `serve/mcp.py` converts MCP image results to placeholder text before the calling model turn. Broker therefore keeps its separate local vision-review path and now samples the first, middle, and final JPEG frames from its generated AVI/MJPEG artifact, sending up to three images in one tool-free Maya request.
+- Added a bounds-checked classic RIFF/AVI reader. It validates RIFF/list/chunk lengths, caps the file to classic RIFF's 4 GiB range, caps generated video at 81 frames and at 1,024 chunks, selects no more than three frames, verifies JPEG markers, and limits sampled image bytes to 12 MiB before base64 encoding.
+- The MCP result now includes a text description of the sampled video frames when Maya reports vision enabled. If the original model was unloaded or has no vision encoder, or parsing/review fails, the artifact remains in the gallery and the result explains why frame review was skipped or failed.
+- All 13 synthetic Broker offline smoke targets passed at `builds/Broker/tests/offline-smokes-20261207-215445-588-11dcc7`, including first/middle/final selection, malformed chunk rejection, and multiple-image request ordering.
+- Built isolated x64 Broker candidate `builds/Broker/candidate-20261207-215541-188-34c3b9/MayaBroker.exe` (1,182,208 bytes; SHA-256 `3B54FB7361A95BE3800C52D763269EEBC4C29A998B18503782E35FDF2C966C01`); PE architecture and no-browser-runtime checks passed. Production binaries were not replaced or launched.
+- No Maya API, media backend, model, or Hugging Face service was accessed. The observed Maya listener on port 8082 remained in place, no Broker process was started, and live video review/playback remains gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## Broker video-review guidance and offline verification — 2026-12-08
+
+- Corrected the `media_generation` MCP description, README, and Phase 3 status: generated AVI/MJPEG review is supported in source by sampling first/middle/final JPEG frames through a separate local vision request. The tool returns a text description; Maya's original MCP turn still does not receive those pixels. Disabled vision, an unloaded prior model, or review failure leaves the artifact in the gallery with an explanation.
+- Added a policy smoke assertion to catch the stale “video inspection is not available” description. All 13 offline Broker smoke targets passed at `builds/Broker/tests/offline-smokes-20261207-221245-510-ac733d`.
+- Built isolated x64 candidate `builds/Broker/candidate-20261207-221334-007-90b6f0/MayaBroker.exe` (1,182,208 bytes; SHA-256 `5DC61BB29E0FE9F38DFB11AF82ED03C30EAC59D8895A642E80F4CAED1C2C2555`); PE architecture and no-browser-runtime checks passed. Production Broker was not replaced or launched.
+- Read-only process check found Win-Manager PID 12812 and Maya engine PID 27580; Python PID 380 owns listener `0.0.0.0:8082`; no MayaBroker process is running. No Maya API was called, and no engine/lifecycle, model, media, or Hugging Face test was run.
+- Profile-file evidence remains `MAYA_DS4_WARM_CAP_GB=48`; no setting changed. Daniel reports the earlier 72 GB attempt hit a CUDA limitation; preserve that as his observation and defer diagnosis/research until later.
+- [ ] Live video vision/playback, authenticated HF download, and full Broker acceptance remain gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## Authenticated Hugging Face metadata transfer — 2026-12-08
+
+- Used the already-saved Hugging Face account through the native Broker Credential Manager path. The repository listing returned 275 entries without outputting an account token.
+- Downloaded one 1,277-byte JSON metadata file to ignored scratch under builds/Broker/hf-auth-smoke-20261207T223355446Z-11d26e. The pinned Hub Git-blob SHA-1 matched locally. Separately, a prior acceptance run downloaded a 152-byte safetensors fixture using the authenticated account; it remains present and a current read-only SHA-256 check matches its manifest. Full-size model-weight retrieval remains unverified and gated until Drakula's Malkah task is finished.
+- Fixed successful download responses to include token_exposed=false. The rebuilt candidate returned already_present with token_exposed=false, no secret-bearing response fields, and a matching integrity check.
+- All 13 offline Broker smoke targets passed at builds/Broker/tests/offline-smokes-20261207-223616-459-4208db.
+- Built isolated x64 candidate builds/Broker/candidate-20261207-223715-838-9f6c79/MayaBroker.exe (1,182,720 bytes; SHA-256 B7E88A5DCBB7967D79A4FA76426B9BF1898D4204978D9C149A2D913C3D5BD489). Production binaries were not replaced or launched.
+- No Maya API/lifecycle operation, model-weight download, or media inference was run. Live Broker acceptance remains gated on confirmation that Drakula's Malkah API task is finished.
+
+## Hugging Face response regression and candidate build — 2026-12-08
+
+- Extracted the download-result JSON construction into one helper and added an offline smoke target for downloaded and already-present outcomes. It asserts token_exposed=false, absence of credential fields, and unchanged SHA-256 metadata.
+- All 14 offline Broker smoke targets passed at builds/Broker/tests/offline-smokes-20261207-225158-900-c7be64.
+- Built isolated x64 candidate builds/Broker/candidate-20261207-225305-116-7b376e/MayaBroker.exe (1,182,720 bytes; SHA-256 792CDB22161BA6943DB0167BFDA017C1DDEDB66CF28391A7099F54836228E20E). PE checks passed for x64 and no browser-runtime imports. Production was not replaced or launched.
+- The smoke suite used synthetic fixtures and loopback-only traffic. No Maya API, engine lifecycle, model inference, or media inference was run. The separate 152-byte authenticated safetensors fixture described above remains on disk and passed a current SHA-256-versus-manifest check; full-size model-weight transfer remains gated until Drakula's Malkah task is finished.
+
+## Broker transcript and KV continuity clarification — 2026-12-08
+
+- Centralized Broker continuity text across status, catalog responses, and the media MCP tool description. It now distinguishes Maya's in-flight MCP transcript retained by the still-running API server from model KV: when the tool returns, Maya prepares the resumed prompt; its DeepSeek engine may restore a matching saved slot instead of rebuilding the whole KV, but Broker itself does not preserve live RAM/VRAM state. Restarting Maya's API server before the tool returns loses that pending turn; direct API clients must retain and replay their own history. With `MAYA_DS4_SLOT_KEEP=1`, eligible DeepSeek slots can persist under the pack and restore only when the engine/model layout, settings and prompt/image identity match; without a compatible slot, the request must prefill from its available history. `kv_cache_persisted=false` means there is no Broker-managed live snapshot; it does not mean Maya disk-slot retention is disabled.
+- Added regression assertions for both enabled and disabled slot-retention wording. All 14 Broker offline smoke targets passed at `builds/Broker/tests/offline-smokes-20261207-231232-736-c56ce5`; all five native Manager regression fixtures passed at `builds/native-regressions/run-20261207-231336-302-f599b0`.
+- Built isolated x64 candidates only: Broker at `builds/Broker/candidate-20261207-231450-896-b4053f/MayaBroker.exe` (SHA-256 `6D9C82A29A2D66A29F28C825B4DDC19F09E5F7207A9E93C19F221C133BEDC2CA`) and Manager/Worker at `builds/WinManager/.build-20261208-011539-604-d133a1`. Native PE checks passed; no browser runtime was imported. Production binaries were not replaced or launched.
+- Read-only process check found Maya Win-Manager PID 12812, Maya engine PID 27580, and listener `0.0.0.0:8082` owned by PID 380; no MayaBroker process. No Maya API/lifecycle, model, media, or Hugging Face test was run.
+- Daniel reports that raising `MAYA_DS4_WARM_CAP_GB` to 72 GB failed due to a CUDA limitation. No profile or CUDA change was made; diagnosis/research is deferred per his instruction. Live Broker acceptance remains gated on confirmation that Drakula's Malkah API task is finished.
+## Read-only Manager visual check — 2026-12-08
+
+- The existing Maya Win-Manager window is uniquely identified as `MayaNative.exe` PID 12812 and is on monitor 3 (capture origin x=3847, y=0; 1346×761). Two read-only captures showed a mostly black client area with dark green strokes and no readable controls. The accessibility provider explicitly reports the target has higher Windows integrity than the Computer Use helper.
+- No window activation, clicks, typing, process start/stop, or Maya API request was performed. The capture is insufficient to distinguish an actual blank Manager render from a high-integrity capture limitation; visual acceptance remains unresolved. Keep monitor 2 untouched.
+
+## Current-tree candidate builds — 2026-12-08
+
+- [x] Rebuilt the current Broker source as an isolated x64 candidate at `builds/Broker/candidate-20261207-234536-959-07a0bb/MayaBroker.exe` (1,183,232 bytes; SHA-256 `3D07DD4A376985B201B85AE1E56FD54F627AB72860622B9B3EBC4C1E13CCE976`). Its build script verified x64 architecture, no browser-runtime imports, and the Broker version response.
+- [x] Rebuilt the current Win-Manager and Worker source as x64 v0.0.5 candidates at `builds/WinManager/.build-20261208-014610-734-45a8bc`: Manager SHA-256 `3F203319D9FA93724C60A05306C66188DD0B07FD3919DD188BB79BAD8BAA8A39`; Worker SHA-256 `E5E28AF4748DB94B39E04D1A24D0B53C686140658F8C8CE280A552ABA3F00843`. Both version resources identify Maya Win-Manager v0.0.5; PE checks passed and neither imports a browser runtime.
+- [x] Source and live setting check confirm Broker remains opt-in: missing `BrokerOnStart` resolves to Maya-only, and the normal Start path uses the existing Maya launcher. The current user setting is absent; `AutoStartMaya=0`.
+- [ ] This checkpoint was build/source validation only; no tests, Maya API calls, Broker start, model inference, media workload, or Hugging Face operation ran. Production binaries were not replaced or launched. Current read-only inventory showed Maya Win-Manager PID 12812, Maya engine PID 27580, listener `0.0.0.0:8082` owned by PID 380, and no MayaBroker process.
+- [ ] Live Broker selection/handoff, model restoration, media generation/playback, and visual Manager acceptance remain open and gated until Daniel confirms Drakula's active Malkah API task is finished. The reported 72 GB warm-cap failure remains attributed by Daniel to CUDA but is not independently diagnosed; keep the profile at 48 GB and defer research until later.
+
+## Gallery-to-chat and current-tree Broker verification — 2026-12-08
+
+- [x] Source trace confirms the Broker gallery Attach to Chat action adds the selected artifact to normal chat attachments. Win-Manager serializes images as image_url data URLs and videos as video_url data URLs; Maya source tests cover video_url parsing and frame conversion. This verifies request construction, not a live model response.
+- [x] All 14 Broker offline smoke targets passed under builds/Broker/tests/offline-smokes-20261207-235808-390-60a9f7. Fixtures and HTTP traffic were synthetic and loopback-only.
+- [x] Built the current Broker sources as an isolated x64 candidate at builds/Broker/candidate-20261207-235936-417-acd409/MayaBroker.exe (1,183,232 bytes; SHA-256 185D2F26B70AB5AF23E2AF2B59A93D86D563C03C551D3FA512AEB60E48FADEE4). PE checks confirmed x64 and no browser-runtime imports; production was not replaced or launched.
+- [x] git diff --check reported no whitespace errors.
+- [ ] Live Broker handoff, model restoration, actual image/video request, media generation/playback, and visual Manager acceptance remain gated until Daniel confirms Drakula's Malkah API task is finished. No Maya API call, engine lifecycle action, media job, or Maya setting change occurred in this checkpoint.
+- [ ] Maya Win-Manager regression runner was not run: its fixture hard-codes port 8082, which is currently listening, so it was not safe to assume it could not touch the live engine.
+- [ ] Keep MAYA_DS4_WARM_CAP_GB at 48. Daniel reports the earlier 72 GB attempt hit a CUDA limitation; do not raise it or investigate CUDA/RAM tuning until later.
+## Native regression runner loopback isolation — 2026-12-08
+
+- [x] Reviewed `src/native/run-regression-tests.ps1` and its fixtures. The fixture profile's `port: 8082` is test data only. The HTTP fixture binds its own loopback listener to port 0 and points `MayaHttp` at that ephemeral port; settings and model-discovery tests use fake API data and isolated files.
+- [x] Ran all five native Win-Manager regression fixtures in hidden/background execution. Settings flow, model-profile discovery, runtime ownership, chat/API streaming, and monitor geometry all passed at `builds/native-regressions/run-20261208-002739-440-4933fe`.
+- [x] The tests did not connect to Maya or alter a Maya/Manager process. Maya remains live on port 8082; no API request was sent.
+- [ ] Live Broker handoff, model restoration, media generation/playback, and Manager visual acceptance remain gated until Daniel confirms Drakula's active Malkah API task is finished.
+- [ ] Keep `MAYA_DS4_WARM_CAP_GB` at 48. Defer CUDA/RAM-limit research until later, per Daniel.
+
+## Media catalog selection validation — 2026-12-08
+
+- [x] Extracted the recipe/file/slot/LoRA selection validator into the shared media request module so the production backend and the offline test use the same validation path.
+- [x] All 15 offline Broker smoke targets passed at `builds/Broker/tests/offline-smokes-20261208-004030-317-e8aab1`, including synthetic acceptance/rejection cases for safetensors, encoder, VAE, LoRA, required slots, wrong categories, unknown files, and unknown recipes. No model backend started.
+- [x] Built an isolated x64 Broker candidate at `builds/Broker/candidate-20261208-004137-254-cb334d/MayaBroker.exe` (1,183,744 bytes; SHA-256 `A57AD9FF101BB2DDA0D9B9F0DB9954E9380FBB1499A764F256125A2022AA98D7`). PE checks passed; no browser runtime imports; production Broker was not replaced or started as a service.
+- [x] Post-check shows Maya Manager PID 12812, Maya engine PID 27580, and listener `0.0.0.0:8082` owned by PID 380 remain present; no MayaBroker process exists. No Maya API request, stop/restart, media generation, model inference, or Hugging Face download was performed.
+- [ ] Live Broker handoff, model restoration, actual image/video request, media generation/playback, and visual Manager acceptance remain gated until Daniel confirms Drakula's Malkah task is finished.
+- [ ] Keep `MAYA_DS4_WARM_CAP_GB` at 48. CUDA/RAM-limit research remains deferred until later, per Daniel.
+
+## Manager and Worker integration recheck — 2026-12-08
+
+- [x] All five native Win-Manager regression fixtures passed at `builds/native-regressions/run-20261208-005424-197-54c5a1`. The chat HTTP fixture binds to an ephemeral loopback port; the profile's `8082` is test data and the live Maya listener was not contacted.
+- [x] Built isolated x64 v0.0.5 Manager and Worker candidates at `builds/WinManager/.build-20261208-025538-229-33775a`: Manager 2,862,592 bytes, SHA-256 `D0EF7DA177D07A5674B0A658A5A8FC59921E76C39450FC2CF82F89610810B2AD`; Worker 935,936 bytes, SHA-256 `6C7836E18DE9AD70F380738FE6953BE1DEE2B8C8EB04610C8064BAF15E29170B`. Both report file/product version 0.0.5; PE checks passed and neither imports a browser runtime. CandidateOnly did not replace production files or open the app.
+- [x] Post-build process inventory shows one existing Maya Win-Manager PID 12812, Maya engine PID 27580, and listener `0.0.0.0:8082` owned by PID 380; no MayaBroker process. No Maya API request, stop/restart, model inference, media workload, or Hugging Face operation was performed.
+- [ ] Visual Manager acceptance and live Broker handoff/model restoration/media generation remain gated until Daniel confirms Drakula's Malkah task is finished.
+- [ ] Keep `MAYA_DS4_WARM_CAP_GB` at 48. Daniel reports the 72 GB attempt hit a CUDA limitation; research remains deferred until later.
+
+## Broker warm-cap preservation guard — 2026-12-08
+
+- [x] Added an offline policy assertion that a Broker-only profile keeps the selected `MAYA_DS4_WARM_CAP_GB=48` while setting `MAYA_DS4_SLOT_KEEP=1`; the user's selected profile remains unchanged.
+- [x] All 15 synthetic offline Broker smoke targets passed at `builds/Broker/tests/offline-smokes-20261208-011653-221-527fc5`. This exercised no Maya API, model inference, media runtime, or Hugging Face operation.
+- [x] Read-only post-check found Maya Win-Manager PID 12812, Maya engine PID 27580, and the `0.0.0.0:8082` listener owned by PID 380 unchanged; no MayaBroker process was started.
+- [ ] Keep the warm cap at 48 and defer CUDA/RAM-limit research. Live Broker handoff/restoration/media acceptance remains gated until Daniel confirms Drakula's Malkah API task is finished.
+
+## Native regression checkpoint - 2026-12-08
+
+- [x] Corrected the native test success label so it reports streaming and cancel-route coverage without claiming an in-flight cancel test. The experimental callback loopback fixture was removed after its fake server timed out; the existing cancel-route fixture remains.
+- [x] All five native Win-Manager regression groups passed before this wording-only edit at builds/native-regressions/run-20261208-014118-780-39d585. The stream fixture used an ephemeral loopback port and did not connect to Maya.
+- [x] The 15 Broker smoke targets passed in the preceding warm-cap checkpoint. git diff --check passes after the wording correction.
+- [x] Read-only inventory still shows Maya Win-Manager PID 12812, Maya engine PID 27580, and listener PID 380 on port 8082; no MayaBroker process is running. The Manager screenshot showed Maya actively thinking, so no build or test was run during that request.
+- [ ] Keep MAYA_DS4_WARM_CAP_GB at 48 and defer CUDA/RAM research. Live Broker restoration, image/video media, and visual acceptance remain open until Daniel confirms Drakula's active Malkah task is finished.
+## Fresh offline regression verification - 2026-12-08
+
+- [x] All five native Win-Manager regression groups passed at builds/native-regressions/run-20261208-020332-364-e0144b after the chat fixture success label was corrected to describe streaming and the cancel-route fixture accurately.
+- [x] All 15 synthetic Broker smoke targets passed at builds/Broker/tests/offline-smokes-20261208-020434-871-facabc. These tests used local fixtures and did not connect to Maya or start a model/media backend.
+- [x] git diff --check passed.
+- [x] Read-only process check shows Maya Win-Manager PID 12812, maya-ds4 PID 27580, and listener PID 380 on port 8082. No MayaBroker process was started; no Maya API or lifecycle, model, media, or Hugging Face action occurred.
+- [ ] Keep MAYA_DS4_WARM_CAP_GB at 48 and defer CUDA/RAM research. Live Broker handoff, restoration, model/media acceptance, and visual inspection remain gated until Daniel confirms the active Malkah task is finished.
+## Fresh offline Broker candidate verification — 2026-12-08
+
+- [x] All 15 current Broker offline smoke targets passed at `builds/Broker/tests/offline-smokes-20261208-023538-954-53f95c`; the synthetic fixtures did not call Maya or start a model/media backend.
+- [x] Built isolated x64 candidate `builds/Broker/candidate-20261208-023631-111-464c76/MayaBroker.exe` (1,183,744 bytes; SHA-256 `7237BC8B2F51641E2807F2160DE24FC6F0B93E28C943A201D80039EF0A67A40B`). Version, architecture and no-browser-runtime checks passed; production Broker was not replaced or started.
+- [x] Post-check found the existing Maya Win-Manager PID 12812, Maya engine PID 27580, and listener `0.0.0.0:8082` owned by PID 380 unchanged; no MayaBroker process was started.
+- [ ] Keep `MAYA_DS4_WARM_CAP_GB` at 48 and defer CUDA/RAM-limit research. Live Broker handoff, model restoration, media generation/playback, and visual acceptance remain gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## Pinned AVI output contract review — 2026-12-08
+
+- [x] Verified the local stable-diffusion.cpp checkout is exactly the pinned `3d0df004429e5fe2f3bd0005873721ece7c0a3ea` revision used by `Broker/build-media.ps1`.
+- [x] That revision accepts `output_format: "avi"` for `/sdcpp/v1/vid_gen` and returns `video/x-msvideo`. Its video path dispatches AVI to `create_mjpg_avi_from_sd_images_to_vector`, which writes a RIFF `LIST movi` containing `00dc` JPEG frame chunks (and optional `01wb` audio chunks); the Broker sampler selects those `00dc` frames and ignores audio chunks. This confirms the exact container/chunk format the sampler parses.
+- [ ] This is source-level compatibility evidence only; no build or media job was run. Actual generation/playback and live Broker acceptance remain gated until Daniel confirms Drakula's active Malkah task is finished. Keep the warm cap at 48 GB and defer CUDA diagnosis/research.
+
+## HF credential path and secret-lifetime review — 2026-12-08
+
+- Reviewed the source path from the Manager's account-add request through the hidden Broker child's stdin into Windows Credential Manager. The HF token is not placed in process arguments or Broker result fields; authenticated Hub requests use `huggingface.co`, while redirects are restricted to HTTPS Hugging Face storage hosts and the bearer token is not forwarded to those storage hosts.
+- Reviewed selected-file downloads: repository revision is pinned to a commit, paths and Windows directory components are validated, resume state binds to the same asset metadata, byte ranges are checked, and the final file is verified against the Hub digest when available.
+- Hardened generation of the Broker access key so the random seed and plaintext temporary key are zeroed on exceptions, including Credential Manager write failure. This is a source change only; no build or test was run in this pass.
+- No Hugging Face credential was read or used, and no Maya API, engine lifecycle, model, media, or CUDA operation occurred. Keep `MAYA_DS4_WARM_CAP_GB=48`; CUDA limit research remains deferred. Build/offline validation and live acceptance remain outstanding, with live Maya operations still gated on Daniel confirming Drakula's Malkah task is finished.
+## Isolated build after credential cleanup — 2026-12-08
+
+- Built the current Broker source in candidate-only mode. The x64 native executable passed the build script's PE and no-browser-runtime checks and reported version 0.0.1: `builds/Broker/candidate-20261208-033646-185-b8591c/MayaBroker.exe` (1,183,744 bytes; SHA-256 `5BDAFA680DF083D8754D24B8A1222DEA8C53F77DF12571D2C5141E33E41928CF`). Production Broker was not replaced or started.
+- No offline suite, Maya API, Broker service, model, media, Hugging Face credential, or CUDA operation was run in this pass. The source change is compile-verified; its exception behavior still lacks a dedicated test.
+- Keep `MAYA_DS4_WARM_CAP_GB` at 48 and defer CUDA/RAM-limit research. Live Broker handoff, model restoration, actual image/video generation and playback, and Manager visual acceptance remain gated until Daniel confirms Drakula's Malkah API task is finished.
+## Broker HTTP credential buffer hardening — 2026-12-08
+
+- Source review found the Broker bearer key was copied during authorization validation and remained in the HTTP socket buffer, parser line, and request header map after handling. Authorization validation now uses a `string_view`; temporary header values and line buffers are zeroed, the 16 KiB socket buffer is cleared on destruction, and the request Authorization value is erased when request handling ends. Duplicate Authorization headers are rejected.
+- Built isolated x64 candidate `builds/Broker/candidate-20261208-034621-598-1489f2/MayaBroker.exe` (1,184,768 bytes; SHA-256 `9900B423E6222FF6436F0CB085452E4236FF6B8FB81F5A09632CE6834B1F8E0C`). Version, architecture, and no-browser-runtime build checks passed; production Broker was not replaced or started.
+- No offline tests, Maya API, Broker service, model/media operation, Hugging Face credential, or CUDA operation occurred. This change is compile-verified only; runtime request behavior remains untested. MayaNative PID 12812 and maya-ds4 PID 27580 remained present in the post-build process snapshot; no MayaBroker process was found.
+- Keep `MAYA_DS4_WARM_CAP_GB` at 48 and defer CUDA/RAM-limit research. Live Broker handoff, model restoration, actual image/video generation and playback, and Manager visual acceptance remain gated until Daniel confirms Drakula's Malkah API task is finished.
+
+## Targeted Broker HTTP parser regression — 2026-12-08
+
+- Built and ran the existing `http_server_smoke.cpp` against a fresh loopback listener bound to `127.0.0.1` on an ephemeral port. It passed GET/query parsing, fixed and chunked bodies, chunked responses, HEAD handling, and duplicate Content-Length rejection. Output is retained under `builds/Broker/tests/http-server-secret-wipe-20261208-034855-628-fa1923`.
+- The smoke used no Maya endpoint, media backend, model, HF credential, or CUDA operation. It verifies baseline HTTP behavior, not the zeroization itself; the new zeroization path is compile-verified only. No full Broker/media test suite was run.
+- MayaNative PID 12812 and maya-ds4 PID 27580 remained present; no MayaBroker process was started. Keep the warm cap at 48 GB and defer CUDA research; live Broker/media acceptance remains gated on Daniel's confirmation that Drakula's Malkah API task is finished.
+
+## Authorization zeroization regression — 2026-12-08
+
+- Extended `Broker/tests/http_server_smoke.cpp` to verify that single Authorization headers are parsed without reflecting their value, duplicate Authorization headers return HTTP 400 without reflecting the value, and the request/header wipe helpers zero their buffers. The targeted loopback test passed at `builds/Broker/tests/http-server-auth-regression-20261208-035248-577-afd082`.
+- The test bound only `127.0.0.1` on an ephemeral port. Post-test inventory confirmed MayaNative PID 12812 and maya-ds4 PID 27580 remained present; no Broker or test process remained. `git diff --check` reported no whitespace errors (only the repository's LF-to-CRLF notices).
+- No Maya API, full Broker suite, model/media, HF credential, or CUDA operation was run. Keep `MAYA_DS4_WARM_CAP_GB` at 48 and defer CUDA/RAM research. Live Broker handoff/restoration/media acceptance remains gated until Daniel confirms the Malkah API task is finished.
+
+## Isolated candidate build and full offline suite — 2026-12-08
+
+- Built the current Broker source in candidate-only mode: `builds/Broker/candidate-20261208-035942-254-5ea627/MayaBroker.exe`, x64, 1,184,768 bytes, SHA-256 `65C5D868EB76CEA9A0541E8E26039A0ABAAFE0092576D7B95AE4BBAED9751D67`. PE checks passed for x64 and no browser-runtime imports; production Broker was not replaced or started.
+- All 15 offline Broker smoke targets passed at `builds/Broker/tests/offline-smokes-20261208-040024-393-813418`, including HTTP Authorization zeroization/duplicate-header assertions, HF response/integrity policy, proxy streaming, synthetic media selection/artifacts/video frame parsing, cancellation bridge, and UI policy fixtures. HTTP/proxy fixtures use loopback/ephemeral ports; media and HF inputs were synthetic.
+- Built candidate-only Maya Win-Manager v0.0.5 Manager and Worker under `builds/WinManager/.build-20261208-060236-990-1f3dc9`. PE checks passed: x64 and no browser-runtime imports. SHA-256: Manager `16D55C871C6942D23AB78CDB624DB0BD0FA90A96758AAA6386527A85A75F9A2F`; Worker `E2152CA9363C1BA1D4F6D01D67FD6186FF3B1B2ADEFA4365336905A0604DA097`. Production binaries were not replaced or launched.
+- Read-only post-check found MayaNative PID 12812, maya-ds4 PID 27580, and listener `0.0.0.0:8082` owned by PID 380; no MayaBroker or offline test process remained. Current profile files contain warm cap 48 in `maya-ds4-abliterated.json` and 24 in `maya-ds4.json`; neither was changed.
+- No Maya API request, engine lifecycle action, model/media operation, Hugging Face credential use, or CUDA operation occurred. Keep warm cap at 48 and defer CUDA/RAM-limit research. Live Broker handoff/restoration, real image/video generation and playback, authenticated HF transfer, and Manager visual acceptance remain gated until Daniel confirms Drakula's Malkah API task is finished.
+## Hugging Face account and small-file transfer verification — 2026-12-08
+
+- The Broker read the saved `daniel-hf` Windows Credential Manager account without exposing its token. `--hf-accounts` returned the saved account metadata with `tokens_returned:false`; `--hf-repositories daniel-hf` returned 275 repository metadata entries and `token_exposed:false`. The API response did not include visibility, so no private-repository access is claimed.
+- Using the same account, the Broker resolved a Hugging Face repository tree to commit `451f4fe16113bff5a5d2269ed5ad43b0592e9a14` and downloaded only the 806-byte public `tokenizer/tokenizer_config.json`, not model weights. The file is in `Broker/assets/tokenizers/stable-diffusion-v1-5/stable-diffusion-v1-5/rev-451f4fe16113bff5/tokenizer/tokenizer_config.json`.
+- Transfer result was `status=downloaded`, `token_exposed=false`, integrity algorithm `git-sha1`. The locally computed Git blob SHA-1 (`5ba7bf706515bc60487ad0e1816b4929b82542d6`) exactly matched the Hugging Face tree OID. Its manifest has no token/authorization/credential fields; the partial file was promoted, and the artifact is not a reparse point.
+- This exercises the stored-account listing, authenticated catalog code path, pinned-revision download, integrity verification, and credential-free response path. It does not prove access to a private/gated repository because the selected metadata asset is public. No Maya API/lifecycle, model/media, or CUDA operation occurred; keep the warm cap at 48 GB and defer CUDA research. Live handoff/restoration and media acceptance remain gated until Daniel confirms Drakula's Malkah API task is finished.
+## Program Files Broker writable-root audit — 2026-12-08
+
+- Source review confirms `BrokerWritableDataRoot` resolves an install below Program Files or Program Files (x86) to `MayaWinManager\UserData`; developer/custom writable installs keep the Manager root. `--hf-download`, Broker gallery/media-root commands, Broker build placement, and Worker Broker actions all use this resolver before writing assets, profiles, builds, or gallery data.
+- The fresh-install bootstrap provisions that `UserData` directory and grants the current user's inheritable write access after validating the protected Manager path and rejecting reparse points. It uses a hidden one-time elevated helper; normal Manager/Broker work uses the provisioned writable directory.
+- The existing offline `broker_paths_smoke` covers Program Files, x86 Program Files, and developer roots; the latest full 15-target offline suite passed in the previous checkpoint. This source/fixture audit found no HF asset path mismatch.
+- No live Program Files installation was exercised. The Maya engine remains live and untouched; no Broker service, model/media, Hugging Face credential, or CUDA operation occurred in this audit. Preserve the 48 GB warm cap and keep CUDA research deferred. Live handoff/restoration/media acceptance remains gated until Daniel confirms the Malkah API task is finished.
+## Offline Broker candidate verification — 2026-12-08
+
+- All 15 offline Broker smoke targets passed at `builds/Broker/tests/offline-smokes-20261208-042840-201-86e181`. The fixtures use synthetic data and ephemeral loopback listeners; they did not contact Maya or start a media backend.
+- Built isolated x64 candidate `builds/Broker/candidate-20261208-042939-116-e38b67/MayaBroker.exe` (1,184,768 bytes; SHA-256 `B41EFF6588BE2949B48632DC85F12DBFEF4C224DF26E08196577C691EFD52042`). PE checks passed; no browser runtime imports; production was not replaced or launched.
+- Post-check: Maya Win-Manager PID 12812, Maya engine PID 27580, and listener `0.0.0.0:8082` PID 380 remain present; no MayaBroker process. No Maya API/lifecycle, model, media, Hugging Face, or CUDA operation occurred.
+- Preserve `MAYA_DS4_WARM_CAP_GB=48`. Daniel's prior 72 GB failure is a CUDA-related observation, not an independently verified Maya or CUDA diagnosis; defer the research. Live Broker handoff/restoration, media acceptance, and visual Manager acceptance remain gated until Daniel confirms Drakula's Malkah API task is finished.
+## CUDA host-pinning research and offline candidate — 2026-12-08
+
+- All 15 offline Broker smokes passed at `builds/Broker/tests/offline-smokes-20261208-044514-783-80c050`; fixtures used synthetic data and loopback-only traffic.
+- Candidate-only build passed x64 PE and no-browser-runtime checks: `builds/Broker/candidate-20261208-044815-342-d6ee40/MayaBroker.exe`, 1,184,768 bytes, SHA-256 `B6693921F0C18D30CC75967AA338645B4EB80D1F0F06A9F6155D364E51102F5E`. Production Broker was not replaced or launched.
+- Source trace: `MAYA_DS4_WARM_CAP_GB` resolves to the CPU-lane expert-copy budget. With `--mmap-experts off`, copied experts are separately offered to `cudaHostRegister`; the failure branch unregisters successful partial pins and continues through staging. Thus a host-pin ceiling is plausible, but a registration failure alone is not proof of the reported crash's cause.
+- Research references: [NVIDIA's Windows host-pinning discussion](https://forums.developer.nvidia.com/t/change-limit-of-50-for-cudahostalloc-pinned-memory-on-windows-10-11/228235), [Project Maya issue #147](https://github.com/mw00/project-maya/issues/147), and [Strata PR #4860](https://www.stratat.com/de/pulls/4860). The Strata change is a prototype; applicability to this exact Maya build is unverified.
+- Keep `MAYA_DS4_WARM_CAP_GB=48`. Need the exact failure log plus Windows commit/pagefile evidence before attributing the 72 GB crash to a specific CUDA/OS limit. No engine/API, model, media, or CUDA operation occurred; live acceptance remains gated on confirmation that Drakula's Malkah task is finished.
+## Current Manager and media runtime verification — 2026-12-08
+
+- All five native Manager regression fixtures passed at `builds/native-regressions/run-20261208-045458-097-0bf86e`.
+- Isolated v0.0.5 Manager/Worker candidates built at `builds/WinManager/.build-20261208-065559-236-6e20a7`; both are x64 and have no browser-runtime imports. Manager SHA-256 `1EB9E32FEE70A5DB2BC9BBFA8075A6439F8457ABDBF02ACE5A529E68C39B26AC`; Worker SHA-256 `7B523F13DDA5A795CA557A6369DBB7435BDFA66468B3AB449B247E98E2ADE1CA`. Production files were not replaced or launched.
+- `build-media.ps1 -PreflightOnly` passed: CUDA Toolkit 12.8, nvcc, CMake, Visual Studio x64, SM 89, and 450 GiB free. The existing pinned stable-diffusion.cpp server is x64 and its SHA-256 matches the local build manifest; it was not started.
+- Read-only runtime inventory: MayaNative PID 12812, maya-ds4 PID 27580, port 8082 owned by PID 380; no MayaBroker or sd-server process. No Maya API, model, media, or CUDA execution occurred. Live Broker handoff/restoration and media acceptance remain gated until Daniel confirms the active Malkah task is finished.
+
+## Candidate-only native Broker rebuild — 2026-12-08
+
+- Built the current native Broker source without replacing or launching production: `builds/Broker/candidate-20261208-093504-320-7dab76/MayaBroker.exe` (x64, 1,184,768 bytes; SHA-256 `36EC1B5DBDB4EC282F747ADB590608828EFDC2DA9FE5F4C50A3544F17A8F9A0C`). The build's PE checks passed for x64 and no browser-runtime imports.
+- Maya's read-only status check during this turn showed an active request and an empty queue. No Maya API request, Broker service start, engine lifecycle, model/media operation, Hugging Face credential access, or CUDA action was performed. The open Win-Manager instance and Maya runtime were left untouched.
+- This checkpoint verifies compilation only. Live handoff/restoration, model/media generation and playback, and Manager gallery acceptance remain gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## Manual Maya v1.2.7 update and live chat cancellation — 2026-12-08
+
+- [x] Verified the official v1.2.7 release: v1.2.6 fails to compile Qwen4-35B-A3B on Windows with NVIDIA; v1.2.7 fixes the MSVC/NVCC incompatibility. The maintainer's manual path is `git pull`, then `START-MAYA.bat`; the model is not downloaded again.
+- [x] The local Maya checkout's `VERSION`, `v1.2.7` tag, and `HEAD` agree at commit `b416f306a0f9167db85a8420e43949cfa6317080`. The running model process is `maya-ds4.exe`; no engine lifecycle action was taken.
+- [x] Added an isolated loopback regression that keeps SSE open, captures its resumable job ID, sends that ID to `/v1/strata/cancel`, and verifies the client closes its stream after a positive cancellation response.
+- [x] Reproduced that the previous direct 8 KB `WinHttpReadData` read withheld the short SSE event while the response stayed open. `MayaHttp::Stream` now waits for available response bytes with WinHTTP before reading a bounded buffer, preserving short live chunks.
+- [x] Targeted x64 `chat_stream_tests` build and loopback fixture passed at `builds/native-regressions/chat-cancel-fixed-20261208T095803505Z-5b8c33`; `git diff --check` passed.
+- [ ] Live Manager Stop/Escape cancellation, Maya/Broker lifecycle, and model/media acceptance remain gated until Daniel confirms Drakula's Malkah API task is finished. No Maya API, model, media, or engine test was run.
+## Current-tree offline Broker suite and candidate — 2026-12-08
+
+- [x] All 15 current Broker offline smoke targets passed at `builds/Broker/tests/offline-smokes-20261208-100425-664-1bcadb`. Tests covered synthetic media catalog/selection, gallery safety, Hugging Face policy and integrity, MCP cancellation, HTTP and SSE proxy streaming, and lifecycle policy. No Maya API, account credential, model, or media runtime was accessed.
+- [x] Built the current native Broker as an isolated x64 candidate at `builds/Broker/candidate-20261208-100520-267-f922f1/MayaBroker.exe` (1,184,768 bytes; SHA-256 `DF32AAA462C8AFA70F066CCDDEE40E213AA92C8C86AB7E9E70D641B07DF75816`). PE checks passed for x64 and no browser-runtime imports. Production Broker was not replaced or started.
+- [x] `git diff --check` passed; Git emitted only existing line-ending normalization warnings.
+- [ ] Live Manager cancellation, Maya/Broker selection and handoff, model restoration, actual media generation/playback, and gallery/vision acceptance remain gated until Daniel confirms Drakula's active Malkah API task is finished.
+## Current-tree Win-Manager candidate after SSE fix — 2026-12-08
+
+- [x] Built the current Manager and Worker as isolated x64 candidates at `builds/WinManager/.build-20261208-120657-979-bb0042`; PE checks confirmed both are x64 with no browser-runtime imports. Manager: 2,882,560 bytes, SHA-256 `B43EC92721C309A654839E6850098B5AB18B8BB825EEA70C7E0334C41713C810`; Worker: 972,288 bytes, SHA-256 `9192347E07AB5BA773A7A01A1A658267AEE708E0197E42D4C59F001C9F2CC580`.
+- [x] This links the WinHttpQueryDataAvailable chat-stream change into the actual native Manager build. The dedicated loopback stream/cancel fixture passed in the prior checkpoint.
+- [ ] The candidate was not installed or launched; production binaries and the open Manager were left unchanged. No Maya API, Broker service, model, or media runtime was invoked. Live acceptance remains gated until Daniel confirms Drakula's active Malkah API task is finished.
+## Stop/Escape job-ID snapshot consistency — 2026-12-08
+
+- [x] Stop/Escape now snapshots the resumable job ID, awaiting-ID state, and request profile together under `g_jobIdMutex`. Stream arming, initial state reset, ID publication, and stream completion/error reset use the same lock.
+- [x] Extended the cancellation fixture to assert both the waiting state and the published-ID state. The focused x64 loopback `chat_stream_tests` passed at `builds/native-regressions/chat-stop-snapshot-20261208T102544157Z-43d4c8`.
+- [x] Built an isolated v0.0.5 x64 Manager/Worker candidate at `builds/WinManager/candidate-chat-stop-snapshot-20261208T102620391Z-a05b05/.build-20261208-122620-747-2b25cd`. Manager: 2,882,560 bytes, SHA-256 `43062C88A507B4F45B20039B6EE0F3EBEFED284580B39A47556EB7BA3927AA99`; Worker: 972,288 bytes, SHA-256 `EDFD182863538B07C33189E9D0A280B5E96B7E809B6AFF50D2EC36ACCDF806B6`. PE checks passed for x64 and no browser-runtime imports. CandidateOnly did not replace or launch production binaries.
+- [x] Diagnosed the first broad-suite failure: the runner nested `TEMP` beneath the deep run output path, and the archive-update fixture exceeded Win32 path length while creating its staging tree. The runner now uses a unique, shorter `builds/native-test-temp-*` root.
+- [x] `git diff --check` passed with existing line-ending normalization warnings.
+- [x] Maya v1.2.7 remains maintainer-directed manual update (`git pull`, then `START-MAYA.bat`); no Maya update/start was performed here. Live engine/Broker/model/media acceptance remains gated until Daniel confirms Drakula's Malkah API task is finished.
+## Full offline acceptance rerun — 2026-12-08
+
+- [x] Updated the remaining `NativeChatArmStream` settings-flow fixture caller to pass the shared job-ID mutex.
+- [x] All five native Win-Manager regression fixtures passed at `builds/native-regressions/full-short-temp-20261208T104137549Z-0ff133/run-20261208-104137-837-10f305`.
+- [x] All 15 Broker offline smoke targets passed at `builds/Broker/tests/offline-smokes-current-20261208T104309578Z-64cb7d/offline-smokes-20261208-104309-865-c17916`.
+- [x] Built the current Broker candidate at `builds/Broker/current-candidate-20261208T104436036Z-bf080c/candidate-20261208-104436-316-bb37ab/MayaBroker.exe` (x64, 1,184,768 bytes; SHA-256 `E0189B8AB9A13AC1FEBCF57B2EF8BA2AA03444C55734118EC3289B5B6B7F9D40`). Candidate-only build and `--version` check passed; production Broker was not replaced or started.
+- [ ] Maya/Broker lifecycle handoff, model restoration, actual image/video generation and playback, authenticated large/private HF transfer, and Manager gallery/vision acceptance remain gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## MCP media-result payload verification — 2026-12-08
+
+- [x] Extracted MCP media-result formatting into `Broker/src/media_tool_result.h` so the production response path can be exercised offline. Small still images are read through a handle opened with `FILE_FLAG_OPEN_REPARSE_POINT`; inline embedding is limited to 12 MiB and requires the opened file size to match gallery metadata. Video remains a typed gallery resource link. Invalid Host values fall back to loopback.
+- [x] Added `media_tool_result_smoke.cpp` and wired it into the offline suite. It checks JSON-RPC identity, Base64 image bytes, vision-review text, structured metadata, video resource links, unsafe paths, size mismatch, oversized image fallback, and Host fallback.
+- [x] The first focused run exposed a real Base64 padding loss caused by trimming one character based on an incorrect terminator assumption. Fixed the length handling; the focused smoke and all 16 offline Broker targets now pass at `builds/Broker/tests/media-result-full-20261208T111245Z-4cc9ac/offline-smokes-20261208-111246-018-f7df61`.
+- [x] Built isolated x64 candidate `builds/Broker/media-result-candidate-20261208T111406Z-4df52e/candidate-20261208-111406-481-5dfaa8/MayaBroker.exe` (1,187,328 bytes; SHA-256 `ED4228176279E5C8119A11D5EB0DC62B76CA414AB64F8023971B883C09BFB188`). PE checks passed; no browser runtime imports. Production Broker was not replaced or launched.
+- [x] Read-only Maya check: `VERSION`, `HEAD`, and tag `v1.2.7` agree at `b416f306a0f9167db85a8420e43949cfa6317080`; `/health` reports engine `1.2.7`, Abliterated profile, `images: true`, and `max_context: 272000`. No Maya update or lifecycle action was required or performed. Maya and Win-Manager remain running; no MayaBroker process is running.
+- [ ] Maya currently converts MCP image blocks to text instead of passing pixels into the same agent turn. Broker supplies a separate local vision review and keeps the original in its gallery; true same-turn pixels are not proven. Live Broker handoff/restoration, real media generation/playback, authenticated HF transfer, and visual Manager gallery acceptance remain gated until Daniel confirms Drakula's Malkah task is finished.
+
+## Shared Base64 correctness for vision review — 2026-12-08
+
+- [x] Source review found the same off-by-one padding loss in Maya Broker's still-image and AVI-frame vision requests: both removed one character from the `CryptBinaryToStringA` result unconditionally. These paths now share `BrokerBase64Encode`, which trims only an actual trailing NUL. The existing MCP media-result fixture asserts the padded PNG Base64 exactly, covering the shared encoder.
+- [x] All 16 offline Broker targets passed at `builds/Broker/tests/shared-base64-20261208T112357Z-bfd64c/offline-smokes-20261208-112357-305-cce079`.
+- [x] Isolated x64 candidate `builds/Broker/shared-base64-candidate-20261208T112500Z-7aa519/candidate-20261208-112500-882-bd101f/MayaBroker.exe` passed PE and no-browser-runtime checks (1,186,304 bytes; SHA-256 `256E8D2EE994E544C74ABCEFD05E9AD83C67528070598F11973B98159A5C9A9B`). Production Broker was not replaced or launched.
+- [ ] This validates encoding and compilation only. No generated image/video was submitted to Maya; live vision, Broker handoff/restoration, gallery playback, HF transfer, and visual acceptance remain gated until Daniel confirms the active Malkah task is finished.
+
+## Synthetic Maya vision-handoff contract — 2026-12-08
+
+- [x] Added a `MayaControl` configuration-injection constructor so the mock can use an in-memory synthetic profile and never read Windows Credential Manager.
+- [x] Added `maya_vision_handoff_smoke.cpp`: it starts an ephemeral loopback mock API, sends synthetic still-image and AVI-frame review requests through the production `MayaControl` path, and verifies the exact padded Base64 payloads, local Authorization header, selected model, and response parsing. No external API or live Maya listener is used.
+- [x] All 17 Broker offline smoke targets passed at `builds/Broker/tests/continuation-20261208T114615Z-6a765610/offline-smokes-20261208-114615-474-dd773b`.
+- [x] Built isolated x64 candidate `builds/Broker/verification-20261208T114731Z-8547822e/candidate-20261208-114731-580-15ce67/MayaBroker.exe` (1,186,816 bytes; SHA-256 `E33C54A36755354721E2A018F9063108DAF830C252A6380EB90064F42D99E0CB`). PE checks passed; no browser-runtime imports. Production Broker was not replaced or started.
+- [x] The targeted vision smoke passed in isolation at `builds/Broker/tests/maya-vision-handoff-20261208T113614Z-60cace37`; SHA-256 of the test executable is `F4C364D0E16B1AB467FAF42078C7D2F53461D4F2CFF4F2BA769177B6BFAA057E`. The first wrapper's optional `Get-FileHash` reporting step was unavailable in the installed PowerShell environment; the test's own exit status was successful and the hash was verified with .NET.
+- [x] Maya PID `27152` and Win-Manager PID `22392` were unchanged before and after the checks; no Maya API, model inference, media backend, or Broker process was started.
+- [ ] Live vision review, Broker lifecycle handoff/restoration, model or media inference, and gallery playback remain gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## Current offline Broker acceptance — 2026-12-09
+
+- [x] All 17 current offline Broker smoke targets passed at `builds/Broker/tests/offline-smokes-20261209-073447-278-688407`, including path/reparse protection, Hugging Face account/redirect/integrity policy, proxy streaming, MCP cancellation, media selection, gallery artifact handling, and synthetic vision handoff. No Maya model or media backend was started.
+- [x] Built the current native x64 candidate at `builds/Broker/candidate-20261209-073546-349-7c7368/MayaBroker.exe` (1,187,840 bytes; SHA-256 `19C622BC45041879C204151C8DA236F87A0FDC5BEB429CEB0BD70F25DB670851`). PE checks and the candidate's `--version` check passed. The production Broker binary was not replaced or started.
+- [ ] Live Maya/Broker lifecycle restoration, model-state preservation, authenticated HF transfer, actual media creation/playback, and gallery/vision acceptance remain open. Do not run these until Daniel confirms Drakula's active Malkah API task is finished.
+
+## Current-tree candidate and selected offline checks — 2026-12-10
+
+- [x] The current Broker source compiled as an isolated x64 candidate at `builds/Broker/candidate-20261210-165645-030-f138c1/MayaBroker.exe` (1,189,376 bytes; SHA-256 `167E90DC228FA3D754BB0E7CCCF87B5A47036DABECA18895B22BC59E6F4C7C7F`). PE checks passed for x64 and no browser-runtime imports; `--version` returned 0.0.1/x64. The production Broker was not replaced or launched.
+- [x] Nine selected offline fixtures passed at `builds/Broker/tests/nonmedia-smokes-20261210-165918-237-967b6`: Hugging Face account/asset policy, download-response shape, integrity and LFS OID, loopback HTTP server, Broker policy, loopback proxy streaming, and Manager UI midcheck. The asset/policy fixtures include synthetic media classification and lease rules; no model, media backend, Maya API, credentials, external HF request, or CUDA operation was used.
+- [ ] Current process inventory showed Maya engine PID 27152; no Manager, Worker, Broker, or media-server process was present. No Maya lifecycle action or inference was performed. Live handoff/restoration, real media generation/playback, authenticated large/private HF transfer, and Manager visual acceptance remained gated until Daniel confirms Drakula's active Malkah API task is finished.
+
+## Offline Broker acceptance and canonical candidate — 2026-12-10
+
+- [x] All 17 offline Broker smoke targets passed at `builds/Broker/tests/offline-smokes-20261210-184720-111-342a4f`.
+- [x] Rebuilt the x64 Broker candidate and refreshed the canonical development binary at `builds/Broker/MayaBroker.exe`; SHA-256 `6CC4C2D286E3F50A4D657249205EAF76B2FA20E5DB8A8A432434F7937986F061`. Its `--version` check passed. The Broker service was not started.
+- [x] Daniel confirmed Drakula's Malkah API task is finished. This clears the external-workload gate for live acceptance.
+- [ ] Continue live Broker/Maya handoff, model-state restoration, media generation/playback, Hugging Face transfer, and gallery/vision acceptance through Win-Manager, recording each result before marking it complete.
+
+## Live media and Hugging Face acceptance - 2026-12-11
+
+- [x] All 17 offline Broker smoke targets passed at builds/Broker/tests/offline-smokes-20261211-112632-035-6b84bd. Coverage includes Hugging Face policies and integrity, download response, MCP cancellation, gallery artifacts, vision handoff, media selection, and result payloads.
+- [x] The bounded live acceptance completed one native MCP Stable Diffusion image handoff. The request and MCP result returned without error; Maya unload and the media process were observed; no cancellation was sent. GPU use fell from 14,597 MiB to a 955 MiB minimum during media work, then returned to 14,633 MiB. The same Abliterated DeepSeek model returned idle, queue 0, Broker ready, and media lease false.
+- [x] One new 512x512 image was added to the gallery and visually inspected: Broker/gallery/artifact-EFA2716932A14DCDA6A7004846C7624C.png, SHA256 104dc0b654286246a57eee675be659c6e3622552754644b85af023fd72d481c1. The gallery count increased from 15 to 16.
+- [x] The user-authorized HF integration test enumerated 275 repositories, resolved a pinned repository revision, and downloaded taesd_decoder.safetensors (2,450,590 bytes). Its SHA256 matched the Hub metadata and local sidecar. The credential itself was not exposed.
+- [x] Live read-only status after the test: Maya 1.2.11, model deepseek-v4.1-flash-abliterated, images true, busy false, queue 0; Broker state ready, media_lease false.
+- [ ] Maya's measured working set rose from about 5.1 GiB before the handoff to about 54.3 GiB after restore; a later sample was about 53.9 GiB with about 52 GiB physical memory available. This may reflect cache warming, but the cause is unverified. Keep current runtime configuration and investigate from logs/config before changing the warm cap.
+- [ ] Manager gallery visual review and video playback remain open. No Manager window was present during this check, and Computer Use could not access Explorer to reopen it. Do not stop or restart Maya/Broker for these checks.
+
+## Current-tree offline Broker recheck - 2026-12-11
+
+- [x] Re-ran all 17 offline smoke targets against the current Broker sources at `builds/Broker/tests/offline-smokes-20261211-132401-639-973c79`. Coverage passed for reparse-safe paths, HF account/redirect and asset policy, download response and integrity, loopback HTTP, MCP cancellation, gallery image/video metadata, media selection/results, vision payloads, and Broker policy. Credential-store mutation was not enabled.
+- [x] Post-run read-only check confirmed Maya PID 16268 is healthy and idle on v1.2.11 with `deepseek-v4.1-flash-abliterated`; Broker PIDs 30244 and 37024 remained present. No Maya or Broker process was stopped, restarted, or sent a request by this offline suite.
+- [ ] Live Broker handoff, artifact and Hugging Face checks remain passed as recorded above. Visual gallery review and video playback through Maya Win-Manager remain unverified while the Manager UI cannot be opened through Computer Use.
+
+## Current-tree live media regression - 2026-12-11
+
+- [x] Re-ran the bounded live MCP image handoff against the current Broker runtime using `live_media_memory_acceptance.ps1 -RunLiveMediaTest -Steps 8`. Maya was idle and loaded at preflight. The Broker request returned without error or cancellation, and the script observed both Maya unloading and the media backend running.
+- [x] Maya was restored with the same `deepseek-v4.1-flash-abliterated` model, Maya 1.2.11, images enabled, 272K context, queue 0, Broker `ready`, and no media lease. Maya PID changed from 16268 to 27692 as expected during the authorized unload/reload; Broker PIDs 30244 and 37024 stayed unchanged.
+- [x] System GPU memory fell from 14,574 MiB to 887 MiB during the handoff (13,687 MiB drop), then returned to 14,479 MiB. Maya working set measured 55,161 MiB before and 55,087 MiB after; WDDM did not expose per-process GPU memory. Physical RAM available measured 52,062 MiB before, 51,477 MiB minimum during, and 51,718 MiB after.
+- [x] Gallery count increased from 16 to 17. New artifact `Broker/gallery/artifact-34A0BBE23D3C4B408451E38E5790EB1B.png` is 512x512, 332,557 bytes, SHA-256 `4eeb1175a4c7e17e19d271cf18930ced45f074482e76fc03010f5ed226568fd3`; its JSON metadata is present. The run log is under `builds/Broker/tests/live-current-20261211T173620674Z`.
+- The parent wrapper printed a spurious error after the acceptance script had passed because it checked `$LASTEXITCODE` for a PowerShell script. The saved report and independent post-run API/process checks confirm the live test passed; this did not affect Maya/Broker restoration or the artifact.
+- [ ] Visual inspection of the gallery and video playback through the Manager remain open. No Manager process is currently running.
+
+## Current-tree offline Broker recheck — 2026-12-13
+
+- [x] All 17 offline smoke targets passed against the current Broker sources at `builds/Broker/tests/offline-current-508de3f0/offline-smokes-20261213-063003-297-aef350`, including AVI frame parsing, reparse-safe paths, HF policy/integrity/response, HTTP/MCP cancellation, gallery artifacts, media selection/results, vision handoff, and policy checks. No credential-store mutation or media backend was used.
+- [x] Read-only runtime checks after the suite show Maya 1.2.11 with `deepseek-v4.1-flash-abliterated`, 272K context, vision enabled, idle state, active 0, queued 0; Broker is ready with no media lease. Maya PID 10784, Broker PIDs 30244/37024, and listener `0.0.0.0:8082` remain present. The suite did not stop, restart, or send a request to Maya/Broker.
+- [ ] Rebuild the current Broker source as an isolated x64 candidate and verify it without replacing the running service. Live handoff/generation and gallery playback through the updated Manager remain open; the running Broker must stay untouched until a candidate acceptance path is chosen.
+
+## Current-tree candidate and offline recheck — 2026-12-13 late
+
+- [x] Built the latest Broker source as an isolated x64 candidate at `builds/Broker/current-20261213/candidate-20261213-192456-996-4113e3/MayaBroker.exe`. The build passed PE checks for x64 and no browser-runtime imports; `--version` returned 0.0.1/x64. SHA-256: `67E90D7C807A8F5539BC7139D81F0663352005696C54F37EAAF45DA061BCAADF`. Authenticode status is `NotSigned`. Production Broker was not replaced.
+- [x] All 17 offline smoke targets passed against the current sources at `builds/Broker/tests/current-20261213/offline-smokes-20261213-192557-053-a4ff29`. Tests used synthetic fixtures only; no Maya API, media backend, external HF request, or credential-store mutation was used.
+- [x] After the build and suite, Maya PID 10784 and Broker PIDs 30244/37024 remained present; Maya's `0.0.0.0:8082` listener remains owned by Broker PID 37024.
+- [ ] Live candidate activation, gallery visual inspection, and video playback remain open. No Manager window is running; do not disturb the current Maya/Broker runtime for this offline checkpoint.
+
+## Current-tree offline Broker acceptance — 2026-12-14
+
+- [x] All 17 offline smoke targets passed at `builds/Broker/tests/current-goal-20261214/offline-smokes-20261214-023128-084-da26ea`, covering AVI parsing, reparse-safe paths, HF policy/integrity/download responses, loopback HTTP, MCP cancellation, gallery artifacts, media selection/results, vision handoff, and policy.
+- [x] Built the current x64 candidate at `builds/Broker/current-goal-candidate-20261214/candidate-20261214-023300-063-5c4587/MayaBroker.exe` (1,189,888 bytes; SHA-256 `CB47FA1A067AA18542F4E2502BE7DCA63B074FAD36C95474441515A33CA75328`). PE checks, no-browser-runtime imports, and `--version` passed; production Broker was not replaced or started.
+- [x] Maya PID 2672 and the `0.0.0.0:8082` listener owner PID 37696 remained present after the offline suite/build. No Maya request or lifecycle action was issued.
+- [ ] Live Broker start and media handoff/restoration through Win-Manager, gallery image/video playback, and visual inspection of the current Manager candidate remain open. Do not start Broker directly or disturb Maya while the Manager launch is pending.
+## Current continuation offline acceptance — 2026-12-14
+
+- [x] Re-ran all 17 offline Broker smoke targets at `builds/Broker/tests/current-goal-followup-20261214/offline-smokes-20261214-103110-692-45fa01`; all passed. Tests used synthetic fixtures and did not start Maya, Broker, ComfyUI, or a model backend.
+- [ ] Live Broker activation, Maya unload/restore, model-context handoff, artifact generation, authenticated HF download, and gallery image/video review remain open. They must be triggered through Win-Manager; direct Broker startup is not accepted.
+- [ ] Current UI control failed with `GetCursorPos: Access is denied` after selecting the single Manager window. Keep existing Maya/Manager processes unchanged until UI control is available.
+
+## Current signed candidate and offline recheck — 2026-12-14
+
+- [x] All 17 current offline Broker smoke targets passed against the working tree at `builds/Broker/tests/continuation-safe-20261214/offline-smokes-20261214-110038-801-e46e5a`. Fixtures were synthetic; they did not start Maya, Broker, ComfyUI, or a model backend.
+- [x] Compiled the current Broker sources as an isolated x64 candidate at `builds/Broker/current-source-signed-candidate-20261214-110419-474-af970e/MayaBroker.exe` (1,193,264 bytes; SHA-256 `0CCDEC8AC0754269FA7062E568C18C8F223E56AA9FB2CB453FC9F396D247B248`). PE checks confirmed x64 and no browser-runtime imports. Authenticode verified as `CN=Maya Win-Manager Local Publisher`.
+- [x] Did not execute the candidate, replace the production Broker, or send a request to Maya. The latest candidate mode in `Broker/build.ps1` runs `MayaBroker.exe --version`; this candidate was compiled and signature-checked without that invocation to keep Broker startup confined to Win-Manager.
+- [ ] Current signed Manager and Maya 8082 listener were preserved. Live Broker activation/handoff, model restoration, real artifact creation, HF transfer, and gallery playback remain open; current desktop input still returns `GetCursorPos: Access is denied`.
+
+## Resumed current-tree Broker verification — 2026-12-14
+
+- [x] All 17 offline smoke targets passed against the current Broker sources at `builds/Broker/tests/goal-resume-20261214/offline-smokes-20261214-145859-644-4b8fc9`.
+- [x] Built a signed x64 candidate at `builds/Broker/goal-resume-candidate-20261214/candidate-20261214-150137-240-eca7dc/MayaBroker.exe` (1,193,264 bytes; SHA-256 `D6F40C68918C4E176A46D610A790CF2F1E8D89A8869E02C87FEF2147CD249870`). Architecture, dependency, signature, and candidate version checks passed. Production Broker remains untouched.
+- [x] Maya remains healthy on v1.2.16 with the Abliterated DeepSeek profile; PID 2672 and listener PID 37696 remain unchanged. No Maya API request was sent by this verification.
+- [ ] No Win-Manager process is currently running, and Computer Use failed with `GetCursorPos: Access is denied`; live Broker handoff, artifact/HF transfer, model restoration, and gallery playback remain unverified. Keep live Broker startup confined to Win-Manager.
+
+## Offline smoke refresh during Rev 4 continuation — 2026-12-14
+
+- [x] All 17 offline Broker smoke targets passed against the current working tree at `builds/Broker/tests/offline-smokes-20261214-164627-195-23e7ad`. Coverage includes media selection and result payloads, artifact/gallery metadata and path safety, synthetic vision handoff, HF policy/integrity, MCP cancellation, and loopback HTTP/proxy behavior.
+- [x] The fixtures used synthetic inputs and wrote only under the new smoke output directory. They did not start Maya, Maya Broker, ComfyUI, a model backend, or an external HF transfer.
+- [ ] Live Broker activation through Win-Manager, Maya unload/restore, real media generation, authenticated HF transfer, and gallery playback remain unverified. Do not start Broker outside Win-Manager.
+
+## Offline smoke and signed candidate check - 2026-12-15
+
+- [x] All 17 offline smoke targets passed at builds/Broker/tests/offline-smokes-20261215-040547-436-62f36e; synthetic/local fixtures only, with no Maya or external HF request and no service startup.
+- [x] Candidate builds/Broker/candidate-20261215-040730-638-d76c26/MayaBroker.exe is x64, 1,193,264 bytes, SHA-256 1FD598DE8F263C4C0C1F696341552DEDA2A0C1D51B070C09960068F5223F7D75, has no browser-runtime imports, and has a valid local publisher signature. Hidden --version self-test reported Broker 0.0.1 / x64 with exit code 0. The production Broker was not replaced.
+- [x] Maya PID 2672, listener PID 37696, and the sole Rev 8 Manager PID 10804 were preserved; no Broker service or ComfyUI process remains.
+- [ ] Live handoff/restoration, media generation, authenticated HF transfer, and gallery review still require the Manager workflow. No direct service start or Maya API request was made.
+
+## Offline smoke refresh during current continuation — 2026-12-15
+
+- [x] All 17 offline Broker smoke targets passed against the current working tree at `builds/Broker/tests/offline-smokes-20261215-052220-246-75bf23`.
+- [x] Fixtures were synthetic/local. The suite did not contact Maya or Hugging Face, mutate Credential Manager, or start Maya, Broker, ComfyUI, or a model backend.
+- [ ] Live handoff/restoration, media generation, authenticated HF transfer, and gallery playback remain open. Maya reported `is_processing: true` during this check, so no request-bearing test was sent.

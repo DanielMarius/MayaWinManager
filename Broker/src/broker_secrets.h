@@ -36,17 +36,26 @@ public:
             throw std::runtime_error("Windows Credential Manager could not read the Broker access key.");
 
         std::array<unsigned char, 32> random{};
+        struct WipeRandom {
+            std::array<unsigned char, 32>& value;
+            ~WipeRandom() noexcept { SecureZeroMemory(value.data(), value.size()); }
+        } wipeRandom{random};
         if (BCryptGenRandom(nullptr, random.data(), static_cast<ULONG>(random.size()),
                             BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
             throw std::runtime_error("Windows could not create a random Broker access key.");
         static constexpr wchar_t hex[] = L"0123456789abcdef";
         std::wstring value = L"maya_broker_";
+        struct WipeValue {
+            std::wstring& value;
+            ~WipeValue() noexcept {
+                if (!value.empty()) SecureZeroMemory(value.data(), value.size() * sizeof(wchar_t));
+            }
+        } wipeValue{value};
         value.reserve(12 + random.size() * 2);
         for (const auto byte : random) {
             value.push_back(hex[byte >> 4]);
             value.push_back(hex[byte & 15]);
         }
-        SecureZeroMemory(random.data(), random.size());
         Save(value);
         return SecretText(std::move(value));
     }

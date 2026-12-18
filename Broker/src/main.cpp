@@ -11,6 +11,7 @@
 #include "broker_service.h"
 #include "mcp_stdio.h"
 #include "../../src/native/broker_process.h"
+#include "../../src/authenticode.h"
 #include <fstream>
 #include <iostream>
 #include <cwchar>
@@ -32,12 +33,7 @@ int Preflight(const fs::path& mayaRoot, const fs::path& selectedProfile) {
         if (!fs::exists(mayaRoot / L"maya.py") || !fs::exists(mayaRoot / L"serve" / L"web"))
             throw std::runtime_error("The selected folder is not a complete Maya-XS installation.");
 
-        fs::path profile = selectedProfile.is_absolute() ? selectedProfile : mayaRoot / selectedProfile;
-        const auto normalProfile = mayaRoot / L"maya-ds4.json";
-        const auto abliteratedProfile = mayaRoot / L"maya-ds4-abliterated.json";
-        if (!SamePath(profile.wstring(), normalProfile.wstring()) &&
-            !SamePath(profile.wstring(), abliteratedProfile.wstring()))
-            throw std::runtime_error("Broker currently accepts only Maya's two installed DeepSeek profiles.");
+        const fs::path profile = ResolveMayaProfilePath(mayaRoot, selectedProfile);
 
         Configuration config(mayaRoot, profile);
         std::ifstream file(profile);
@@ -71,7 +67,10 @@ int Preflight(const fs::path& mayaRoot, const fs::path& selectedProfile) {
             const auto health = maya.Health();
             if (!health.contains("unloaded") || !health["unloaded"].is_boolean())
                 throw std::runtime_error("Maya did not confirm its current model state; Broker will not change it.");
+            if (!maya_broker::BrokerHealthMatchesProfile(health, Utf8(config.model)))
+                throw std::runtime_error("Maya's running model does not match the selected profile; Broker will not unload or stop it.");
             result["maya_model_loaded"] = !health["unloaded"].get<bool>();
+            result["maya_active_model"] = health["model"];
         } else if (runtime.Ready()) {
             result["maya_running"] = true;
             result["maya_api_responding"] = true;
@@ -87,10 +86,13 @@ int Preflight(const fs::path& mayaRoot, const fs::path& selectedProfile) {
             const auto health = maya.Health();
             if (!health.contains("unloaded") || !health["unloaded"].is_boolean())
                 throw std::runtime_error("Maya's API is responding, but neither its process identity nor model state is verifiable. Broker left it untouched.");
+            if (!maya_broker::BrokerHealthMatchesProfile(health, Utf8(config.model)))
+                throw std::runtime_error("Maya's running model does not match the selected profile; Broker will not take over the API.");
             result["maya_model_loaded"] = !health["unloaded"].get<bool>();
+            result["maya_active_model"] = health["model"];
             if (status["busy"].get<bool>() || status["queued"].get<int64_t>() != 0)
                 throw std::runtime_error("Maya has active or queued requests; Broker will not change it.");
-            throw std::runtime_error("Maya is healthy and idle, but Windows will not expose its elevated process identity to this Broker. Run Maya and Broker under the same non-elevated user token before enabling Broker.");
+            throw std::runtime_error("Maya's API is healthy and idle, but Broker could not match the listener process to the selected Maya profile. Nothing was stopped. If Maya is already running under Broker's private profile, check Broker status; otherwise verify the selected profile before retrying.");
         } else if (!runtime.PortAvailable()) {
             result["maya_running"] = false;
             result["maya_api_responding"] = false;
@@ -148,7 +150,7 @@ int CopyBrokerAccessKey() {
     }
 }
 
-std::wstring ReadHfToken() {
+maya_broker::SecretText ReadHfToken() {
     const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     DWORD originalMode = 0;
     const bool console = input != INVALID_HANDLE_VALUE && GetConsoleMode(input, &originalMode) != FALSE;
@@ -165,19 +167,24 @@ std::wstring ReadHfToken() {
     } restore{input, originalMode, console};
 
     std::wstring token;
+    struct WipeInput {
+        std::wstring& value;
+        ~WipeInput() noexcept {
+            if (!value.empty()) SecureZeroMemory(value.data(), value.size() * sizeof(wchar_t));
+        }
+    } wipeInput{token};
     std::getline(std::wcin, token);
     if (!std::wcin || token.empty()) {
-        if (!token.empty()) SecureZeroMemory(token.data(), token.size() * sizeof(wchar_t));
         throw std::runtime_error("No Hugging Face token was received on standard input.");
     }
     if (console) std::wcerr << L"\n";
-    return token;
+    return maya_broker::SecretText(token);
 }
 
 int SaveHfAccount(const std::wstring& id, const std::wstring& label) {
     try {
         auto token = ReadHfToken();
-        maya_broker::HfAccountStore().Save(id, label, maya_broker::SecretText(std::move(token)));
+        maya_broker::HfAccountStore().Save(id, label, std::move(token));
         return WriteResult(Json{{"saved", true}, {"id", Utf8(id)}, {"label", Utf8(label)}, {"token_returned", false}}, 0);
     } catch (const std::exception& e) {
         return WriteResult(Json{{"error", e.what()}, {"token_returned", false}}, 2);
@@ -521,6 +528,11 @@ int RunService(const fs::path& mayaRoot, const fs::path& managerRoot, const fs::
 }
 
 int wmain(int argc, wchar_t** argv) {
+    wchar_t executablePath[32768]{};
+    const DWORD executableLength = GetModuleFileNameW(nullptr, executablePath, static_cast<DWORD>(sizeof(executablePath) / sizeof(executablePath[0])));
+    if (!executableLength || executableLength >= sizeof(executablePath) / sizeof(executablePath[0]) ||
+        !MayaAuthenticodeValid(fs::path(executablePath)))
+        return WriteResult(Json{{"error", "Maya Broker was blocked because its local Authenticode signature is missing or untrusted."}}, 2);
     if (argc == 2 && std::wstring_view(argv[1]) == L"--version")
         return WriteResult(Json{{"name", "Maya Broker"}, {"version", BrokerVersion}, {"architecture", "x64"}}, 0);
     if (argc == 3 && std::wstring_view(argv[1]) == L"--mcp-stdio") {

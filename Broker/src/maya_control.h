@@ -1,7 +1,9 @@
 #pragma once
 
 #include "../../src/config.h"
+#include "base64.h"
 #include "hf_accounts.h"
+#include "avi_mjpeg_frames.h"
 #include "media_vision.h"
 #include <winhttp.h>
 #include <wincrypt.h>
@@ -24,13 +26,33 @@ struct MayaBufferWiper {
     }
 };
 
+struct MayaStringVectorWiper {
+    std::vector<std::string>& value;
+    ~MayaStringVectorWiper() {
+        for (auto& text : value)
+            if (!text.empty()) SecureZeroMemory(text.data(), text.size());
+    }
+};
+
+struct MayaMjpegSamplesWiper {
+    std::vector<MjpegAviFrameSample>& value;
+    ~MayaMjpegSamplesWiper() {
+        for (auto& sample : value)
+            if (!sample.jpeg.empty()) SecureZeroMemory(sample.jpeg.data(), sample.jpeg.size());
+    }
+};
+
 class MayaControl {
 public:
     explicit MayaControl(const std::filesystem::path& mayaRoot,
                          const std::filesystem::path& profile,
                          std::wstring hostOverride = {},
                          unsigned short portOverride = 0)
-        : config_(mayaRoot, profile), host_(hostOverride.empty() ? config_.ConnectHost() : std::move(hostOverride)),
+        : MayaControl(Configuration(mayaRoot, profile), std::move(hostOverride), portOverride) {}
+
+    explicit MayaControl(Configuration config, std::wstring hostOverride = {},
+                         unsigned short portOverride = 0)
+        : config_(std::move(config)), host_(hostOverride.empty() ? config_.ConnectHost() : std::move(hostOverride)),
           port_(portOverride ? portOverride : config_.port) {
         if (host_ != L"127.0.0.1" && host_ != L"::1")
             throw std::runtime_error("Broker's Maya control connection must use loopback.");
@@ -101,16 +123,8 @@ public:
             file.gcount() != static_cast<std::streamsize>(image.size()))
             throw std::runtime_error("The Broker gallery image could not be read completely for Maya vision review.");
 
-        DWORD encodedSize = 0;
-        if (!CryptBinaryToStringA(image.data(), static_cast<DWORD>(image.size()),
-                CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &encodedSize) || !encodedSize)
-            throw std::runtime_error("Windows could not encode the gallery image for Maya vision review.");
-        std::string encoded(encodedSize, '\0');
+        std::string encoded = BrokerBase64Encode(image.data(), image.size());
         MayaBufferWiper<decltype(encoded)> wipeEncoded{encoded};
-        if (!CryptBinaryToStringA(image.data(), static_cast<DWORD>(image.size()),
-                CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, encoded.data(), &encodedSize) || !encodedSize)
-            throw std::runtime_error("Windows could not encode the gallery image completely for Maya vision review.");
-        encoded.resize(encodedSize - 1);
         std::string dataUrl = "data:" + mime + ";base64," + encoded;
         MayaBufferWiper<decltype(dataUrl)> wipeDataUrl{dataUrl};
         std::string body = MediaVisionChatRequest(Utf8(config_.model),
@@ -118,6 +132,25 @@ public:
         MayaBufferWiper<decltype(body)> wipeBody{body};
         const auto reply = Request(L"POST", L"/v1/chat/completions", body, 180000, 1024 * 1024);
         return MediaVisionResponseText(RequireOk(reply, "Maya image vision review"));
+    }
+
+    std::string ReviewVideo(const std::filesystem::path& videoPath,
+                            const std::string& requestedVideo) const {
+        auto frames = ReadAviMjpegFrameSamples(videoPath);
+        MayaMjpegSamplesWiper wipeFrames{frames};
+        std::vector<std::string> dataUrls;
+        dataUrls.reserve(frames.size());
+        MayaStringVectorWiper wipeDataUrls{dataUrls};
+        for (const auto& frame : frames) {
+            std::string encoded = BrokerBase64Encode(frame.jpeg.data(), frame.jpeg.size());
+            MayaBufferWiper<decltype(encoded)> wipeEncoded{encoded};
+            dataUrls.push_back("data:image/jpeg;base64," + encoded);
+        }
+        std::string body = MediaVisionChatRequest(Utf8(config_.model),
+            MediaVideoReviewPrompt(requestedVideo, frames.size()), dataUrls).dump();
+        MayaBufferWiper<decltype(body)> wipeBody{body};
+        const auto reply = Request(L"POST", L"/v1/chat/completions", body, 180000, 1024 * 1024);
+        return MediaVisionResponseText(RequireOk(reply, "Maya video frame vision review"));
     }
 
 private:

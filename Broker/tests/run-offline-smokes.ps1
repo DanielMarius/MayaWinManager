@@ -30,7 +30,8 @@ $mediaDataRoot = Join-Path $mediaFixtureRoot 'data'
 $mediaExternalRoot = Join-Path $mediaFixtureRoot 'external'
 $mediaParentTarget = Join-Path $mediaFixtureRoot 'parent-target'
 $mediaParentTargetRoot = Join-Path $mediaParentTarget 'data'
-New-Item -ItemType Directory -Path $objectRoot, $mediaDataRoot, $mediaExternalRoot, $mediaParentTarget, $mediaParentTargetRoot -Force | Out-Null
+$mediaResultDataRoot = Join-Path $runRoot 'media-result-data'
+New-Item -ItemType Directory -Path $objectRoot, $mediaDataRoot, $mediaExternalRoot, $mediaParentTarget, $mediaParentTargetRoot, $mediaResultDataRoot -Force | Out-Null
 $mediaBrokerJunction = Join-Path $mediaDataRoot 'Broker'
 $mediaExternalRoot = [IO.Path]::GetFullPath($mediaExternalRoot)
 $junction = New-Item -ItemType Junction -Path $mediaBrokerJunction -Target $mediaExternalRoot -ErrorAction Stop
@@ -47,21 +48,28 @@ if ($parentJunction.LinkType -ne 'Junction' -or
 }
 
 $tests = @(
+    'avi_mjpeg_frames_smoke',
     'broker_paths_smoke',
     'hf_account_policy_smoke',
     'hf_asset_policy_smoke',
+    'hf_download_response_smoke',
     'hf_integrity_smoke',
     'hf_lfs_oid_smoke',
     'http_server_smoke',
     'mcp_stdio_cancel_smoke',
     'media_artifact_smoke',
+    'media_runtime_trust_smoke',
+    'media_selection_smoke',
+    'media_tool_result_smoke',
     'media_vision_smoke',
+    'maya_vision_handoff_smoke',
+    'media_handoff_fixture',
     'policy_smoke',
     'proxy_smoke',
     'ui_midcheck_smoke'
 )
 if ($CredentialStoreSmoke) { $tests += 'hf_account_store_smoke' }
-$libraries = 'winhttp.lib advapi32.lib crypt32.lib ole32.lib oleaut32.lib shell32.lib ws2_32.lib bcrypt.lib wbemuuid.lib iphlpapi.lib comctl32.lib urlmon.lib'
+$libraries = 'winhttp.lib advapi32.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib shell32.lib ws2_32.lib bcrypt.lib wbemuuid.lib iphlpapi.lib comctl32.lib urlmon.lib'
 $commands = [Collections.Generic.List[string]]::new()
 $commands.Add('@echo off')
 $commands.Add('setlocal')
@@ -84,6 +92,8 @@ foreach ($test in $tests) {
         $commands.Add(('"{0}" "{1}" "{2}" "{3}"' -f $executable, $mediaDataRoot, $mediaExternalRoot, $mediaParentJunctionRoot))
     } elseif ($test -eq 'media_artifact_smoke') {
         $commands.Add(('"{0}" "{1}" "{2}" "{3}" "{4}"' -f $executable, $mediaDataRoot, $mediaExternalRoot, $mediaParentJunctionRoot, $mediaParentTargetRoot))
+    } elseif ($test -eq 'media_tool_result_smoke') {
+        $commands.Add(('"{0}" "{1}"' -f $executable, $mediaResultDataRoot))
     } else {
         $commands.Add(('"{0}"' -f $executable))
     }

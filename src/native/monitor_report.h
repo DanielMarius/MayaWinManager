@@ -735,6 +735,14 @@ inline std::wstring MonitorExpertFileReadLabel(const Json &metrics)
            engine["engine_kind"] == "qwen" ? L"model file" : L"SSD";
 }
 
+inline std::wstring MonitorRamExecutionLabel(const std::string &engineKind)
+{
+    if (engineKind == "glm" || engineKind == "ik2") return L"Stored in RAM · run on the GPU";
+    if (engineKind == "ds4" || engineKind == "mm3" || engineKind == "qwen" || engineKind == "hy4")
+        return L"Run on the CPU";
+    return L"From RAM";
+}
+
 inline Json MonitorTierNow(const Json &metrics)
 {
     if (!metrics.is_object()) return Json::object();
@@ -749,13 +757,15 @@ inline std::wstring MonitorExpertReport(const Json &metrics)
     const auto now = MonitorTierNow(metrics);
     if (!now.is_object() || now.empty())
         return L"ENGINE EXPERT COUNTERS\r\nNo engine STAT reading is available.\r\n";
-    const auto engine = metrics.value("engine", Json::object());
+    const auto engineValue = metrics.is_object() ? metrics.value("engine", Json::object()) : Json::object();
+    const auto engine = engineValue.is_object() ? engineValue : Json::object();
     const auto fileReadLabel = MonitorExpertFileReadLabel(metrics);
     const auto vram = now.value("vram_used", Json());
     const auto ram = now.value("ram_used", Json());
     const auto cpu = now.value("cpu_n", engine.value("cpu_experts", Json()));
     const auto all = engine.value("experts", Json());
-    const bool ds4 = engine.value("engine_kind", std::string()) == "ds4";
+    const auto engineKind = engine.value("engine_kind", std::string());
+    const bool ds4 = engineKind == "ds4";
     const bool known = vram.is_number() && (ds4 ? cpu.is_number() : all.is_number());
     const double total = !known ? 0.0 : ds4 ? vram.get<double>() + cpu.get<double>() : all.get<double>();
     const double disk = known ? std::max(0.0, total - vram.get<double>() - (ram.is_number() ? ram.get<double>() : 0.0)) : 0.0;
@@ -767,6 +777,7 @@ inline std::wstring MonitorExpertReport(const Json &metrics)
         out << std::fixed << std::setprecision(1) << 100.0 * hit.get<double>() << L"%";
     else
         out << L"—";
+    const char *ramCounter = engineKind == "hy4" ? "cpu" : "ram_fetch";
     out << L"   VRAM/RAM/SSD: " << MonitorMetric(now, "vram_used", 0) << L" / "
         << MonitorMetric(now, "ram_used", 0) << L" / ";
     if (known)
@@ -775,7 +786,10 @@ inline std::wstring MonitorExpertReport(const Json &metrics)
         out << L"—";
     out << L" experts\r\nVRAM/RAM/SSD cache: " << MonitorMetric(now, "vram_gb") << L" / "
         << MonitorMetric(now, "ram_gb") << L" / " << MonitorMetric(now, "disk_gb") << L" GB\r\n"
-        << L"From RAM: " << MonitorMetric(now, "ram_fetch", 2) << L" /tok   From " << fileReadLabel << L": "
+        << MonitorRamExecutionLabel(engineKind) << L": " << MonitorMetric(now, ramCounter, 2) << L" /tok";
+    if (engineKind == "ik2")
+        out << L"   Run on the CPU: " << MonitorMetric(now, "cpu", 2) << L" /tok";
+    out << L"   From " << fileReadLabel << L": "
         << MonitorMetric(now, "disk", 2) << L" /tok   Promoted: " << MonitorMetric(now, "promo", 2) << L" /tok";
     if (now.contains("disk_mb"))
         out << (fileReadLabel == L"model file" ? L"   Model-file reads: " : L"   SSD reads: ")

@@ -5,9 +5,12 @@ This document separates requirements for the native Manager, the Maya engine, an
 ## Maya Win-Manager
 
 - Windows 10 or 11, x64.
-- The Manager and Worker are native C++17 Win64 executables. They do not need Python, a browser runtime, or CUDA to open.
-- Building from source needs Visual Studio C++ Build Tools and a Windows SDK.
+- The Manager and Worker are native C++17 Win64 executables. They do not need Python, a browser runtime, or CUDA to open. The optional Agent browser needs Microsoft Edge WebView2 Evergreen Runtime.
+- Building from source needs Visual Studio C++ Build Tools, a Windows SDK and access to the pinned WebView2 SDK NuGet package. An offline build can use `MAYA_WEBVIEW2_NUPKG` with the expected SHA-256 hash.
 - The Manager must run at the same integrity level as Maya for normal lifecycle controls. The app itself stays non-elevated.
+- Maya Agent Chat is implemented in the native Win64 Manager and uses Maya's selected model through its local OpenAI-compatible API. It does not need a separate agent harness. Native web search, public HTTPS fetching, weather and skill reading are available under the configured approval policy. Search providers are external services and their availability and quotas may change.
+- Maya Agent imports portable `SKILL.md` folders and standard `mcpServers` configurations. Imported Skills and MCP servers start disabled; enabling external MCP servers allows their configured process or endpoint to run under the current user. stdio and Streamable HTTP transports are supported. Skills are untrusted instructions: the Manager reads only bounded text and never runs skill scripts or loads skill binaries. The native Agent implements its own tool loop and adapters; it does not install or embed the DeepSeek Harness, Hermes, or Drakula runtimes.
+- The optional built-in Agent browser uses WebView2 Evergreen Runtime. It opens a private signed-out profile, disables page JavaScript, and blocks downloads and pop-ups. Clicks and typing require approval. Vision screenshots need a vision-capable selected model. Additional browser and vision tools can be supplied through enabled MCP servers.
 
 ## Project Maya engine
 

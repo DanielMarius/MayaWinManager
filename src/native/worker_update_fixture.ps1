@@ -91,6 +91,7 @@ function New-WorkerFixtureRoot([string]$name, [int]$port) {
     if (Test-Path -LiteralPath $root) { throw "Fixture root already exists: $root" }
     New-Item -ItemType Directory -Path $root | Out-Null
     New-Item -ItemType Junction -Path (Join-Path $root '.venv') -Target $venv | Out-Null
+    [IO.File]::WriteAllText((Join-Path $root 'VERSION'), '1.1.56', [Text.UTF8Encoding]::new($false))
     $profile = Join-Path $root 'maya-ds4.json'
     $config = @{
         host = '127.0.0.1'
@@ -112,15 +113,15 @@ function New-WorkerFixtureRoot([string]$name, [int]$port) {
     [pscustomobject]@{ Root = $root; Profile = $profile }
 }
 
-function Start-MockServer([string]$mode) {
+function Start-MockServer([string]$mode, [string]$label = $mode) {
     $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
     $probe.Start()
     $port = [int]$probe.LocalEndpoint.Port
     $probe.Stop()
     if ($port -in @(8080, 8082)) { throw "Unexpected production Maya port selected: $port" }
-    $log = Join-Path $fixtureRoot ($mode + '-requests.jsonl')
-    $stdout = Join-Path $fixtureRoot ($mode + '-server.stdout.log')
-    $stderr = Join-Path $fixtureRoot ($mode + '-server.stderr.log')
+    $log = Join-Path $fixtureRoot ($label + '-requests.jsonl')
+    $stdout = Join-Path $fixtureRoot ($label + '-server.stdout.log')
+    $stderr = Join-Path $fixtureRoot ($label + '-server.stderr.log')
     foreach ($path in @($log, $stdout, $stderr)) {
         if (Test-Path -LiteralPath $path) { throw "Refusing to overwrite fixture output: $path" }
     }
@@ -186,72 +187,30 @@ $oldNoBytecode = $env:PYTHONDONTWRITEBYTECODE
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $servers = [System.Collections.Generic.List[object]]::new()
 try {
-    $readyServer = Start-MockServer 'ready'
-    $servers.Add($readyServer)
-    $readyFixture = New-WorkerFixtureRoot 'ready' $readyServer.Port
-    $check = Invoke-Worker 'update-check' $readyFixture
-    if ($check.ExitCode -ne 0 -or -not $check.Result.ready -or -not $check.Result.dependency_ok -or
-        $check.Result.update.latest.tag -ne 'v1.1.57') {
-        throw "Online update-check did not pass its isolated preflight: $($check.Stdout) $($check.Stderr)"
+    # Manager-managed updates resolve the GitHub release from the local checkout.
+    # An isolated checkout without an origin must fail before contacting GitHub or starting an update.
+    $gitExe = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $gateResults = @()
+    foreach ($mode in @('ready', 'null-model')) {
+        $gateServer = Start-MockServer $mode ('gate-' + $mode)
+        $servers.Add($gateServer)
+        $gateFixture = New-WorkerFixtureRoot ('gate-' + $mode) $gateServer.Port
+        $gitInit = Start-Process -FilePath $gitExe -ArgumentList @('init', '--quiet', '--template=', ('"' + $gateFixture.Root + '"')) `
+            -WindowStyle Hidden -PassThru -Wait
+        if ($gitInit.ExitCode -ne 0) { throw 'Could not initialize the isolated Git checkout.' }
+        $check = Invoke-Worker 'update-check' $gateFixture
+        $start = Invoke-Worker 'update-start' $gateFixture
+        $paths = @(Read-Requests $gateServer.Log | ForEach-Object { $_.method + ' ' + $_.path })
+        if ($check.ExitCode -eq 0 -or $start.ExitCode -eq 0 -or
+            $check.Result.status -notmatch 'Git' -or $start.Result.status -notmatch 'Git' -or
+            ($paths -join ',') -ne 'GET /health,GET /health' -or
+            (Test-Path -LiteralPath (Join-Path $gateFixture.Root 'update-backups'))) {
+            throw "Update gate did not fail closed ($mode): $($check.Stdout) $($start.Stdout) requests=$($paths -join ',')"
+        }
+        $gateResults += [pscustomobject]@{ mode = $mode; requests = $paths; check_exit = $check.ExitCode; start_exit = $start.ExitCode }
+        Stop-MockServer $gateServer
     }
-    $start = Invoke-Worker 'update-start' $readyFixture
-    if ($start.ExitCode -ne 0 -or $start.Result.update.state -ne 'accepted') {
-        throw "Online update-start did not return the mock acceptance: $($start.Stdout) $($start.Stderr)"
-    }
-    $readyRequests = Read-Requests $readyServer.Log
-    $expectedReady = @(
-        'GET /health', 'GET /api/update?force=1',
-        'GET /health', 'GET /api/update?force=1', 'POST /api/update {}'
-    )
-    $actualReady = @($readyRequests | ForEach-Object {
-        if ($_.method -eq 'POST') { $_.method + ' ' + $_.path + ' ' + $_.body }
-        else { $_.method + ' ' + $_.path }
-    })
-    if (($actualReady -join "`n") -ne ($expectedReady -join "`n")) {
-        throw "Ready update route sequence differed. Actual: $($actualReady -join ', ')"
-    }
-    Stop-MockServer $readyServer
-    Write-Output 'PASS Worker update-check and update-start: loopback preflight and one gated POST.'
-
-    $blockedServer = Start-MockServer 'blocked'
-    $servers.Add($blockedServer)
-    $blockedFixture = New-WorkerFixtureRoot 'blocked' $blockedServer.Port
-    $blocked = Invoke-Worker 'update-start' $blockedFixture
-    $blockedRequests = Read-Requests $blockedServer.Log
-    $expectedBlocked = @('GET /health', 'GET /api/update?force=1')
-    $actualBlocked = @($blockedRequests | ForEach-Object { $_.method + ' ' + $_.path })
-    if ($blocked.ExitCode -eq 0 -or
-        $blocked.Result.status -notlike '*Fixture preflight blocker*' -or
-        ($actualBlocked -join "`n") -ne ($expectedBlocked -join "`n")) {
-        throw "Blocked update-start did not fail closed before POST: $($blocked.Stdout) requests=$($actualBlocked -join ', ')"
-    }
-    Stop-MockServer $blockedServer
-    Write-Output 'PASS Worker blocked update-start: preflight failure sent no POST.'
-    $nullCanUpdateServer = Start-MockServer 'null-can-update'
-    $servers.Add($nullCanUpdateServer)
-    $nullCanUpdateFixture = New-WorkerFixtureRoot 'null-can-update' $nullCanUpdateServer.Port
-    $nullCanUpdate = Invoke-Worker 'update-start' $nullCanUpdateFixture
-    $nullCanUpdatePaths = @(Read-Requests $nullCanUpdateServer.Log | ForEach-Object { $_.method + ' ' + $_.path }) -join ','
-    if ($nullCanUpdate.ExitCode -eq 0 -or
-        [string]::IsNullOrWhiteSpace([string]$nullCanUpdate.Result.status) -or
-        $nullCanUpdatePaths -ne 'GET /health,GET /api/update?force=1') {
-        throw "Null can_update did not fail closed before POST: $($nullCanUpdate.Stdout) requests=$nullCanUpdatePaths"
-    }
-    Stop-MockServer $nullCanUpdateServer
-    Write-Output 'PASS Worker null can_update: blocked before POST.'
-
-    $nullErrorServer = Start-MockServer 'null-error'
-    $servers.Add($nullErrorServer)
-    $nullErrorFixture = New-WorkerFixtureRoot 'null-error' $nullErrorServer.Port
-    $nullError = Invoke-Worker 'update-check' $nullErrorFixture
-    $nullErrorPaths = @(Read-Requests $nullErrorServer.Log | ForEach-Object { $_.method + ' ' + $_.path }) -join ','
-    if ($nullError.ExitCode -eq 0 -or
-        $nullError.Result.status -ne "Maya rejected the update request." -or
-        $nullErrorPaths -ne 'GET /health,GET /api/update?force=1') {
-        throw "Null error message did not return the fallback error: $($nullError.Stdout) requests=$nullErrorPaths"
-    }
-    Stop-MockServer $nullErrorServer
-    Write-Output 'PASS Worker null error message: returned fallback without a JSON type exception.'
+    Write-Output 'PASS Worker update gates: online and offline check/start reject an unverified origin without changing the checkout.'
 
     $nullModelServer = Start-MockServer 'null-model'
     $servers.Add($nullModelServer)
@@ -420,14 +379,59 @@ try {
     }
     Write-Output 'PASS START-MAYA Python fallback: invalid newest interpreter skipped; Worker preflight and launcher use the valid fallback.'
 
+    $localRuntimeRoot = Join-Path $fixtureRoot 'start-maya-local-runtime'
+    $localRuntimeParent = Join-Path $localRuntimeRoot 'runtime'
+    $localRuntimePython = Join-Path $localRuntimeParent 'Python311'
+    $localRuntimePath = Join-Path $localRuntimeRoot 'path'
+    New-Item -ItemType Directory -Path $localRuntimeRoot,$localRuntimeParent,$localRuntimePath | Out-Null
+    New-Item -ItemType Junction -Path $localRuntimePython -Target (Join-Path $MayaRoot 'runtime\Python311') | Out-Null
+    Copy-Item -LiteralPath $where -Destination (Join-Path $localRuntimePath 'py.exe')
+    Copy-Item -LiteralPath $where -Destination (Join-Path $localRuntimePath 'python.exe')
+    $localRuntimeMaya = @(
+        'import sys'
+        'if "--check" in sys.argv:'
+        '    print("This PC can run Maya.")'
+        'else:'
+        '    print("Launcher fixture reached Maya entry point.")'
+    ) -join [Environment]::NewLine
+    [IO.File]::WriteAllText((Join-Path $localRuntimeRoot 'maya.py'), $localRuntimeMaya, [Text.UTF8Encoding]::new($false))
+    Copy-Item -LiteralPath (Join-Path $MayaRoot 'START-MAYA.bat') -Destination (Join-Path $localRuntimeRoot 'START-MAYA.bat')
+    $localRuntimeFixture = [pscustomobject]@{ Root = $localRuntimeRoot; Profile = (Join-Path $localRuntimeRoot 'maya-ds4.json') }
+    $oldLocalAppData = $env:LOCALAPPDATA
+    $oldPath = $env:PATH
+    try {
+        $env:LOCALAPPDATA = $launcherLocal
+        $env:PATH = $localRuntimePath + [IO.Path]::PathSeparator + (Join-Path $env:SystemRoot 'System32')
+        $localRuntimeCheck = Invoke-Worker 'update-check' $localRuntimeFixture $probeWorker
+        $expectedLocalPython = Join-Path $localRuntimePython 'python.exe'
+        if ($localRuntimeCheck.ExitCode -ne 0 -or -not $localRuntimeCheck.Result.ready -or
+            $localRuntimeCheck.Result.dependency_report -notmatch [regex]::Escape($expectedLocalPython)) {
+            throw "Worker did not prefer Maya's bundled runtime: $($localRuntimeCheck.Stdout) $($localRuntimeCheck.Stderr)"
+        }
+        Push-Location $localRuntimeRoot
+        try {
+            $localRuntimeOutput = & $env:ComSpec /d /c 'call START-MAYA.bat < NUL' 2>&1
+            $localRuntimeExit = $LASTEXITCODE
+        }
+        finally { Pop-Location }
+        $localVenvConfig = Get-Content -LiteralPath (Join-Path $localRuntimeRoot '.venv\pyvenv.cfg') -Raw
+        if ($localRuntimeExit -ne 0 -or $localVenvConfig -notmatch '(?i)runtime[\\/]Python311' -or
+            $localVenvConfig -match '(?i)C:\\DMS' -or
+            ($localRuntimeOutput -join "`n") -notmatch 'Launcher fixture reached Maya entry point\.') {
+            throw "START-MAYA did not build its venv from Maya's bundled runtime: $($localRuntimeOutput -join ' ')`n$localVenvConfig"
+        }
+    }
+    finally {
+        $env:LOCALAPPDATA = $oldLocalAppData
+        $env:PATH = $oldPath
+    }
+    Write-Output 'PASS Maya-local Python: Worker preflight and START-MAYA prefer runtime\Python311 over system and DMS paths.'
+
     $report = [pscustomobject]@{
         passed = $true
         scope = 'MayaManagerWorker update gates and START-MAYA fresh-install Python fallback'
         production_maya_contacted = $false
-        ready_requests = $actualReady
-        blocked_requests = $actualBlocked
-        accepted_version = $start.Result.update.version
-        blocked_exit_code = $blocked.ExitCode
+        update_gate_results = $gateResults
         fresh_install_ready = $true
         fresh_install_ready_exit_code = $freshReady.ExitCode
         fresh_ready_installer_launched = $false
@@ -444,6 +448,5 @@ try {
 }
 finally {
     foreach ($server in $servers) { Stop-MockServer $server }
-    if ($null -eq $oldNoBytecode) { Remove-Item Env:PYTHONDONTWRITEBYTECODE -ErrorAction SilentlyContinue }
-    else { $env:PYTHONDONTWRITEBYTECODE = $oldNoBytecode }
+    [Environment]::SetEnvironmentVariable('PYTHONDONTWRITEBYTECODE', $oldNoBytecode, 'Process')
 }

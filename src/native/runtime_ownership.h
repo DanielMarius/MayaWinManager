@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cwctype>
 #include <shellapi.h>
+#include <stdexcept>
+#include <string>
 
 struct Process {
     DWORD id{}, parent{};
@@ -10,6 +12,18 @@ struct Process {
     std::wstring exe, command;
     bool server{};
 };
+
+inline bool MayaRuntimeUnloadNeeded(const Json &health, const Json &status, const std::string &model)
+{
+    if (!health.is_object() || !health.contains("model") || !health["model"].is_string() ||
+        health["model"].get<std::string>() != model || !health.contains("unloaded") || !health["unloaded"].is_boolean() ||
+        !status.is_object() || !status.contains("busy") || !status["busy"].is_boolean() ||
+        !status.contains("queued") || !status["queued"].is_number_integer())
+        throw std::runtime_error("Maya's identity or request status could not be verified; nothing was stopped.");
+    if (status["busy"].get<bool>() || status["queued"].get<int64_t>() != 0)
+        throw std::runtime_error("Maya is busy or has queued work; nothing was stopped. Retry when idle.");
+    return !health["unloaded"].get<bool>();
+}
 
 inline bool MayaProcessRunsScript(const std::wstring &command, const std::filesystem::path &script,
                                  const std::filesystem::path *config = nullptr)
@@ -57,6 +71,22 @@ inline bool MayaRuntimeIsSupervisor(const std::filesystem::path &root, const std
     const auto venvPython = root / L".venv" / L"Scripts" / L"python.exe";
     return (SamePath(process.exe, python.wstring()) || SamePath(process.exe, venvPython.wstring())) &&
            MayaProcessRunsScript(process.command, root / L"maya.py", &config);
+}
+
+inline void MayaStopVerifiedProcess(HANDLE process, DWORD timeoutMs = 150000)
+{
+    const DWORD state = WaitForSingleObject(process, 0);
+    if (state == WAIT_OBJECT_0) return;
+    if (state != WAIT_TIMEOUT)
+        throw std::runtime_error("Windows could not inspect a verified Maya process.");
+    const BOOL requested = TerminateProcess(process, 0);
+    const DWORD error = requested ? ERROR_SUCCESS : GetLastError();
+    if (!requested && error != ERROR_ACCESS_DENIED)
+        throw std::runtime_error("Windows could not stop a verified Maya process (error " + std::to_string(error) + ").");
+    // A redirector or job can be terminating while its handle is still unsignaled.
+    // Wait for completion before attempting to terminate another member of the tree.
+    if (WaitForSingleObject(process, timeoutMs) == WAIT_OBJECT_0) return;
+    throw std::runtime_error("A verified Maya process did not stop (Windows error " + std::to_string(error) + ").");
 }
 
 inline bool MayaRuntimeProcessIdentityMatches(const Process &expected, bool observationValid,

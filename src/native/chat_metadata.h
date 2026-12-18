@@ -75,6 +75,9 @@ struct ChatMetadata
     bool hasAblate = false, ablate = false;
     std::string ablateFor;
     bool thinkingPicked = false;
+    std::string runtime = "maya";
+    std::string harnessSessionId;
+    Json harnessSettings = Json::object();
 };
 
 inline ChatMetadata ParseChatMetadata(const Json &value)
@@ -95,6 +98,16 @@ inline ChatMetadata ParseChatMetadata(const Json &value)
     out.ablateFor = value.value("ablateFor", std::string());
     out.thinkingPicked = value.contains("thinkingPicked") && value["thinkingPicked"].is_boolean() &&
                          value["thinkingPicked"].get<bool>();
+    const auto savedRuntime = value.value("runtime", std::string());
+    out.runtime = savedRuntime == "harness" || savedRuntime == "maya-agent" ? "maya-agent" : "maya";
+    if (value.contains("harness_session_id") && value["harness_session_id"].is_string())
+    {
+        const auto sessionId = value["harness_session_id"].get<std::string>();
+        if (!sessionId.empty() && sessionId.size() <= 512 && sessionId.find('\0') == std::string::npos)
+            out.harnessSessionId = sessionId;
+    }
+    if (value.contains("harness_settings") && value["harness_settings"].is_object())
+        out.harnessSettings = value["harness_settings"];
     return out;
 }
 
@@ -107,13 +120,19 @@ inline Json SerializeChatMetadata(const ChatMetadata &value)
              {"thinkingFor", value.thinkingFor},
              {"pinned", value.pinned},
              {"pendingJob", value.pendingJob},
-             {"titleManual", value.titleManual}};
+             {"titleManual", value.titleManual},
+             {"runtime", value.runtime == "harness" || value.runtime == "maya-agent" ? "maya-agent" : "maya"}};
     if (value.hasAblate)
     {
         out["ablate"] = value.ablate;
         out["ablateFor"] = value.ablateFor;
     }
     if (value.thinkingPicked) out["thinkingPicked"] = true;
+    if (!value.harnessSessionId.empty() && value.harnessSessionId.size() <= 512 &&
+        value.harnessSessionId.find('\0') == std::string::npos)
+        out["harness_session_id"] = value.harnessSessionId;
+    if (value.harnessSettings.is_object() && !value.harnessSettings.empty())
+        out["harness_settings"] = value.harnessSettings;
     return out;
 }
 

@@ -80,6 +80,25 @@ function Invoke-Native([string]$Exe, [string[]]$Arguments, [string]$WorkingDirec
     if ($LASTEXITCODE -ne 0) { throw ("Command failed with exit code {0}: {1}" -f $LASTEXITCODE, $Exe) }
 }
 
+$signingCertificate = Get-ChildItem Cert:\CurrentUser\My | Where-Object {
+    $eku = $_.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | Select-Object -First 1
+    $_.Subject -eq 'CN=Maya Win-Manager Local Publisher' -and $_.HasPrivateKey -and
+        $_.NotAfter -gt (Get-Date) -and $eku -and
+        @($eku.EnhancedKeyUsages | Where-Object Value -eq '1.3.6.1.5.5.7.3.3').Count -gt 0
+} | Sort-Object NotAfter -Descending | Select-Object -First 1
+if (!$signingCertificate) { throw 'A local Maya code-signing certificate with a private key is required for the media runtime.' }
+if (!(Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $signingCertificate.Thumbprint) -or
+    !(Get-ChildItem Cert:\CurrentUser\TrustedPublisher | Where-Object Thumbprint -eq $signingCertificate.Thumbprint)) {
+    throw 'The local Maya signing certificate must be trusted in CurrentUser Root and TrustedPublisher.'
+}
+$signTool = Get-Command signtool.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+if (!$signTool) {
+    $signTool = Get-ChildItem -LiteralPath (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits\10\bin') -Filter signtool.exe -File -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { $_.DirectoryName -match '\\x64$' } | Sort-Object FullName -Descending |
+        Select-Object -ExpandProperty FullName -First 1
+}
+if (!$signTool) { throw 'SignTool was not found. Install the Windows SDK code-signing tools.' }
+
 if ($ParallelBuilds -lt 1 -or $ParallelBuilds -gt 8) { throw 'ParallelBuilds must be between 1 and 8.' }
 if ($SourceRevision -notmatch '^[0-9a-f]{40}$') { throw 'The pinned upstream revision must be a full commit SHA.' }
 if (!(Test-Path -LiteralPath (Join-Path $mayaRoot 'maya.py') -PathType Leaf)) {
@@ -175,7 +194,9 @@ if ((Test-Path -LiteralPath $outputExe -PathType Leaf) -and
             (($manifest.cuda_architectures -join ';') -eq $cudaArchitectureKey) -and
             $manifest.frontend -eq $false -and
             $manifest.size_bytes -eq $outputInfo.Length -and
-            $manifest.sha256 -eq $outputHash) {
+            $manifest.sha256 -eq $outputHash -and
+            (Get-AuthenticodeSignature -LiteralPath $outputExe).Status -eq 'Valid' -and
+            (Get-AuthenticodeSignature -LiteralPath $outputExe).SignerCertificate.Thumbprint -eq $signingCertificate.Thumbprint) {
             Write-Output "REUSE | stable-diffusion.cpp $SourceRevision | verified x64 CUDA SM $cudaArchitectureLabel server | $($outputInfo.Length) bytes | $outputHash"
             exit 0
         }
@@ -242,10 +263,16 @@ if (Test-Path -LiteralPath $outputExe -PathType Leaf) {
     Write-Output "Verified previous media server backup: $backup"
 }
 
-$tempExe = Join-Path $outputRoot ('sd-server-' + [guid]::NewGuid().ToString('N') + '.tmp')
+$tempExe = Join-Path $outputRoot ('sd-server-' + [guid]::NewGuid().ToString('N') + '.exe')
 [IO.File]::Copy($built,$tempExe,$false)
 if ((Get-FileSha256 $built) -ne (Get-FileSha256 $tempExe)) {
     throw 'The newly built media server failed its copy verification.'
+}
+$sign = Start-Process -FilePath $signTool -ArgumentList @('sign','/fd','SHA256','/sha1',$signingCertificate.Thumbprint,('"' + $tempExe + '"')) -WindowStyle Hidden -PassThru -Wait
+$signature = Get-AuthenticodeSignature -LiteralPath $tempExe
+if ($sign.ExitCode -ne 0 -or $signature.Status -ne 'Valid' -or
+    $signature.SignerCertificate.Thumbprint -ne $signingCertificate.Thumbprint) {
+    throw 'The new media server did not receive the expected trusted local signature.'
 }
 if (Test-Path -LiteralPath $outputExe -PathType Leaf) { Move-VerifiedReplace $tempExe $outputExe }
 else { [IO.File]::Move($tempExe,$outputExe) }

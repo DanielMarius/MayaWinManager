@@ -392,8 +392,10 @@ inline uint64_t MayaAttachmentReadLimit(MayaAttachmentKind kind, const Json &hea
 inline std::pair<unsigned, unsigned> MayaInlineThumbnailSize(unsigned width, unsigned height) noexcept
 {
     if (!width || !height) return {0, 0};
-    const double scale = std::min(1.0, std::min(144.0 / width, 84.0 / height));
-    return {std::max(1u, (unsigned)(width * scale)), std::max(1u, (unsigned)(height * scale))};
+    if (width <= 232 && height <= 132) return {width, height};
+    if (uint64_t(width) * 132 >= uint64_t(height) * 232)
+        return {232, std::max(1u, static_cast<unsigned>(uint64_t(height) * 232 / width))};
+    return {std::max(1u, static_cast<unsigned>(uint64_t(width) * 132 / height)), 132};
 }
 
 inline std::string MayaAttachmentSizeError(MayaAttachmentKind kind, uint64_t bytes, const Json &health)

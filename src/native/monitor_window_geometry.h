@@ -12,6 +12,13 @@ struct NativeWindowSize
     int width{}, height{};
 };
 
+inline bool NativeWindowPlacementChanged(NativeWindowRect current, int left, int top,
+                                         int width, int height) noexcept
+{
+    return current.left != left || current.top != top ||
+           current.right - current.left != width || current.bottom - current.top != height;
+}
+
 inline NativeWindowRect NativeManagerResizeWorkArea(bool cursorTargetsWindow,
                                                      NativeWindowRect cursorMonitorWork,
                                                      NativeWindowRect windowMonitorWork) noexcept

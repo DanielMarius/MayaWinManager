@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$VcVars64Path = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat',
-    [string]$BuildRoot = ''
+    [string]$BuildRoot = '',
+    [switch]$DesktopFixture
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,18 +29,21 @@ $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss-fff') + '-' + [g
 $runRoot = Join-Path $buildRoot ('run-' + $stamp)
 if (Test-Path -LiteralPath $runRoot) { throw "Regression output already exists: $runRoot" }
 $objectRoot = Join-Path $runRoot 'obj'
-$tempRoot = Join-Path $runRoot 'temp'
+$tempRoot = Join-Path $buildsRoot ('native-test-temp-' + $stamp)
 $fixtureRoot = Join-Path $runRoot 'fixture'
-New-Item -ItemType Directory -Path $objectRoot, $tempRoot, $fixtureRoot -Force | Out-Null
+$workspaceFixtureRoot = Join-Path $runRoot 'workspace-fixture'
+New-Item -ItemType Directory -Path $objectRoot, $tempRoot, $fixtureRoot, $workspaceFixtureRoot -Force | Out-Null
 
 $profilePath = Join-Path $fixtureRoot 'maya-ds4.json'
 $profileJson = '{"host":"127.0.0.1","model_name":"fixture","port":8082,"api_key":""}'
 [IO.File]::WriteAllText($profilePath, $profileJson, [Text.UTF8Encoding]::new($false))
 
+$webviewSdk = Join-Path $runRoot 'webview2'
+& (Join-Path $PSScriptRoot 'webview2_sdk.ps1') -Destination $webviewSdk
 $commandPath = Join-Path $runRoot 'run-regressions.cmd'
 $stdout = Join-Path $runRoot 'stdout.log'
 $stderr = Join-Path $runRoot 'stderr.log'
-$libraries = 'winhttp.lib advapi32.lib crypt32.lib ole32.lib oleaut32.lib shell32.lib ws2_32.lib bcrypt.lib wbemuuid.lib iphlpapi.lib comctl32.lib urlmon.lib user32.lib gdi32.lib'
+$libraries = 'winhttp.lib advapi32.lib crypt32.lib ole32.lib oleaut32.lib shell32.lib ws2_32.lib bcrypt.lib wbemuuid.lib iphlpapi.lib comctl32.lib urlmon.lib shlwapi.lib user32.lib gdi32.lib'
 $command = @"
 @echo off
 setlocal
@@ -74,10 +78,64 @@ if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\chat_stream_tests.exe" "$fixtureRoot"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\harness_mux_protocol_tests.cpp /Fe"$objectRoot\harness_mux_protocol_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\harness_mux_protocol_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\harness_mux_events_tests.cpp /Fe"$objectRoot\harness_mux_events_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\harness_mux_events_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\harness_transport_tests.cpp /Fe"$objectRoot\harness_transport_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\harness_transport_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_mcp_stdio_tests.cpp /Fe"$objectRoot\maya_agent_mcp_stdio_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\maya_agent_mcp_stdio_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_catalog_tests.cpp /Fe"$objectRoot\maya_agent_catalog_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\maya_agent_catalog_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\agent_workspace_tests.cpp /Fe"$objectRoot\agent_workspace_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\agent_workspace_tests.exe" "$workspaceFixtureRoot"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_skills_tests.cpp /Fe"$objectRoot\maya_agent_skills_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\maya_agent_skills_tests.exe" "$fixtureRoot"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /I"$webviewSdk\include" /Fo"$objectRoot\\" src\native\maya_agent_web_tests.cpp /Fe"$objectRoot\maya_agent_web_tests.exe" /link "$webviewSdk\x64\WebView2LoaderStatic.lib" $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\maya_agent_web_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\monitor_window_geometry_tests.cpp /Fe"$objectRoot\monitor_window_geometry_tests.exe" /link user32.lib gdi32.lib
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\monitor_window_geometry_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\manager_root_discovery_tests.cpp /Fe"$objectRoot\manager_root_discovery_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\manager_root_discovery_tests.exe"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
 exit /b 0
@@ -93,4 +151,26 @@ if ((Test-Path -LiteralPath $stderr) -and (Get-Item -LiteralPath $stderr).Length
 if ($process.ExitCode -ne 0) {
     throw "Win-Manager native regression fixtures failed with exit code $($process.ExitCode). Output: $runRoot"
 }
-Write-Output "Win-Manager native regression fixtures passed (5). Output: $runRoot"
+if ($DesktopFixture) {
+    # UI Automation needs an interactive desktop. Run outside the hidden compiler shell.
+    $exe = Join-Path $objectRoot 'maya_agent_desktop_tests.exe'
+    $compile = Join-Path $runRoot 'compile-desktop-fixture.cmd'
+    $compileCommand = @"
+@echo off
+call "$VcVars64Path" >nul
+if errorlevel 1 exit /b 1
+cd /d "$repoRoot"
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_desktop_tests.cpp /Fe"$exe" /link $libraries
+exit /b %errorlevel%
+"@
+    [IO.File]::WriteAllText($compile, $compileCommand, [Text.Encoding]::ASCII)
+    $compiler = Start-Process $env:ComSpec -ArgumentList @('/d','/c',('"' + $compile + '"')) -WindowStyle Hidden -Wait -PassThru
+    if ($compiler.ExitCode -ne 0) { throw 'Desktop fixture compilation failed.' }
+    $fixture = Start-Process $exe -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput (Join-Path $runRoot 'desktop-out.log') -RedirectStandardError (Join-Path $runRoot 'desktop-err.log')
+    Get-Content -LiteralPath (Join-Path $runRoot 'desktop-out.log')
+    if ($fixture.ExitCode -ne 0) {
+        Get-Content -LiteralPath (Join-Path $runRoot 'desktop-err.log')
+        throw 'Desktop fixture failed. An interactive desktop is required.'
+    }
+}
+Write-Output "Win-Manager native regression fixtures passed (14). Output: $runRoot"

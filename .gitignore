@@ -1,3 +1,10 @@
+# Local backups and browser profiles must never be published.
+/backups/
+/agent-browser/
+# Retired standalone harness experiments are kept locally only.
+/tools/harness-runtime/
+/package-lock.json
+
 # Keep the previous live runtime local until its process exits.
 /native/
 /builds/*

@@ -45,10 +45,29 @@ int main() {
     WSADATA data{};
     if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return 2;
     try {
+        const auto allZero = [](const std::string& value) {
+            return std::all_of(value.begin(), value.end(), [](unsigned char c) { return c == 0; });
+        };
+        std::string transientHeader = "Authorization: Bearer synthetic";
+        {
+            maya_broker::HttpStringWiper wipe{transientHeader};
+        }
+        Require(allZero(transientHeader), "A temporary HTTP header string was not zeroed.");
+        maya_broker::HttpRequest secretRequest;
+        secretRequest.headers.emplace("authorization", "Bearer synthetic");
+        {
+            maya_broker::HttpAuthorizationWiper wipe{secretRequest};
+        }
+        Require(allZero(secretRequest.headers.at("authorization")),
+                "The request Authorization value was not zeroed.");
+
         maya_broker::HttpServer server;
         server.Start(L"127.0.0.1", 0, [](maya_broker::HttpRequest&& request) {
             maya_broker::HttpResponse response;
-            if (request.path == L"/stream") {
+            if (request.path == L"/auth-check") {
+                response.contentType = "text/plain";
+                response.body = request.headers.find("authorization") == request.headers.end() ? "missing" : "present";
+            } else if (request.path == L"/stream") {
                 response.contentType = "text/plain";
                 response.stream = [](maya_broker::HttpResponseWriter& writer) {
                     writer.Write("one", 3);
@@ -69,6 +88,12 @@ int main() {
         Contains(response, "GET|/echo?x=1|", "GET path/query were not preserved.");
 
         response = Request(port,
+            "GET /auth-check HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic\r\nConnection: close\r\n\r\n");
+        Contains(response, "present", "A single Authorization header was not parsed.");
+        Require(response.find("synthetic") == std::string::npos,
+                "The Authorization value was reflected in the HTTP response.");
+
+        response = Request(port,
             "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 3\r\n\r\nabc");
         Contains(response, "POST|/echo|abc", "Content-Length request body was not read.");
 
@@ -87,6 +112,12 @@ int main() {
         response = Request(port,
             "POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n");
         Contains(response, "400 Bad Request", "Duplicate Content-Length was not rejected.");
+
+        response = Request(port,
+            "GET /echo HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic\r\nauthorization: Bearer synthetic\r\n\r\n");
+        Contains(response, "400 Bad Request", "Duplicate Authorization headers were not rejected.");
+        Require(response.find("synthetic") == std::string::npos,
+                "A rejected Authorization value was reflected in the HTTP response.");
 
         response = Request(port, std::string("GET /") + static_cast<char>(0xff) + " HTTP/1.1\r\nHost: localhost\r\n\r\n");
         Contains(response, "400 Bad Request", "Invalid UTF-8 request target was not rejected cleanly.");

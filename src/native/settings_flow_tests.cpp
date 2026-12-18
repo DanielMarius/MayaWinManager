@@ -6,12 +6,14 @@
 #include "status_card.h"
 #include "support_link.h"
 #include "../config.h"
+#include "http.h"
 #include "../maya_bootstrap.h"
 #include "chat_metadata.h"
 #include "chat_reasoning_control.h"
 #include "chat_menu_policy.h"
 #include "chat_delete_policy.h"
 #include "manager_title.h"
+#include "../manager_release_policy.h"
 #include "chat_search_preview.h"
 #include "chat_message_ranges.h"
 #include "chat_preferences.h"
@@ -47,6 +49,7 @@
 #include "about_report.h"
 #include "keyboard_shortcuts.h"
 #include "startup_question.h"
+#include "startup_watch.h"
 #include "chat_scroll.h"
 #include "chat_markdown.h"
 #include "chat_code_actions.h"
@@ -64,6 +67,7 @@
 #include "update_watch.h"
 #include "update_endpoint.h"
 #include "github_repo.h"
+#include "secure_text.h"
 #include <algorithm>
 #include <cassert>
 #include <ctime>
@@ -162,6 +166,12 @@ template <class Fn> void MustThrow(Fn fn, const char *part)
 
 int main()
 {
+    std::wstring wideSecret = L"fixture-hf-token";
+    maya_native::SecureErase(wideSecret);
+    assert(std::all_of(wideSecret.begin(), wideSecret.end(), [](wchar_t c) { return c == L'\0'; }));
+    std::string narrowSecret = "fixture-hf-token";
+    maya_native::SecureErase(narrowSecret);
+    assert(std::all_of(narrowSecret.begin(), narrowSecret.end(), [](char c) { return c == '\0'; }));
     std::array<wchar_t, MAX_PATH> windowsDirectory{};
     const UINT windowsLength = GetWindowsDirectoryW(windowsDirectory.data(), static_cast<UINT>(windowsDirectory.size()));
     assert(windowsLength > 0 && windowsLength < windowsDirectory.size());
@@ -530,10 +540,90 @@ int main()
     assert(!NativeFolderDeleteCanRemove(1, 2));
     assert(!NativeComposerShowsTools(0));
     assert(NativeComposerShowsTools(1));
-    assert(NativeComposerHeight(1, false, 18, 900) == 42);
-    assert(NativeComposerHeight(2, true, 18, 900) == 58);
-    assert(NativeComposerHeight(6, false, 18, 900) == 128);
-    assert(NativeComposerHeight(6, true, 18, 100) == 42);
+    assert(NativeComposerHeight(1, false, 18, 900) == NativeComposerInputMinHeight);
+    assert(NativeComposerHeight(2, true, 18, 900) == 44);
+    assert(NativeComposerDraftFits(3, 18, NativeComposerHeight(3, true, 18, 900)));
+    assert(!NativeComposerDraftFits(30, 18, NativeComposerMaximumHeight(18, 900)));
+    assert(NativeComposerDraftFits(1, 24, NativeComposerMinimumHeight(24)));
+    assert(NativeComposerHeight(6, false, 18, 900) == 116);
+    assert(NativeComposerHeight(12, true, 24, 900) == 296);
+    assert(NativeComposerHeight(30, true, 24, 900) == NativeComposerMaximumHeight(24, 900));
+    assert(NativeComposerMinimumHeight(32) == 44);
+    assert(NativeComposerMinimumHeight(25) == 37);
+    assert(NativeComposerHeight(3, true, 25, 900) - NativeComposerHeight(2, true, 25, 900) == 25);
+    assert(NativeComposerHeight(6, false, 32, 900) ==
+           6 * 32 + NativeComposerExpandedRowVerticalPadding);
+    assert(NativeComposerHeight(6, true, 18, 100) == NativeComposerInputMinHeight);
+    assert(NativeComposerUsesInlineLayout(NativeComposerInputMinHeight, 560));
+    assert(!NativeComposerUsesInlineLayout(96, 560));
+    assert(NativeComposerUsesInlineLayout(NativeComposerInputMinHeight, 559));
+    assert(!NativeComposerUsesInlineLayout(NativeComposerInputMinHeight, 519));
+    assert(NativeComposerUsesInlineLayout(NativeComposerInputMinHeight, 520));
+    assert(NativeComposerUsesInlineLayout(NativeComposerInputMinHeight, 600));
+    const int largeFontComposerHeight = NativeComposerMinimumHeight(
+        NativeComposerLineHeightFromFontHeight(32));
+    assert(largeFontComposerHeight == 60 &&
+           NativeComposerUsesInlineLayout(largeFontComposerHeight, 600, false, largeFontComposerHeight) &&
+           !NativeComposerUsesInlineLayout(largeFontComposerHeight + 1, 600, false, largeFontComposerHeight) &&
+           NativeComposerInputTextWidth(768, false, false, NativeComposerReasoningButtonWidth,
+                                    largeFontComposerHeight) == 518);
+    const auto oneLinePanel = NativeComposerPanelFor(120, 768, 120, 700,
+        NativeComposerMinimumHeight(18), false, NativeComposerMinimumHeight(18));
+    const int nextRowHeight = NativeComposerHeight(2, true, 18, 700);
+    const auto nextRowPanel = NativeComposerPanelFor(120, 768, 120, 700, nextRowHeight, true,
+        NativeComposerMinimumHeight(18));
+    const auto maxComposerPanel = NativeComposerPanelFor(120, 768, 120, 700,
+        NativeComposerMaximumHeight(18, 700), true, NativeComposerMinimumHeight(18));
+    const int nextRowDamageTop = NativeComposerRelayoutDamageTop(120, oneLinePanel.top, nextRowPanel.top);
+    const int maximumDamageTop = NativeComposerRelayoutDamageTop(120, oneLinePanel.top, maxComposerPanel.top);
+    assert(nextRowDamageTop == nextRowPanel.top - NativeComposerAbovePanelDamageOffset &&
+           maximumDamageTop == maxComposerPanel.top - NativeComposerAbovePanelDamageOffset &&
+           nextRowDamageTop > maximumDamageTop);
+    assert(!NativeComposerUsesInlineLayout(96, 768, true));
+    const int tallComposerTop = NativeComposerDockTop(100, 500, 96, 768, true);
+    assert(tallComposerTop + 96 + NativeComposerRowsGap == NativeComposerToolbarTop(100, 500, true));
+    assert(!NativeResponsiveScaleAllowedForFixedOffsetPage(true));
+    assert(NativeResponsiveScaleAllowedForFixedOffsetPage(false));
+    const auto floatingComposer = NativeComposerBounds(100, 1000);
+    assert(floatingComposer.width == NativeComposerMaxWidth && floatingComposer.left == 216);
+    const auto responsiveComposer = NativeComposerBounds(100, 600);
+    assert(responsiveComposer.width == 568 && responsiveComposer.left == 116);
+    const auto videoWideComposer = NativeComposerBounds(338, 1323);
+    assert(videoWideComposer.left == 615 && videoWideComposer.width == NativeComposerMaxWidth &&
+           videoWideComposer.left + videoWideComposer.width == 1383);
+    assert(NativeComposerToolbarTop(100, 500) + NativeComposerToolbarHeight +
+           NativeComposerPanelBottomPadding + NativeComposerBottomInset == 600);
+    assert(NativeComposerDockTop(100, 500, NativeComposerInputMinHeight, 768) +
+           NativeComposerInputMinHeight + NativeComposerBottomInset +
+           NativeComposerPanelBottomPadding == 600);
+    assert(NativeComposerDockTop(100, 500, largeFontComposerHeight, 768, false,
+                                 largeFontComposerHeight) + largeFontComposerHeight +
+               NativeComposerBottomInset + NativeComposerPanelBottomPadding == 600);
+    assert(NativeComposerDockTop(100, 500, 64, 768) + 64 + NativeComposerRowsGap +
+           NativeComposerToolbarHeight + NativeComposerBottomInset +
+           NativeComposerPanelBottomPadding == 600);
+    assert(NativeComposerDockTop(100, 500, NativeComposerInputMinHeight, 519) +
+           NativeComposerInputMinHeight + NativeComposerDockInset == 600);
+    const auto floatingPanel = NativeComposerPanelFor(100, 768, 100, 500, NativeComposerInputMinHeight);
+    assert(floatingPanel.left == 116 && floatingPanel.right == 852);
+    assert(floatingPanel.top + NativeComposerPanelTopPadding ==
+           NativeComposerDockTop(100, 500, NativeComposerInputMinHeight, 728));
+    assert(floatingPanel.bottom == 586);
+    const auto shortFloatingPanel = NativeComposerPanelFor(100, 768, 100, 300, NativeComposerInputMinHeight);
+    assert(shortFloatingPanel.bottom == 386);
+    assert(shortFloatingPanel.top + NativeComposerPanelTopPadding ==
+           NativeComposerDockTop(100, 300, NativeComposerInputMinHeight, 728));
+    assert(NativeComposerBounds(100, 772).left == 116 && NativeComposerBounds(100, 772).width == 740);
+    assert(NativeComposerBounds(200, 1200).left == 416 && NativeComposerBounds(200, 1200).width == NativeComposerMaxWidth);
+    assert(NativeComposerBounds(10, 24).width == 0);
+    assert(NativeComposerReasoningButtonWidth == 128);
+    assert(NativeComposerInputMinHeight == 36);
+    assert(NativeComposerToolbarHeight == 36);
+    assert(NativeComposerButtonWidth == 36);
+    assert(NativeComposerSendButtonWidth == 36);
+    assert(NativeComposerPanelCornerDiameter == 56);
+    assert(NativeComposerDockInset == 65);
+    assert(NativeChatMetricsPollIntervalMs == 5000u);
     const auto wideChatColumn = NativeChatColumnFor(264, 1636, 220, 768);
     assert(wideChatColumn.left == 808 && wideChatColumn.width == 768);
     const auto narrowChatColumn = NativeChatColumnFor(24, 650, 220, 768);
@@ -613,6 +703,18 @@ int main()
     assert((NativeChatRecentOrder(restoredChatTimes) == std::vector<int>{3, 0, 1, 2}));
     assert(NativeManagerTitle(L"1.1.50", true, 272000) == L"Strata Engine | Maya 1.1.50 | Vision ON | 272K Context");
     assert(NativeManagerTitle(L"1.1.50", false, 0) == L"Strata Engine | Maya 1.1.50 | Vision OFF | Context unavailable");
+    assert(NativeManagerTitle(L"1.2.18", true, 262144, L"0.0.8", L"dev",
+                              L"Rev 0") ==
+           L"Strata Engine | Maya 1.2.18 | Win-Manager 0.0.8 Rev 0 | Vision ON | 262K Context");
+    assert(NativeManagerTitle(L"1", true, 1000, L"1.0.9", L"main", L"Rev 0") ==
+           L"Strata Engine | Maya 1 | Win-Manager 1.0.9 | Vision ON | 1K Context");
+    assert(MayaManagerReleaseMatchesChannel("v0.0.9", "dev", true));
+    assert(MayaManagerReleaseMatchesChannel("v0.1.10", "beta", true));
+    assert(MayaManagerReleaseMatchesChannel("v1.0.9", "main", false));
+    assert(!MayaManagerReleaseMatchesChannel("v0.0.9-dev", "dev", true));
+    assert(!MayaManagerReleaseMatchesChannel("v0.0.9", "beta", true));
+    assert(!MayaManagerReleaseMatchesChannel("v1.0.9", "main", true));
+    assert(!MayaManagerReleaseMatchesChannel("v0.00.9", "dev", true));
     assert((NativeChatRecentOrder({10, 30, 20, 30}) == std::vector<int>{1, 3, 2, 0}));
     assert((NativeChatRecentOrder({}) == std::vector<int>{}));
     const DWORD wrappedCodeStyle = MayaCodeViewerEditStyle(true);
@@ -656,17 +758,20 @@ int main()
     const std::vector<NativeMessageRange> answerRanges = {{30, 45, 2}, {50, 65, 5}};
     assert(NativeMessageAt(answerRanges, 30) == 2 && NativeMessageAt(answerRanges, 44) == 2);
     assert(NativeMessageAt(answerRanges, 45) == -1 && NativeMessageAt(answerRanges, 50) == 5);
-    assert(NativeStatusPollIntervalMs(false) == 2000u);
-    assert(NativeStatusPollIntervalMs(true) == 10000u);
+    assert(NativeMayaIsLoopbackHost(L"127.0.0.1") && NativeMayaIsLoopbackHost(L"LOCALHOST") &&
+           NativeMayaIsLoopbackHost(L"::1") && !NativeMayaIsLoopbackHost(L"192.168.1.1"));
+    assert(NativeStatusPollIntervalMs(false) == 10000u);
+    assert(NativeStatusPollIntervalMs(true) == 30000u);
     assert(NativeStatusUiNeedsRefresh(true, false, false));
     assert(NativeStatusUiNeedsRefresh(false, true, false));
     assert(NativeStatusUiNeedsRefresh(false, false, true));
     assert(!NativeStatusUiNeedsRefresh(false, false, false));
-    assert(NativeMetricsPollIntervalMs(false, true, false) == 1000u);
+    assert(NativeMetricsPollIntervalMs(false, true, false) == 2000u);
     assert(NativeMetricsPollIntervalMs(false, true, false, false) == 5000u);
     assert(NativeMetricsPollIntervalMs(false, false, false) == 10000u);
     assert(NativeMetricsPollIntervalMs(true, true, false) == 5000u);
-    assert(NativeMetricsPollIntervalMs(false, true, true) == 1000u);
+    assert(NativeMetricsPollIntervalMs(false, true, true) == 2000u);
+    assert(NativeMetricsPollIntervalMs(false, true, false, true, true) == 2000u);
     assert(NativeMetricsPollIntervalMs(true, false, true) == 30000u);
     assert(NativeModelListCanUseLocalProfiles(423));
     assert(!NativeModelListCanUseLocalProfiles(401));
@@ -693,6 +798,7 @@ int main()
     assert(!NativePollInvalidatesWindow(true));
     assert(NativePollInvalidatesWindow(false));
     assert(!NativePollInvalidatesWindow(false, true)); // routine refresh redraws only changed controls
+    assert(!NativePollInvalidatesWindow(false, false, true)); // Chat never needs a generic full-window repaint
     assert(NativeApiConnectionAfterFailure(NativeApiConnection::CONNECTING, 1, false) == NativeApiConnection::CONNECTING);
     assert(NativeApiConnectionAfterFailure(NativeApiConnection::CONNECTING, 3, false) == NativeApiConnection::UNREACHABLE);
     assert(NativeApiConnectionAfterFailure(NativeApiConnection::READY, 1, false) == NativeApiConnection::READY);
@@ -772,6 +878,7 @@ int main()
            ramContextWarning.find(L"leaves little free RAM") != std::wstring::npos);
     assert(NativeChatResumeShouldStop(404));
     assert(NativePendingChatResumeEligible(true, true, false));
+    assert(!NativePendingChatResumeEligible(true, true, false, true));
     assert(!NativePendingChatResumeEligible(false, true, false) &&
            !NativePendingChatResumeEligible(true, false, false) &&
            !NativePendingChatResumeEligible(true, true, true));
@@ -785,9 +892,10 @@ int main()
     assert(!NativeChatCancelReady(true, true, true));
     assert(NativeChatCancelReady(true, false, true));
     std::atomic_bool cancelRequested{true}, awaitingJobId{false};
-    assert(!NativeChatArmStream(cancelRequested, awaitingJobId) && !awaitingJobId.load());
+     std::mutex chatJobIdMutex;
+     assert(!NativeChatArmStream(chatJobIdMutex, cancelRequested, awaitingJobId) && !awaitingJobId.load());
     cancelRequested = false;
-    assert(NativeChatArmStream(cancelRequested, awaitingJobId) && awaitingJobId.load());
+     assert(NativeChatArmStream(chatJobIdMutex, cancelRequested, awaitingJobId) && awaitingJobId.load());
     awaitingJobId = false;
     assert(NativeChatCancellationProfile(true, L"request.json", L"selected.json") == L"request.json");
     assert(NativeChatCancellationProfile(false, L"", L"selected.json") == L"selected.json");
@@ -806,6 +914,12 @@ int main()
            L"No model loaded  ·  Unavailable  ·  Images off  ·  Switch model");
     assert(NativeChatStopped(false, true));
     assert(!NativeChatStopped(false, false));
+    assert(!NativeChatStopped(false, Json()));
+    assert(!NativeChatStopped(false, Json::array()));
+    assert(!NativeChatStopped(false, Json{{"stopped", nullptr}}));
+    assert(!NativeChatStopped(false, Json{{"stopped", "false"}}));
+    assert(NativeChatStopped(false, Json{{"stopped", true}}));
+    assert(NativeChatStopped(true, Json()));
     assert(NativeChatAnswerShouldPersist(false, false, false, 0, false, true, false));
     assert(NativeChatAnswerShouldPersist(false, false, false, 0, false, false, true));
     assert(NativeChatAnswerShouldPersist(true, false, false, 0, false, false, false));
@@ -878,6 +992,24 @@ int main()
     assert(MayaUpdateManagerFallbackForBlocker("this server was not started by ./setup.sh or START-MAYA.bat, which start it again after an update."));
     assert(!MayaUpdateManagerFallbackForBlocker("Maya has active requests; wait for its queue to become idle."));
     assert(!MayaUpdateManagerFallbackForBlocker("dependency check failed."));
+    const Json staleEngineRelease{{"current", "1.2.7"}, {"latest", {{"version", "1.2.9"}, {"tag", "v1.2.9"}}}, {"newer", true}};
+    const Json currentGithubRelease{{"current", "1.2.7"}, {"latest", {{"version", "1.2.10"}, {"tag", "v1.2.10"}}}, {"newer", true}};
+    assert(MayaUpdateCheckVerified(staleEngineRelease) && MayaUpdateCheckVerified(currentGithubRelease));
+    assert(MayaUpdateManagerReleaseCanReconcile(staleEngineRelease, currentGithubRelease));
+    auto mismatchedInstalledVersion = currentGithubRelease;
+    mismatchedInstalledVersion["current"] = "1.2.6";
+    assert(!MayaUpdateManagerReleaseCanReconcile(staleEngineRelease, mismatchedInstalledVersion));
+    assert(MayaUpdateOwnershipBlocker(true).find("Maya is responding, but Win-Manager cannot verify ownership") == 0);
+    assert(MayaUpdateOwnershipBlocker(false).find("Maya stopped after preflight") == 0);
+    assert(MayaUpdateStartConfirmed(Json{{"online", true}, {"update", {{"state", "accepted"}}}}));
+    assert(MayaUpdateStartConfirmed(Json{{"online", true}, {"update", {{"state", "updating"}}}}));
+    assert(!MayaUpdateStartConfirmed(Json{{"online", true}, {"status", "No update was started."}}));
+    assert(!MayaUpdateStartConfirmed(Json{{"online", true}, {"managed_complete", true}, {"update", {{"state", "updating"}}}}));
+    auto githubPreflight = Json{{"online", true}, {"ready", true}, {"dependency_ok", true}, {"managed_restart", true},
+        {"update", currentGithubRelease}};
+    githubPreflight["update"]["api_reported_tag"] = "v1.2.9";
+    assert(MayaUpdatePreflightText(githubPreflight).find(
+        "Maya's update API reported v1.2.9; Win-Manager rechecked Project Maya on GitHub and will use v1.2.10.") != std::string::npos);
     assert(MayaUpdateCanStart(updateCard));
     assert(MayaUpdateStatusText(updateCard) == "Update available; choose Install in About and updates.");
     assert(MayaUpdateSummaryText(updateCard).find("Maya v1.1.51 is available.") != std::string::npos);
@@ -885,8 +1017,10 @@ int main()
     assert(MayaUpdatePreflightText(updateCard).find("Engine and catalog updates.") != std::string::npos);
     const Json stoppedUpdateCard{{"ready", true}, {"dependency_ok", true}, {"online", false}, {"update", {
         {"current", "1.1.50"}, {"newer", true}, {"can_update", true}, {"latest", {{"version", "1.1.51"}, {"tag", "v1.1.51"}}}}}};
-    assert(MayaUpdatePreflightText(stoppedUpdateCard).find("keep Maya stopped if it was stopped") != std::string::npos);
-    assert(MayaUpdatePreflightText(stoppedUpdateCard).find("leave Maya stopped") != std::string::npos);
+    assert(MayaUpdatePreflightText(stoppedUpdateCard).find("Maya API offline") != std::string::npos);
+    auto managedStoppedUpdate = stoppedUpdateCard;
+    managedStoppedUpdate["managed_restart"] = true;
+    assert(MayaUpdatePreflightText(managedStoppedUpdate).find("start Maya and verify the model") != std::string::npos);
     auto archiveUpdateCard = stoppedUpdateCard;
     archiveUpdateCard["update"]["preserve_tracked_changes"] = true;
     archiveUpdateCard["update"]["preserve_source_files_in_place"] = true;
@@ -898,6 +1032,9 @@ int main()
     assert(!MayaUpdateCanStart(dependencyBlockedUpdate));
     assert(MayaUpdatePreflightText(dependencyBlockedUpdate).find("Preflight is blocked.") != std::string::npos &&
            MayaUpdatePreflightText(dependencyBlockedUpdate).find("CUDA runtime check failed.") != std::string::npos);
+    assert(MayaUpdateStringOr(Json{{"blocker", nullptr}}, "blocker", "fallback") == "fallback");
+    assert(MayaUpdateStringOr(Json{{"blocker", 123}}, "blocker", "fallback") == "fallback");
+    assert(MayaUpdateStringOr(Json{{"blocker", "reason"}}, "blocker", "fallback") == "reason");
     auto nullUpdateFields = updateCard;
     nullUpdateFields["online"] = nullptr;
     nullUpdateFields["ready"] = nullptr;
@@ -1018,11 +1155,26 @@ int main()
     auto malformedFresh = freshReady;
     malformedFresh["ready"] = "true";
     assert(!MayaFreshInstallCanStart(malformedFresh));
+    assert(!MayaHealthModelReady(Json()));
+    assert(!MayaHealthModelReady(Json{{"model", "test"}, {"status", "reloading"}}));
+    assert(!MayaHealthModelReady(Json{{"model", "test"}, {"status", "ok"}, {"unloaded", true}}));
+    assert(!MayaHealthModelReady(Json{{"model", "test"}, {"unloaded", nullptr}}));
+    assert(MayaHealthModelReady(Json{{"model", "test"}, {"status", "ok"}, {"unloaded", false}}));
+    assert(MayaStartupProgressText(false, 83) == L"Starting Maya · waiting for the model · 01:23 elapsed");
+    assert(MayaStartupProgressText(true, 5) == L"Restarting Maya · waiting for the model · 00:05 elapsed");
     assert(MayaUpdateWatchStep(true, "1.1.51", "1.1.51", false, "ready") == MayaUpdateWatchState::COMPLETE);
     assert(MayaUpdateWatchStep(false, "", "1.1.51", true, "") == MayaUpdateWatchState::WAITING);
     assert(MayaUpdateWatchStep(true, "1.1.50", "1.1.51", false, "updating") == MayaUpdateWatchState::WAITING);
     assert(MayaUpdateWatchStep(true, "1.1.50", "1.1.51", true, "ready") == MayaUpdateWatchState::FAILED);
     assert(MayaUpdateWatchStep(true, "1.1.50", "1.1.51", true, "updating") == MayaUpdateWatchState::WAITING);
+    assert(MayaUpdateProgressText(L"1.2.17", 83, true, true) ==
+           L"Maya v1.2.17 rebuilding · Win-Manager working... · 01:23");
+    assert(MayaUpdateProgressText(L"1.2.17", 1, true, false) ==
+           L"Waiting for Maya v1.2.17 API · Win-Manager active.. · 00:01");
+    assert(MayaUpdateProgressText(L"1.2.17", 4, false, false) ==
+           L"Win-Manager updating Maya v1.2.17.. · 00:04");
+    assert(MayaUpdateProgressText(L"1.2.17", 5, false, true) ==
+           L"Checking Maya v1.2.17 is back... · 00:05");
     assert(MayaUpdateBadgeVisible(true, false));
     assert(!MayaUpdateBadgeVisible(false, false) && !MayaUpdateBadgeVisible(true, true));
     assert(MayaUpdateCheckEligible(false, false, false, false));
@@ -1197,8 +1349,8 @@ int main()
     assert(!MayaAttachmentSizeError(MayaAttachmentKind::IMAGE, 20000001, attachmentHealth).empty());
     assert(MayaAttachmentSizeError(MayaAttachmentKind::VIDEO, 100ULL * 1024 * 1024, attachmentHealth).empty());
     assert(!MayaAttachmentSizeError(MayaAttachmentKind::VIDEO, 100ULL * 1024 * 1024 + 1, attachmentHealth).empty());
-    assert((MayaInlineThumbnailSize(320, 240) == std::pair<unsigned, unsigned>{112, 84}));
-    assert((MayaInlineThumbnailSize(400, 100) == std::pair<unsigned, unsigned>{144, 36}));
+    assert((MayaInlineThumbnailSize(320, 240) == std::pair<unsigned, unsigned>{176, 132}));
+    assert((MayaInlineThumbnailSize(400, 100) == std::pair<unsigned, unsigned>{232, 58}));
     assert((MayaInlineThumbnailSize(80, 80) == std::pair<unsigned, unsigned>{80, 80}));
     assert((MayaInlineThumbnailSize(0, 100) == std::pair<unsigned, unsigned>{0, 0}));
     assert(MayaAttachmentSizeError(MayaAttachmentKind::TEXT, 1000, attachmentHealth).empty());
@@ -1246,6 +1398,16 @@ int main()
     assert(!ChatScrollAtBottom(0, 99, 89, 10));
     assert(ChatScrollAtBottom(0, 0, 0, 0));
     assert(ChatScrollAtBottom(0, 99, 99, 0));
+    assert(ChatRenderShouldFollowBottom(true, true, false));
+    assert(ChatRenderShouldFollowBottom(false, false, false));
+    assert(ChatRenderShouldFollowBottom(false, true, true));
+    assert(ChatRenderShouldFollowBottom(false, true, false, true));
+    assert(!ChatRenderShouldFollowBottom(false, true, false, false));
+    assert(ChatShouldFollowLatestDuringStream(true, false, true));
+    assert(!ChatShouldFollowLatestDuringStream(true, false, false));
+    assert(ChatShouldFollowLatestDuringStream(true, true));
+    assert(ChatShouldFollowLatestDuringStream(false, true));
+    assert(!ChatShouldFollowLatestDuringStream(false, false));
     const auto mdSpans = ChatMarkdownSpans(L"# Heading\n**bold** and `code`\n> quote\n```cpp\nx = 1;\n```");
     assert(mdSpans.size() >= 6);
     assert(mdSpans[0].style == ChatMarkdownStyle::TEXT && mdSpans[0].headingStyle == ChatMarkdownStyle::HEADING &&
@@ -1680,6 +1842,12 @@ int main()
     assert(ChatMarkdownStreamCut(streamedMarkdown + L"\n```cpp\ncode\n\nmore", 0) == 0);
     assert(ChatMarkdownStreamCut(streamedMarkdown + L"\n\nnext", 6000) == 6000);
     assert(ChatUtf8PrefixCodeUnits(u8"A😀B", 5) == 3);
+    assert(ChatToolTextPosition(u8"A😀B", Json{{"at", 5}}, 0) == 3);
+    assert(ChatToolTextPosition(u8"A😀B", Json{{"at", 3}}, 0) == 1);
+    assert(ChatToolTextPosition(u8"A😀B", Json{{"at", 1}}, 3) == 3);
+    assert(ChatToolTextPosition(u8"A😀B", Json{{"at", 999}}, 0) == 4);
+    assert(ChatToolTextPosition("abc", Json{{"at", nullptr}}, 0) == 0);
+    assert(ChatToolTextPosition("abc", Json{{"at", -1}}, 0) == 0);
     assert(MayaCodeExtension(L"python", L"print(1)") == L"py");
     assert(MayaCodeExtension(L" python 3.11", L"print(1)") == L"py");
     assert(MayaCodeExtension(L"\uFEFFpython\u00A0version", L"print(1)") == L"py");
@@ -1991,9 +2159,13 @@ int main()
     assert(sharedGreedy.size() == 2 && sharedGreedy["temperature"] == 0.0 && !sharedGreedy.contains("top_p"));
     MustThrow([] { ValidateChatSampling(Json{{"family", "deepseek"}, {"reasoning_effort", "max"},
         {"temperature", 3.0}, {"top_p", 0.95}, {"top_k", 20}, {"min_p", 0.0}}); }, "temperature");
-    assert(ThoughtSummaryLabel(2.36) == L"Thought for 2.4 s");
+    assert(ThoughtSummaryLabel(2.36) == L"Thoughts · 2.4 s");
     assert(ThoughtSummaryLabel(0.0) == L"Thoughts");
     assert(ThoughtSummaryLabel(std::numeric_limits<double>::quiet_NaN()) == L"Thoughts");
+    assert(ThoughtHeadingLabel(2.36, false) == L"Thoughts · 2.4 s");
+    assert(ThoughtHeadingLabel(0, true) == L"Thinking · live");
+    assert(ThoughtDisclosureLabel(2.36, false, false).find(L"Show thoughts") != std::wstring::npos);
+    assert(ThoughtDisclosureLabel(2.36, false, true) == L"▾  Hide thoughts");
     assert(NativeThoughtIsStreaming(true, true, 3, 3, false)); // remains live through tool calls and tool limits
     assert(!NativeThoughtIsStreaming(true, true, 3, 3, true));
     assert(!NativeThoughtIsStreaming(false, true, 3, 3, false));
@@ -2048,11 +2220,18 @@ int main()
     assert(NativeBrokerModeSwitchWaitsForMetrics(true, false));
     assert(NativeBrokerModeSwitchWaitsForMetrics(false, true));
     assert(!NativeBrokerModeSwitchWaitsForMetrics(false, false));
+    assert(NativeBrokerStatusPollResponseIsUsable(true, true, true));
+    assert(!NativeBrokerStatusPollResponseIsUsable(false, true, true));
+    assert(!NativeBrokerStatusPollResponseIsUsable(true, true, false));
     const auto underHeader = NativePageClipChildRegion(116, 236, NativePageHeaderBottom, 500);
     assert(underHeader.visible && underHeader.top == 20 && underHeader.bottom == 120);
     assert(!NativePageClipChildRegion(40, NativePageHeaderBottom, NativePageHeaderBottom, 500).visible);
     assert(NativePageScrolledY(160, 80, true) == 160); // fixed header chrome never scrolls
     assert(NativePageScrolledY(160, 80, false) == 80);
+    // Gallery paint clips in logical coordinates after the page scroll is applied.
+    const auto galleryClip = NativePageClipChild(300, 600, NativePageHeaderBottom + 200, 500 + 200);
+    assert(galleryClip.visible && galleryClip.top == 336 && galleryClip.bottom == 600);
+    assert(!NativePageClipChild(150, 300, NativePageHeaderBottom + 200, 500 + 200).visible);
     long thoughtLinkStart = 18, thoughtLinkEnd = 32;
     ShiftThoughtRangeAfterInsert(thoughtLinkStart, thoughtLinkEnd, 18, 4);
     assert(thoughtLinkStart == 22 && thoughtLinkEnd == 36);
@@ -2147,6 +2326,13 @@ int main()
     assert(CatalogListRowModelIndices(Json::object()).empty());
     const Json pullableSetup{{"id", "glm-maya-xs"}, {"installed", false}};
     assert(CatalogCanStartPull(pullableSetup, false, false, false));
+    const RECT catalogCard{100, 200, 500, 300};
+    const RECT catalogAction = CatalogDownloadActionRect(catalogCard);
+    assert(catalogAction.left == 372 && catalogAction.top == 207 &&
+           catalogAction.right == 488 && catalogAction.bottom == 235);
+    assert(CatalogDownloadActionHit(catalogCard, POINT{400, 220}));
+    assert(!CatalogDownloadActionHit(catalogCard, POINT{360, 220}));
+    assert(!CatalogDownloadActionHit(catalogCard, POINT{400, 240}));
     assert(!CatalogCanStartPull(pullableSetup, true, false, false));
     assert(!CatalogCanStartPull(pullableSetup, false, true, false));
     assert(!CatalogCanStartPull(pullableSetup, false, false, true));
@@ -2163,7 +2349,7 @@ int main()
     assert(catalogErrorStatus == "Model catalog unavailable: HTTP 503");
     assert(CatalogStatusIsUnavailable(catalogErrorStatus));
     assert(!CatalogStatusIsUnavailable("Model catalog loaded."));
-    assert(CatalogSizeLabel(Json{{"size_gb", 96.5}}) == "about 97 GB");
+    assert(CatalogSizeLabel(Json{{"size_gb", 96.5}}) == "about 96.5 GB");
     assert(std::wstring(NativeModelSetupCommand(1)) == L"START-MAYA.bat --setup");
     assert(std::wstring(NativeModelSetupCommand(2)) == L"./maya.sh --setup");
     assert(NativeModelSetupCommand(0) == nullptr);
@@ -2171,21 +2357,46 @@ int main()
     std::ostringstream localizedCatalogSize;
     try { localizedCatalogSize.imbue(std::locale("")); }
     catch (...) {}
-    localizedCatalogSize << std::fixed << std::setprecision(0) << std::round(1234.5);
+    localizedCatalogSize << std::fixed << std::setprecision(1) << 1234.5;
     assert(CatalogSizeLabel(Json{{"size_gb", 1234.5}}) == "about " + localizedCatalogSize.str() + " GB");
-    assert(CatalogSizeLabel(Json{{"size_gb", 0}}) == "size shown when it starts");
-    assert(CatalogSizeLabel(Json{{"size_gb", nullptr}}) == "size shown when it starts");
+    assert(CatalogSizeLabel(Json{{"size_gb", 0}}) == "size not supplied by Maya catalog");
+    assert(CatalogSizeLabel(Json{{"size_gb", nullptr}}) == "size not supplied by Maya catalog");
     const Json qwenCatalogOffer{{"id", "qwen-ud-iq2_xs"}, {"family", "qwen"},
                                 {"name", "Qwen-3.8-Flash-Next · unsloth UD-IQ2_XS"}, {"group", "other"},
                                 {"by", "unsloth"}, {"note", ""}, {"installed", false}, {"size_gb", 80.9}};
-    assert(CatalogDetailsLabel(qwenCatalogOffer) == "by unsloth · about 81 GB");
+    assert(CatalogDetailsLabel(qwenCatalogOffer) == "by unsloth · about 80.9 GB");
+    assert(CatalogCardMetadataLabel(qwenCatalogOffer) == "qwen · about 80.9 GB · by unsloth");
+    assert(CatalogCardFamilyQuantLabel(qwenCatalogOffer) == "qwen · quant not supplied by Maya catalog");
+    assert(CatalogCardProviderLabel(qwenCatalogOffer) == "by unsloth");
+    assert(CatalogCardDescriptionLabel(qwenCatalogOffer).empty());
+    assert(CatalogCardSourceLabel(qwenCatalogOffer) == "Maya catalog · qwen-ud-iq2_xs");
     assert(CatalogCanStartPull(qwenCatalogOffer, false, false, false));
+    assert(NativeCatalogModelCardHeight >= 130);
+    assert(NativeCatalogListHeight(0) == NativeCatalogModelCardHeight);
+    assert(NativeCatalogListHeight(2) == NativeCatalogModelCardHeight * 2);
+    assert(NativeCatalogListHeight(std::numeric_limits<int>::max()) == std::numeric_limits<int>::max());
+    const Json notedCatalogOffer{{"id", "noted-model"}, {"family", "qwen4moe"}, {"size_gb", 30.2},
+                                 {"by", "peasantsmith"}, {"recommended", true}, {"top", true},
+                                 {"note", "MTP and n-gram table included; text only."}};
+    assert(CatalogCardMetadataLabel(notedCatalogOffer) ==
+           "qwen4moe · about 30.2 GB · by peasantsmith · Maya recommended");
+    assert(CatalogCardFamilyQuantLabel(notedCatalogOffer) ==
+           "qwen4moe · quant not supplied by Maya catalog");
+    assert(CatalogCardProviderLabel(notedCatalogOffer) == "by peasantsmith · Maya recommended");
+    assert(CatalogCardDescriptionLabel(notedCatalogOffer) == "MTP and n-gram table included; text only.");
     const Json gatedCatalogOffer{{"id", "deepseek-abliterated-128g"}, {"group", "other"},
                                  {"by", "orcarouter"},
                                  {"note", "gated repo: needs your Hugging Face token (HF_TOKEN or `hf auth login`)"},
                                  {"installed", false}, {"size_gb", 275.3}};
     assert(CatalogDetailsLabel(gatedCatalogOffer) ==
-           "by orcarouter · about 275 GB · gated repo: needs your Hugging Face token (HF_TOKEN or `hf auth login`)");
+           "by orcarouter · about 275.3 GB · gated repo: needs your Hugging Face token (HF_TOKEN or `hf auth login`)");
+    assert(CatalogCardMetadataLabel(gatedCatalogOffer) == "about 275.3 GB · by orcarouter");
+    assert(CatalogCardFamilyQuantLabel(gatedCatalogOffer) ==
+           "family and quant not supplied by Maya catalog");
+    assert(CatalogCardProviderLabel(gatedCatalogOffer) == "by orcarouter");
+    assert(CatalogCardDescriptionLabel(gatedCatalogOffer).find("gated repo") == 0);
+    assert(CatalogDetailsLabel(Json{{"id", "public-model"}, {"group", "core"}, {"by", "maya"}, {"size_gb", 22.0}}) ==
+           "by maya · about 22 GB");
     assert(!CatalogCanDownload(Json{{"installed", false}}));
     assert(!CatalogCanDownload(Json{{"id", nullptr}, {"installed", false}}));
     assert(std::wstring(NativeModelLoadButtonText(false, true, false)) == L"Loading…");
@@ -2621,7 +2832,25 @@ int main()
     assert(chatMeta.title == "Named chat" && chatMeta.system == "Be concise" && chatMeta.folder == "folder-1" &&
            chatMeta.thinking == "max" && chatMeta.thinkingFor == "deepseek-v4.1-flash" && chatMeta.pinned &&
            chatMeta.pendingJob == "job-123" && chatMeta.titleManual);
-    assert(!ParseChatMetadata(Json{{"title", "legacy"}}).titleManual);
+    const auto legacyChatMeta = ParseChatMetadata(Json{{"title", "legacy"}});
+    assert(!legacyChatMeta.titleManual && legacyChatMeta.runtime == "maya" && legacyChatMeta.harnessSessionId.empty());
+    assert(legacyChatMeta.harnessSettings.empty());
+    const auto defaultHarnessSettings = NormalizeHarnessChatSettings();
+    assert(defaultHarnessSettings.value("runtime", std::string()) == "maya-agent");
+    assert(NormalizeHarnessChatSettings(Json{{"runtime", "maya"}}).value("runtime", std::string()) == "maya");
+    ChatMetadata harnessChatMeta;
+    harnessChatMeta.runtime = "harness";
+    harnessChatMeta.harnessSessionId = "session-abc-123";
+    harnessChatMeta.harnessSettings = defaultHarnessSettings;
+    const auto harnessChatRoundTrip = ParseChatMetadata(SerializeChatMetadata(harnessChatMeta));
+    assert(harnessChatRoundTrip.runtime == "maya-agent" &&
+           harnessChatRoundTrip.harnessSessionId == "session-abc-123" &&
+           harnessChatRoundTrip.harnessSettings == defaultHarnessSettings);
+    assert(ParseChatMetadata(Json{{"runtime", "harness"}}).runtime == "maya-agent");
+    const std::string embeddedNullSession("bad\0id", 6);
+    const auto invalidChatRuntime = ParseChatMetadata(
+        Json{{"runtime", "unknown"}, {"harness_session_id", embeddedNullSession}});
+    assert(invalidChatRuntime.runtime == "maya" && invalidChatRuntime.harnessSessionId.empty());
     ChatMetadata ablationMeta;
     ablationMeta.hasAblate = true;
     ablationMeta.ablate = true;
@@ -2879,7 +3108,8 @@ int main()
     assert(pcieReportAt != std::wstring::npos &&
            highPcieReport.find(L"1.5 GB/s", pcieReportAt) != std::wstring::npos);
     assert(monitorDetail.find(L"ENGINE EXPERT COUNTERS (ds4") != std::wstring::npos);
-    assert(monitorDetail.find(L"From RAM: 1.25 /tok") != std::wstring::npos);
+    assert(MonitorRamExecutionLabel("ds4") == L"Run on the CPU" &&
+           monitorDetail.find(L"Run on the CPU: 1.25 /tok") != std::wstring::npos);
     assert(monitorDetail.find(L"From SSD:") != std::wstring::npos);
     assert(monitorDetail.find(L"75% from RAM cache (80 of 100 rows held; 100 lookups, 75 RAM hits, 25 SSD reads)") != std::wstring::npos);
     assert(monitorDetail.find(L"GPU 0 · RTX fixture · 6.0 GB used / 8.0 GB total · current reading") != std::wstring::npos);
@@ -2891,12 +3121,31 @@ int main()
                               {"disk_gb", 2.0}, {"ram_fetch", 1.0}, {"disk", 3.5}, {"disk_mb", 1.25}}}}}};
     const auto qwenExpertReport = MonitorExpertReport(qwenTierMetrics);
     assert(MonitorExpertFileReadLabel(qwenTierMetrics) == L"model file" &&
+           MonitorRamExecutionLabel("qwen") == L"Run on the CPU" &&
            qwenExpertReport.find(L"From model file: 3.50 /tok") != std::wstring::npos &&
            qwenExpertReport.find(L"Model-file reads: 1.25 MB/tok") != std::wstring::npos &&
            qwenExpertReport.find(L"more RAM, a smaller model or a shorter context") != std::wstring::npos);
     auto qwenNoSsdExperts = qwenTierMetrics;
     qwenNoSsdExperts["engine"]["experts"] = 9;
     assert(MonitorExpertReport(qwenNoSsdExperts).find(L"more RAM, a smaller model") == std::wstring::npos);
+    const Json glmRamTierMetrics{{"engine", {{"engine_kind", "glm"}, {"experts", 10}}},
+        {"tiers", {{"now", {{"vram_used", 5}, {"ram_used", 4}, {"vram_gb", 8.0}, {"ram_gb", 16.0},
+                                {"disk_gb", 0.0}, {"ram_fetch", 1.25}, {"disk", 0.0}, {"promo", 0.0}}}}}};
+    const Json hy4TierMetrics{{"engine", {{"engine_kind", "hy4"}, {"experts", 10}}},
+        {"tiers", {{"now", {{"vram_used", 5}, {"ram_used", 4}, {"vram_gb", 8.0}, {"ram_gb", 16.0},
+                                {"disk_gb", 0.0}, {"cpu", 1.25}, {"disk", 0.0}, {"promo", 0.0}}}}}};
+    const Json ik2TierMetrics{{"engine", {{"engine_kind", "ik2"}, {"experts", 10}}},
+        {"tiers", {{"now", {{"vram_used", 5}, {"ram_used", 4}, {"vram_gb", 8.0}, {"ram_gb", 16.0},
+                                {"disk_gb", 0.0}, {"ram_fetch", 1.25}, {"cpu", 0.5}, {"disk", 0.0}, {"promo", 0.0}}}}}};
+    assert(MonitorRamExecutionLabel("glm") == L"Stored in RAM · run on the GPU" &&
+           MonitorExpertReport(glmRamTierMetrics).find(L"Stored in RAM · run on the GPU: 1.25 /tok") != std::wstring::npos);
+    assert(MonitorRamExecutionLabel("hy4") == L"Run on the CPU" &&
+           MonitorExpertReport(hy4TierMetrics).find(L"Run on the CPU: 1.25 /tok") != std::wstring::npos);
+    const auto ik2ExpertReport = MonitorExpertReport(ik2TierMetrics);
+    assert(MonitorRamExecutionLabel("ik2") == L"Stored in RAM · run on the GPU" &&
+           ik2ExpertReport.find(L"Stored in RAM · run on the GPU: 1.25 /tok") != std::wstring::npos &&
+           ik2ExpertReport.find(L"Run on the CPU: 0.50 /tok") != std::wstring::npos);
+    assert(MonitorRamExecutionLabel("ling") == L"From RAM");
     const Json gpuDetails{{"engine", {{"engine_kind", "ds4"}, {"max_context", 272000}, {"kv_resident", 131072}}},
         {"gpu_map", Json::array({Json{{"index", 0}, {"total", 16ULL * 1024 * 1024 * 1024},
             {"free", 1ULL * 1024 * 1024 * 1024}, {"layers", Json::array({0, 45})}, {"ctx", 272000},
@@ -3097,6 +3346,9 @@ int main()
            MonitorReportRefreshDue(10001, 10000, true) &&
            !MonitorReportRefreshDue(9999, 10000, false));
     assert(MonitorExpertReport(Json{{"tiers", nullptr}}).find(L"No engine STAT reading") != std::wstring::npos);
+    const Json nullEngineMetrics{{"engine", nullptr},
+        {"tiers", {{"now", {{"vram_used", 5}, {"ram_used", 4}, {"ram_fetch", 1.0}, {"disk", 0.0}}}}}};
+    assert(MonitorExpertReport(nullEngineMetrics).find(L"From RAM: 1.00 /tok") != std::wstring::npos);
     assert(MonitorStatsColumns(640, false) == 4 && MonitorStatsColumns(488, false) == 3 &&
            MonitorStatsColumns(336, false) == 2 && MonitorStatsColumns(0, false) == 2 &&
            MonitorStatsColumns(220, true) == 3);

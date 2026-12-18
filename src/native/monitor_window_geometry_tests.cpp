@@ -5,6 +5,12 @@
 
 int main()
 {
+    assert(!NativeWindowPlacementChanged({20, 30, 220, 130}, 20, 30, 200, 100));
+    assert(NativeWindowPlacementChanged({20, 30, 220, 130}, 21, 30, 200, 100));
+    assert(NativeWindowPlacementChanged({20, 30, 220, 130}, 20, 31, 200, 100));
+    assert(NativeWindowPlacementChanged({20, 30, 220, 130}, 20, 30, 199, 100));
+    assert(NativeWindowPlacementChanged({20, 30, 220, 130}, 20, 30, 200, 99));
+
     const auto primaryMaximum = NativeMonitorMaximumTrackSize({0, 0, 1920, 1040});
     assert(primaryMaximum.width == 1920 && primaryMaximum.height == 1040);
     const NativeWindowRect monitorTwoForResize{1920, 0, 3200, 720};
@@ -90,6 +96,9 @@ int main()
            132 + 5 * compactSettingsMenu.itemStep + compactSettingsMenu.itemHeight <= compactSettingsMenu.modelCardTop - 8);
     assert(NativeSidebarNavIndexAt(4, false) == 9 && NativeSidebarNavIndexAt(5, false) == 7 &&
            NativeSidebarNavIndexAt(6, false) == -1);
+    assert(NativeSidebarMenuVisibilityChanged(false, true) &&
+           NativeSidebarMenuVisibilityChanged(true, false) &&
+           !NativeSidebarMenuVisibilityChanged(true, true));
     assert(NativeSidebarNavIndexAt(7, true) == 8 && NativeSidebarNavIndexAt(8, true) == 9 &&
            NativeSidebarNavIndexAt(9, true) == 7);
     assert(NativeSidebarNavIndexIsSettingsChild(4) && NativeSidebarNavIndexIsSettingsChild(8) &&

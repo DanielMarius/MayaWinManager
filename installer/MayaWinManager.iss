@@ -29,7 +29,9 @@ UninstallDisplayIcon={app}\MayaWinManager\MayaNative.exe
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=admin
-CloseApplications=no
+CloseApplications=yes
+CloseApplicationsFilter=MayaNative.exe,MayaManagerWorker.exe
+RestartApplications=no
 OutputDir={#OutputDir}
 OutputBaseFilename=MayaWinManager-{#AppVersion}-Setup-x64-unsigned
 SetupIconFile={#ManagerBuildDir}\Maya.ico
@@ -49,6 +51,8 @@ Source: "{#ManagerBuildDir}\MayaNative.exe"; DestDir: "{app}\MayaWinManager"; Fl
 Source: "{#ManagerBuildDir}\MayaManagerWorker.exe"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 Source: "{#BrokerBuildDir}\MayaBroker.exe"; DestDir: "{app}\MayaWinManager\builds\Broker"; Flags: ignoreversion
 Source: "{#RepoRoot}\VERSION"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
+Source: "{#RepoRoot}\CHANNEL"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
+Source: "{#RepoRoot}\REVISION"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 Source: "{#RepoRoot}\LICENSE"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 Source: "{#RepoRoot}\README.md"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 #if FileExists(RepoRoot + "\CHANGELOG.md")
@@ -59,6 +63,7 @@ Source: "{#RepoRoot}\REQUIREMENTS.md"; DestDir: "{app}\MayaWinManager"; Flags: i
 #endif
 Source: "{#RepoRoot}\build.ps1"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 Source: "{#RepoRoot}\src\*"; DestDir: "{app}\MayaWinManager\src"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#RepoRoot}\skills\*"; DestDir: "{app}\MayaWinManager\skills"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#RepoRoot}\Broker\build.ps1"; DestDir: "{app}\MayaWinManager\Broker"; Flags: ignoreversion
 Source: "{#RepoRoot}\Broker\build-media.ps1"; DestDir: "{app}\MayaWinManager\Broker"; Flags: ignoreversion
 Source: "{#RepoRoot}\Broker\src\*"; DestDir: "{app}\MayaWinManager\Broker\src"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -68,6 +73,7 @@ Name: "{group}\Maya Win-Manager"; Filename: "{app}\MayaWinManager\MayaNative.exe
 
 [Run]
 Filename: "{app}\MayaWinManager\MayaNative.exe"; Description: "Launch Maya Win-Manager"; WorkingDir: "{app}\MayaWinManager"; Flags: postinstall nowait skipifsilent runasoriginaluser
+Filename: "{app}\MayaWinManager\MayaNative.exe"; WorkingDir: "{app}\MayaWinManager"; Flags: nowait runasoriginaluser; Check: ShouldAutoLaunchManager
 
 [Code]
 function GetDefaultMayaRoot(Param: String): String;
@@ -86,4 +92,9 @@ begin
     if PreviousAppPath <> '' then
       Result := PreviousAppPath;
   end;
+end;
+
+function ShouldAutoLaunchManager: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:AUTOSTART|0}') = '1');
 end;
