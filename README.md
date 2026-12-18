@@ -41,6 +41,8 @@ Local builds use the self-signed **Maya Win-Manager Local Publisher** certificat
 
 GitHub Actions has no signing key. Its ZIP and installer names include **unsigned**. A signed Git commit or tag does not sign a Windows executable. Local signing establishes trust only on machines where the certificate is explicitly trusted. It does not create public SmartScreen reputation. The in-app updater verifies the download digest and blocks an installer without a locally trusted Authenticode signature. Build and verify locally until a suitable trusted distribution is available.
 
+For certificate preparation, exact build commands and signature checks, see [Code signing and Windows issues](docs/wiki/Code-signing-and-Windows-issues.md).
+
 ## Issues
 
 - **Defender detection** may be genuine or a false positive. Check Protection history, source, SHA-256 and signature. Submit suspected false positives to [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission). Do not disable Defender or allow an unverified file.
