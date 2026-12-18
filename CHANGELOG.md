@@ -1,5 +1,9 @@
 # Maya Win-Manager changelog
 
+## 0.0.9 Rev 1 — Dev
+
+- Include starter Agent skills in future portable ZIPs and verify their presence in CI. The published 0.0.9 and 1.0.9 ZIPs omit them. The installers include them.
+
 ## 0.0.9 Rev 0 — Dev
 
 - Adopt numeric-only release tags and separate channel metadata. Dev builds show the revision in the window title, while Main hides it.

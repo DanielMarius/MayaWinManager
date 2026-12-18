@@ -4,6 +4,8 @@
 
 The [GitHub releases](https://github.com/DanielMarius/MayaWinManager/releases) contain the published x64 ZIP and installer. GitHub Actions produces **unsigned** packages. The Manager requires locally trusted Authenticode signatures on the Manager, Worker and Broker executables. An unsigned package cannot be launched successfully as shipped. Read [Code signing and Windows issues](Code-signing-and-Windows-issues) before building.
 
+The published 0.0.9 and 1.0.9 portable ZIPs omit the starter skills. Their installers include the skills. For a portable installation, copy the skills directory from the matching source tag beside MayaNative.exe. Future ZIP builds include and verify the skills directory.
+
 ## Build on Windows
 
 1. Install Visual Studio 2022 C++ x64 build tools and the Windows SDK. Install the WebView2 Evergreen Runtime if you want the private Agent browser. The build obtains a pinned WebView2 SDK from NuGet and verifies its hash.

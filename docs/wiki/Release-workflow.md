@@ -10,7 +10,7 @@
 
 Tags use the numeric version with a leading v, such as v0.0.9, v0.1.10 and v1.0.9. The release's prerelease flag and version range identify the channel. The version and channel in the tagged commit must match. Dev revisions advance in REVISION and the window title. Keep a published tag immutable. Use a new version for a new release package.
 
-Current baseline is Dev 0.0.9 Rev 0 and Main 1.0.9. Beta has no published release yet. Continue Dev revisions until an approved 0.1.10 Beta and begin 0.0.10 Rev 0 on Dev. Decide separately whether to promote another Main release.
+The initial baseline was Dev 0.0.9 Rev 0 and Main 1.0.9. Dev is now 0.0.9 Rev 1. Beta has no published release yet. Continue Dev revisions until an approved 0.1.10 Beta and begin 0.0.10 Rev 0 on Dev. Decide separately whether to promote another Main release.
 
 ## Build and publish
 

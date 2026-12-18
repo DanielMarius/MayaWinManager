@@ -15,6 +15,7 @@ on:
       - 'release-lane.ps1'
       - 'release-lane-tests.ps1'
       - 'src/**'
+      - 'skills/**'
       - 'Broker/build.ps1'
       - 'Broker/build-media.ps1'
       - 'Broker/src/**'
@@ -156,9 +157,17 @@ jobs:
           New-Item -ItemType Directory -Path $portableBrokerSource -Force | Out-Null
           Copy-Item -LiteralPath 'Broker\build.ps1','Broker\build-media.ps1' -Destination $portableBrokerSource -Force
           Copy-Item -LiteralPath 'src' -Destination $portable -Recurse
+          Copy-Item -LiteralPath 'skills' -Destination $portable -Recurse
           Copy-Item -LiteralPath 'Broker\src' -Destination $portableBrokerSource -Recurse
           $zip = Join-Path $dist "MayaWinManager-$version-win-x64-unsigned.zip"
           Compress-Archive -Path (Join-Path $portable '*') -DestinationPath $zip -CompressionLevel Optimal
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            foreach ($skillFile in @('skills/README.md','skills/broker-media/SKILL.md','skills/browser-mcp/SKILL.md','skills/maya-vision/SKILL.md','skills/web-research/SKILL.md')) {
+              if (!$archive.GetEntry($skillFile)) { throw "Portable ZIP is missing $skillFile" }
+            }
+          } finally { $archive.Dispose() }
 
           $iscc = (Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
           if (!$iscc) {

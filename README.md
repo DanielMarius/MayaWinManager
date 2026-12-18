@@ -2,7 +2,7 @@
 
 > **Independent project.** Maya Win-Manager is not affiliated with or endorsed by [Project Maya](https://github.com/mw00/project-maya). It uses the upstream Maya Engine and provides a separate native Windows management application.
 
-**Branch:** Dev · **Version:** 0.0.9 Rev 0 · **Maintainer:** DanielMarius
+**Branch:** Dev · **Version:** 0.0.9 Rev 1 · **Maintainer:** DanielMarius
 
 This branch is the active development line. Revisions may change frequently and are tested before promotion.
 
@@ -31,7 +31,7 @@ Maya Agent is integrated into the Manager. It includes web search and fetch, wea
 
 ## Install and build
 
-GitHub Actions publishes unsigned x64 ZIP and installer packages for version tags. The Manager requires trusted local Authenticode signatures for its executables, so an unsigned download cannot run successfully as shipped. Read the signing policy below before installing. The installer defaults to Program Files\Maya\MayaWinManager and may require UAC. The Maya Engine is installed separately using the Manager's preflight and upstream setup.
+GitHub Actions publishes unsigned x64 ZIP and installer packages for version tags. The Manager requires trusted local Authenticode signatures for its executables, so an unsigned download cannot run successfully as shipped. Read the signing policy below before installing. The published 0.0.9 and 1.0.9 ZIPs omit the starter skills. The installers include them, and future ZIPs will include them. For those ZIPs, copy the skills folder from the matching source tag beside MayaNative.exe. The installer defaults to Program Files\Maya\MayaWinManager and may require UAC. The Maya Engine is installed separately using the Manager's preflight and upstream setup.
 
 For a local build, install Visual Studio 2022 C++ x64 tools and the Windows SDK, place the source under the Maya root and prepare your local code-signing certificate. Run **.\build.ps1 -CandidateOnly -KeepBuildScratch** to build a signed candidate without replacing a running Manager. Build Broker with **.\Broker\build.ps1 -CandidateOnly** when needed. See [Installation and building](docs/wiki/Installation-and-building.md) for details. The source-tree executables are legacy local builds. Build the current source or use a verified release package.
 
