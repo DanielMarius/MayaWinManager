@@ -172,8 +172,9 @@ if ($process.ExitCode -ne 0) {
     throw "Win-Manager native regression fixtures failed with exit code $($process.ExitCode). Output: $runRoot"
 }
 if ($DesktopFixture) {
-    # UI Automation needs an interactive desktop. Run outside the hidden compiler shell.
+    # Never switch the user's desktop. The runner owns and bounds its private job.
     $exe = Join-Path $objectRoot 'maya_agent_desktop_tests.exe'
+    $runner = Join-Path $objectRoot 'private_desktop_test_runner.exe'
     $compile = Join-Path $runRoot 'compile-desktop-fixture.cmd'
     $compileCommand = @"
 @echo off
@@ -181,16 +182,18 @@ call "$VcVars64Path" >nul
 if errorlevel 1 exit /b 1
 cd /d "$repoRoot"
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_desktop_tests.cpp /Fe"$exe" /link $libraries
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /Fo"$objectRoot\private_desktop_test_runner.obj" src\native\private_desktop_test_runner.cpp /Fe"$runner" /link user32.lib
 exit /b %errorlevel%
 "@
     [IO.File]::WriteAllText($compile, $compileCommand, [Text.Encoding]::ASCII)
     $compiler = Start-Process $env:ComSpec -ArgumentList @('/d','/c',('"' + $compile + '"')) -WindowStyle Hidden -Wait -PassThru
     if ($compiler.ExitCode -ne 0) { throw 'Desktop fixture compilation failed.' }
-    $fixture = Start-Process $exe -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput (Join-Path $runRoot 'desktop-out.log') -RedirectStandardError (Join-Path $runRoot 'desktop-err.log')
+    $fixture = Start-Process $runner -ArgumentList ('"' + $exe + '"') -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput (Join-Path $runRoot 'desktop-out.log') -RedirectStandardError (Join-Path $runRoot 'desktop-err.log')
     Get-Content -LiteralPath (Join-Path $runRoot 'desktop-out.log')
     if ($fixture.ExitCode -ne 0) {
         Get-Content -LiteralPath (Join-Path $runRoot 'desktop-err.log')
-        throw 'Desktop fixture failed. An interactive desktop is required.'
+        throw 'Private desktop fixture failed.'
     }
 }
 Write-Output "Win-Manager native regression fixtures passed (16). Output: $runRoot"

@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 1 — Isolated agent validation
+
+- Add a repeatable Windows UI Automation test on a private desktop, keeping the user's desktop untouched. The test owns and bounds its child processes.
+- Verify private browser navigation, screenshots, clicks and typing against public pages.
+
 ## 0.0.10 Rev 0 — Dev
 
 - Add a Settings catalog for built-in plugins, configured MCP connectors and 36 new portable skills. Enable capabilities individually and inspect their permissions and instructions.
