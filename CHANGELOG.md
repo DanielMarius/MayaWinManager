@@ -1,5 +1,19 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 12 - Desktop companions and secure mobile pairing
+
+- Add a visual picker for ten desktop companions, with transparent portraits, gentle movement, a working indicator and a tray wake menu. Speech uses installed Windows voices.
+- Add opt-in idle companion tasks and show observed Agent stages and elapsed time in Chat. Keep Whisper configuration in Chat defaults.
+- Add Android QR pairing with strict endpoint validation and pinned TLS, Mobile navigation and release links. The iOS page is a placeholder.
+- Verify the native regressions, the native-to-Android QR round trip, the Android debug build and the signed Windows candidate. Maya v1.2.32 was checked with two answer lanes.
+
+## 0.0.10 Rev 11 - Companion personas and mobile navigation
+
+- Add ten selectable desktop personas with transparent portraits, movement, activity indicators, speech and a tray menu. The mini chat retains its draft when hidden.
+- Add opt-in scheduled companion prompts while the Manager is open and the PC is idle. Tasks use normal Agent permissions.
+- Add a Mobile page with Android pairing by short-lived QR code, channel links and an iOS placeholder. Android still authenticates the pinned TLS connection.
+- Move local Whisper configuration to Chat defaults. Show live Agent activity while requests run.
+
 ## 0.0.10 Rev 10 - Android pairing and packaging
 
 - Keep the previous pairing until a replacement is authenticated and saved. Keep errors visible through status refreshes and resume dictation after permission is granted.

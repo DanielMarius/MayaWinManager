@@ -2,7 +2,7 @@
 
 ## Scope and safeguards
 
-Work on the dev branch and publish only to Gitea. Maya Engine and Drakula are active workflows and must remain untouched. Use isolated builds and local test fixtures. Keep credentials out of source, logs and commits.
+Work on the dev branch and publish only to Gitea. Update Maya Engine through Win-Manager only with Daniel's explicit authorization. Preserve other workflows and credentials. Use isolated builds and local test fixtures.
 
 ## Delivery
 
@@ -12,6 +12,8 @@ Work on the dev branch and publish only to Gitea. Maya Engine and Drakula are ac
 4. Add microphone capture, live level display and local Whisper transcription with configurable executable and model paths. Test using recorded fixtures and exercise errors without changing Maya.
 5. Add an explicitly paired Android client and encrypted transport for history, messages, live interruption, reasoning, images, dictation and read-only model, monitor and usage information. Authenticate every request and protect stored pairing credentials. Verify the protocol with isolated clients and test Android builds.
 6. Run native and Android tests, review security and packaging, update the changelog and commit to dev on Gitea only. Document any unverified physical-device behavior.
+7. Add ten selectable transparent desktop personas, voice and chat controls, a tray wake action and opt-in idle scheduling. Add Mobile navigation, Android QR pairing, iOS information and release-channel links.
+8. Apply the requested two-answer engine setting through Win-Manager, verify the running version and investigate Windows crash evidence. Tag dev and beta separately without advancing beta or main.
 
 ## Acceptance
 
@@ -20,6 +22,12 @@ All enabled tools must be discoverable and usable by Maya Agent under their exis
 ## Revision 10 verification
 
 The isolated Android instrumentation passed production pairing UI, failed replacement pairing, Keystore restoration, pinned TLS, chat, paging, sending, virtual AudioRecord and the synthetic WAV bridge. Native regression tests and the signed Windows candidate passed. Debug and test-key-signed release APKs built and passed signature verification. The physical A51 headless protocol test passed in Rev 9. Real microphone capture and production pairing on the phone remain unverified. Maya Engine and the running Manager were left unchanged.
+
+## Revision 12 verification
+
+The signed Windows candidate, 17 native regression groups and private desktop fixtures passed, including all ten portrait resources. A native-generated QR passed the Android decoder and endpoint rejection tests. The Android debug APK built and passed signature verification. A physical camera scan, distinct installed voices and a live spoken exchange remain device-dependent checks.
+
+Maya v1.2.32 was started through Win-Manager with two answer lanes. Two concurrent bounded requests returned successfully and the engine reported no queued work afterward. Windows Error Reporting recorded a ChatGPT memory-leak warning on December 11. The inspected 14-day application events did not establish the cause of the later closures. Available physical memory was about 7 GiB during this check. Capture a crash timestamp and corresponding report to establish causation.
 
 ## Revision 0 verification
 

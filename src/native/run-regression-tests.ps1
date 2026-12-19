@@ -198,6 +198,13 @@ if ($DesktopFixture) {
     $exe = Join-Path $objectRoot 'maya_agent_desktop_tests.exe'
     $runner = Join-Path $objectRoot 'private_desktop_test_runner.exe'
     $compile = Join-Path $runRoot 'compile-desktop-fixture.cmd'
+    $resource = @()
+    $portraits = @('geralt','spike','kakashi','levi','gojou','tifa','nier','motoko','mel','zelda')
+    for ($i=0; $i -lt $portraits.Count; $i++) {
+        $image = (Join-Path $repoRoot ('src\assets\companions\' + $portraits[$i] + '.png')).Replace('\','/')
+        $resource += ('{0} RCDATA "{1}"' -f (301+$i), $image)
+    }
+    [IO.File]::WriteAllLines((Join-Path $runRoot 'companion-window.rc'), $resource, [Text.Encoding]::ASCII)
     $compileCommand = @"
 @echo off
 call "$VcVars64Path" >nul
@@ -208,7 +215,9 @@ if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /Fo"$objectRoot\private_desktop_test_runner.obj" src\native\private_desktop_test_runner.cpp /Fe"$runner" /link user32.lib
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\approval-dialog.obj" src\native\maya_mobile_approval_dialog_tests.cpp /Fe"$objectRoot\approval-dialog.exe" /link user32.lib comctl32.lib
-cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\companion-window.obj" src\native\maya_companion_window_tests.cpp /Fe"$objectRoot\companion-window.exe" /link user32.lib gdi32.lib
+rc /nologo /fo "$objectRoot\companion-window.res" "$runRoot\companion-window.rc"
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\companion-window.obj" src\native\maya_companion_window_tests.cpp /Fe"$objectRoot\companion-window.exe" /link "$objectRoot\companion-window.res" user32.lib gdi32.lib gdiplus.lib ole32.lib shlwapi.lib shell32.lib
 if errorlevel 1 exit /b 1
 exit /b %errorlevel%
 "@

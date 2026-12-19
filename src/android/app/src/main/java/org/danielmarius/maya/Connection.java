@@ -17,7 +17,7 @@ final class Connection {
     private final Context context;
     volatile String host = "", pin = "", token = "";
     volatile int port;
-    Connection(Context context) { this.context = context.getApplicationContext(); }
+    Connection(Context context) { this.context = context == null ? null : context.getApplicationContext(); }
     private SecretKey key() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
@@ -51,14 +51,8 @@ final class Connection {
         host = pin = token = ""; port = 0;
     }
     void endpoint(String h, int p, String fingerprint) {
-        String[] parts = h.split("\\.", -1);
-        boolean valid = parts.length == 4;
-        if (valid) for (String part : parts) {
-            if (!part.matches("0|[1-9][0-9]{0,2}") || Integer.parseInt(part) > 255) { valid = false; break; }
-        }
-        if (!valid || p < 1 || p > 65535 || !fingerprint.matches("(?i)[0-9a-f]{64}"))
-            throw new IllegalArgumentException("Enter a LAN IPv4 address, port and 64 hexadecimal fingerprint characters.");
-        host = h; port = p; pin = fingerprint.toUpperCase(java.util.Locale.US);
+        Endpoint endpoint = new Endpoint(h, p, fingerprint);
+        host = endpoint.host; port = endpoint.port; pin = endpoint.pin;
     }
     JSONObject request(JSONObject payload) throws Exception {
         return request(payload, 200000);

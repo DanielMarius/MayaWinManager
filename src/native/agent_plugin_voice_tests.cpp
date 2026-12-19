@@ -41,6 +41,14 @@ int wmain(int argc, wchar_t **argv)
     const auto merged = MergeHarnessChatControls(savedPrefs, Json{{"web_search", false}});
     assert(merged["mobile_approval"] == true && merged["mail_archive"] == true && merged["web_search"] == false);
     assert(merged["companion"]["floating"] == true && merged["voice"]["exe"] == "fixture");
+    const auto scheduled = NormalizeHarnessChatSettings(Json{{"companion", {
+        {"schedule_minutes", 240}, {"schedule_prompt", "Review the checklist"}}}});
+    assert(scheduled["companion"]["schedule_minutes"] == 240);
+    assert(scheduled["companion"]["schedule_prompt"] == "Review the checklist");
+    const auto invalidSchedule = NormalizeHarnessChatSettings(Json{{"companion", {
+        {"schedule_minutes", 1}, {"schedule_prompt", "unsafe\nprompt"}}}});
+    assert(invalidSchedule["companion"]["schedule_minutes"] == 0);
+    assert(invalidSchedule["companion"]["schedule_prompt"] != "unsafe\nprompt");
     assert(merged["agent_skills"].size() == 1);
     auto mobileCards = maya_mobile::SkillsView(savedPrefs, catalog);
     assert(mobileCards["cards"].size() >= catalog.size());

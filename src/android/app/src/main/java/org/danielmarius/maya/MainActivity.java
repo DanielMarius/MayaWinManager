@@ -549,6 +549,10 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == 22) {
+            if (result == RESULT_OK && data != null) pairFromQr(data.getStringExtra("pairing"));
+            return;
+        }
         if (request != 2 || result != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
         network.execute(() -> {
@@ -606,10 +610,32 @@ public final class MainActivity extends Activity {
                     });
                 } catch (Exception e) { pairingPending = false; error(e); }
             }).setNegativeButton("Cancel", null)
-            .setNeutralButton("Forget", (dialog, which) -> {
-                connection.forget(); selected = ""; generation++; ids.clear(); titles.clear(); showMessages(new JSONArray());
-                chats.setAdapter(null); status.setText("Pairing forgotten on this device.");
-            }).show();
+            .setNeutralButton("Scan QR", (dialog, which) -> startActivityForResult(new Intent(this, PairQrActivity.class), 22))
+            .show();
+    }
+    private void pairFromQr(String payload) {
+        if (pairingPending) return;
+        try {
+            PairingQr qr = PairingQr.parse(payload);
+            Connection candidate = new Connection(this);
+            candidate.endpoint(qr.host, qr.port, qr.pin);
+            pairingPending = true; status.setText("Pairing…");
+            network.execute(() -> {
+                try {
+                    JSONObject reply = candidate.request(op("pair").put("code", qr.code));
+                    candidate.token = reply.getString("token");
+                    ui.post(() -> {
+                        pairingPending = false;
+                        if (destroyed) return;
+                        try {
+                            candidate.save(); connection = candidate;
+                            selected = ""; ids.clear(); titles.clear(); before = -1; generation++;
+                            showMessages(new JSONArray()); notice("Paired."); refresh();
+                        } catch (Exception e) { error(e); }
+                    });
+                } catch (Exception e) { ui.post(() -> { pairingPending = false; error(e); }); }
+            });
+        } catch (Exception e) { error(e); }
     }
     private EditText field(LinearLayout parent, String hint, String value) {
         EditText e = new EditText(this); e.setSingleLine(true); e.setHint(hint); e.setText(value); parent.addView(e); return e;

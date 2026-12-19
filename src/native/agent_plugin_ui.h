@@ -13,10 +13,101 @@ static CardControls rows[PageSize];
 static HWND heading{}, subtitle{}, pageLabel{}, previous{}, next{}, details{}, detailText{}, toggle{}, configure{}, import{}, back{};
 static HWND companionTitle{}, companionHelp{}, companionEnabled{}, companionFloating{}, companionName{}, companionStyle{},
     companionSave{}, companionOpen{}, companionStatus{}, voiceLabel{}, voiceExe{}, voiceModel{}, voiceExeBrowse{}, voiceModelBrowse{},
-    mobileTitle{}, mobileStatus{}, mobileToggle{}, mobileCopy{}, mobileApprove{}, mobileSave{};
+    mobileTitle{}, mobileStatus{}, mobileToggle{}, mobileCopy{}, mobileApprove{}, mobileSave{}, persona{}, speak{},
+    voiceSave{}, mobileAndroid{}, mobileIos{}, mobileDev{}, mobileBeta{}, mobileMain{}, mobileDescription{},
+    scheduleTitle{}, scheduleInterval{}, schedulePrompt{}, personaTitle{}, nameLabel{}, styleLabel{};
+static HWND personaCards[10]{};
+constexpr int VoiceSave = First + 50, MobileAndroid = First + 51, MobileIos = First + 52,
+    MobileDev = First + 53, MobileBeta = First + 54, MobileMain = First + 55, PersonaFirst = First + 60;
+static bool iosPage = false;
 static std::vector<maya_plugin_settings::Card> cards;
 static std::size_t page = 0, selected = 0;
 static bool detailOpen = false;
+
+struct CompanionGrid
+{
+    int columns, cardWidth, gridTop, actionsTop, panelBottom;
+    explicit CompanionGrid(int width)
+    {
+        columns = width >= 1000 ? 5 : width >= 740 ? 4 : width >= 510 ? 3 : 2;
+        cardWidth = std::max(1, (width - 24 - (columns - 1) * 8) / columns);
+        gridTop = width < 550 ? 364 : 292;
+        actionsTop = gridTop + ((10 + columns - 1) / columns) * 94 + 8;
+        panelBottom = actionsTop + 88;
+    }
+};
+
+inline Gdiplus::Bitmap *personaPreviews[10]{};
+inline void ClearPersonaPreviews()
+{
+    for (auto &preview : personaPreviews) { delete preview; preview = nullptr; }
+}
+inline Gdiplus::Bitmap *PersonaPreview(int index)
+{
+    if (index < 0 || index >= 10) return nullptr;
+    auto &preview = personaPreviews[index];
+    if (preview || !MayaEnsureGdiplus(g_gdiplusToken)) return preview;
+    HRSRC res = FindResourceW(g_inst, MAKEINTRESOURCEW(maya_companion::Personas[index].resource), RT_RCDATA);
+    if (!res) return nullptr;
+    HGLOBAL data = LoadResource(g_inst, res);
+    const void *bytes = LockResource(data);
+    const DWORD size = SizeofResource(g_inst, res);
+    if (!bytes || !size) return nullptr;
+    IStream *stream = SHCreateMemStream(static_cast<const BYTE *>(bytes), size);
+    if (!stream) return nullptr;
+    {
+        Gdiplus::Image image(stream);
+        if (image.GetLastStatus() == Gdiplus::Ok && image.GetHeight())
+        {
+            const int height = 68;
+            const int width = std::clamp<int>(height * image.GetWidth() / image.GetHeight(), 1, 48);
+            auto candidate = new Gdiplus::Bitmap(width, height, PixelFormat32bppPARGB);
+            if (candidate->GetLastStatus() == Gdiplus::Ok)
+            {
+                Gdiplus::Graphics graphics(candidate);
+                graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+                if (graphics.DrawImage(&image, 0, 0, width, height) == Gdiplus::Ok) preview = candidate;
+                else delete candidate;
+            }
+            else delete candidate;
+        }
+    }
+    stream->Release();
+    return preview;
+}
+inline void DrawPersonaCard(const DRAWITEMSTRUCT &item)
+{
+    const int index = static_cast<int>(item.CtlID) - PersonaFirst;
+    if (index < 0 || index >= 10) return;
+    const bool selected = SendMessageW(persona, CB_GETCURSEL, 0, 0) == index;
+    HBRUSH background = CreateSolidBrush(C_CARD);
+    FillRect(item.hDC, &item.rcItem, background); DeleteObject(background);
+    RECT card = item.rcItem; InflateRect(&card, -1, -1);
+    HBRUSH fill = CreateSolidBrush(selected || g_hoverButton == item.hwndItem ? C_OPEN : C_CARD2);
+    HPEN edge = CreatePen(PS_SOLID, selected ? 2 : 1, selected ? C_CYAN : C_CARD_EDGE);
+    auto oldBrush = SelectObject(item.hDC, fill); auto oldPen = SelectObject(item.hDC, edge);
+    RoundRect(item.hDC, card.left, card.top, card.right, card.bottom, 14, 14);
+    SelectObject(item.hDC, oldBrush); SelectObject(item.hDC, oldPen);
+    DeleteObject(fill); DeleteObject(edge);
+    if (auto preview = PersonaPreview(index))
+    {
+        Gdiplus::Graphics graphics(item.hDC);
+        graphics.DrawImage(preview, card.left + 8 + (48 - (int)preview->GetWidth()) / 2,
+                           card.top + 6, (int)preview->GetWidth(), (int)preview->GetHeight());
+    }
+    SetBkMode(item.hDC, TRANSPARENT);
+    SetTextColor(item.hDC, selected ? C_CYAN_TEXT : C_TEXT);
+    auto oldFont = SelectObject(item.hDC, g_bold ? g_bold : g_font);
+    RECT label{card.left + 62, card.top + 7, card.right - 5, card.bottom - 25};
+    DrawTextW(item.hDC, maya_companion::Personas[index].name, -1, &label,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(item.hDC, g_small ? g_small : g_font);
+    SetTextColor(item.hDC, C_MUTED);
+    RECT state{card.left + 62, card.bottom - 25, card.right - 5, card.bottom - 5};
+    DrawTextW(item.hDC, selected ? L"Selected" : L"Choose", -1, &state, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+    if (oldFont) SelectObject(item.hDC, oldFont);
+    if (item.itemState & ODS_FOCUS) { RECT focus = card; InflateRect(&focus, -3, -3); DrawFocusRect(item.hDC, &focus); }
+}
 
 inline HWND Label(const wchar_t *text, bool strong = false)
 {
@@ -46,7 +137,7 @@ inline void Create()
     configure = Button(L"Configure", Configure);
     import = Button(L"Import MCP or skill", Import);
     back = Button(L"Back to catalog", First + 8);
-    companionTitle = Label(L"Chat companion", true);
+    companionTitle = Label(L"Desktop companion", true);
     companionHelp = Label(L"Give Maya Agent a name and response style for new requests in this Manager.");
     companionEnabled = CreateWindowW(L"BUTTON", L"Enable companion", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
                                       0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
@@ -61,22 +152,45 @@ inline void Create()
     companionStyle = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | NativeThemedDropdownStyle,
                                      0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     StyleDropdown(companionStyle);
+    persona = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | NativeThemedDropdownStyle,
+                           0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    StyleDropdown(persona);
+    nameLabel = Label(L"Display name");
+    styleLabel = Label(L"Response style");
+    personaTitle = Label(L"Choose a companion", true);
+    for (int i = 0; i < 10; ++i) personaCards[i] = Button(maya_companion::Personas[i].name, PersonaFirst + i);
+    speak = CreateWindowW(L"BUTTON", L"Speak companion replies", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
+                          0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    StyleNativeToggle(speak);
     companionSave = Button(L"Save companion", CompanionSave);
     companionOpen = Button(L"Open chat", CompanionOpen);
     companionStatus = Label(L"");
+    scheduleTitle = Label(L"Scheduled companion task · runs while Manager is open and the PC is idle", true);
+    scheduleInterval = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | NativeThemedDropdownStyle,
+                                      0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    StyleDropdown(scheduleInterval);
+    schedulePrompt = Edit(L"", ES_AUTOHSCROLL, 0);
+    SendMessageW(schedulePrompt, EM_SETLIMITTEXT, 1000, 0);
     voiceLabel = Label(L"Local Whisper · executable and model paths", true);
     voiceExe = Edit(L"", ES_AUTOHSCROLL, 0);
     voiceModel = Edit(L"", ES_AUTOHSCROLL, 0);
     voiceExeBrowse = Button(L"Browse", VoiceExeBrowse);
     voiceModelBrowse = Button(L"Browse", VoiceModelBrowse);
+    voiceSave = Button(L"Save voice settings", VoiceSave);
     mobileTitle = Label(L"Android pairing", true);
     mobileStatus = Label(L"Pairing is off. Enable it only on a trusted network.");
     mobileToggle = Button(L"Enable pairing", MobileToggle);
-    mobileCopy = Button(L"Copy pairing details", MobileCopy);
+    mobileCopy = Button(L"Show pairing QR", MobileCopy);
     mobileApprove = CreateWindowW(L"BUTTON", L"Allow paired devices to review and approve tool calls", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
                                     0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     StyleNativeToggle(mobileApprove);
     mobileSave = Button(L"Save approvals", MobileSave);
+    mobileAndroid = Button(L"Android", MobileAndroid);
+    mobileIos = Button(L"iOS", MobileIos);
+    mobileDev = Button(L"Dev releases", MobileDev);
+    mobileBeta = Button(L"Beta releases", MobileBeta);
+    mobileMain = Button(L"Main releases", MobileMain);
+    mobileDescription = Label(L"Pair Android over encrypted TLS. Scan the short-lived QR in Maya Mobile.");
 }
 
 inline void Refresh()
@@ -133,6 +247,16 @@ inline void LoadCompanion()
     for (auto title : {L"Balanced", L"Concise", L"Coach"}) SendMessageW(companionStyle, CB_ADDSTRING, 0, (LPARAM)title);
     const auto style = c.value("style", std::string("balanced"));
     SendMessageW(companionStyle, CB_SETCURSEL, style == "concise" ? 1 : style == "coach" ? 2 : 0, 0);
+    SendMessageW(persona, CB_RESETCONTENT, 0, 0);
+    for (const auto &p : maya_companion::Personas) SendMessageW(persona, CB_ADDSTRING, 0, (LPARAM)p.name);
+    SendMessageW(persona, CB_SETCURSEL, maya_companion::PersonaIndex(c.value("persona", std::string("geralt"))), 0);
+    SendMessageW(speak, BM_SETCHECK, c.value("speak", true) ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(scheduleInterval, CB_RESETCONTENT, 0, 0);
+    for (auto title : {L"Off", L"Every hour", L"Every 4 hours", L"Every day"})
+        SendMessageW(scheduleInterval, CB_ADDSTRING, 0, (LPARAM)title);
+    const int minutes = c.value("schedule_minutes", 0);
+    SendMessageW(scheduleInterval, CB_SETCURSEL, minutes == 60 ? 1 : minutes == 240 ? 2 : minutes == 1440 ? 3 : 0, 0);
+    SetText(schedulePrompt, W(c.value("schedule_prompt", std::string())));
     SetText(companionStatus, L"Settings apply to Maya Agent requests. Changes never start or stop Maya.");
     const auto voice = g_harnessPrefs.value("voice", Json::object());
     SetText(voiceExe, W(voice.value("exe", std::string())));
@@ -153,10 +277,20 @@ inline void Visible(bool plugins, bool companion)
         for (HWND h : {rows[i].title, rows[i].description, rows[i].button, rows[i].toggle})
             SetPageControlVisible(h, show ? SW_SHOW : SW_HIDE);
     }
-    for (HWND h : {companionTitle, companionHelp, companionEnabled, companionFloating, companionName, companionStyle,
-                    companionSave, companionOpen, companionStatus, voiceLabel, voiceExe, voiceModel, voiceExeBrowse, voiceModelBrowse,
-                    mobileTitle, mobileStatus, mobileToggle, mobileCopy, mobileApprove, mobileSave})
+    for (HWND h : {companionTitle, companionHelp, companionEnabled, companionFloating, companionName, companionStyle, speak,
+                    companionSave, companionOpen, companionStatus, scheduleTitle, scheduleInterval, schedulePrompt,
+                    personaTitle, nameLabel, styleLabel})
         SetPageControlVisible(h, companion ? SW_SHOW : SW_HIDE);
+    SetPageControlVisible(persona, SW_HIDE);
+    for (auto h : personaCards) SetPageControlVisible(h, companion ? SW_SHOW : SW_HIDE);
+    for (HWND h : {voiceLabel, voiceExe, voiceModel, voiceExeBrowse, voiceModelBrowse, voiceSave})
+        SetPageControlVisible(h, g_page == CHAT_DEFAULTS ? SW_SHOW : SW_HIDE);
+    for (HWND h : {mobileTitle, mobileStatus, mobileToggle, mobileCopy, mobileApprove, mobileSave,
+                   mobileAndroid, mobileIos, mobileDev, mobileBeta, mobileMain, mobileDescription})
+        SetPageControlVisible(h, g_page == MOBILE ? SW_SHOW : SW_HIDE);
+    if (g_page == MOBILE)
+        for (HWND h : {mobileTitle, mobileStatus, mobileToggle, mobileCopy, mobileApprove, mobileSave, mobileDev, mobileBeta, mobileMain})
+            SetPageControlVisible(h, iosPage ? SW_HIDE : SW_SHOW);
 }
 
 inline void Layout(int x, int y, int width)
@@ -196,26 +330,55 @@ inline void Layout(int x, int y, int width)
     }
     if (g_page == COMPANION)
     {
+        const CompanionGrid grid(width);
+        const bool narrow = width < 550;
         Place(companionTitle, x + 12, y + 12, width - 24, 24);
         Place(companionHelp, x + 12, y + 42, width - 24, 40);
-        Place(companionEnabled, x + 12, y + 90, 200, 30);
-        Place(companionFloating, x + 224, y + 90, std::min(250, std::max(1, width - 236)), 30);
-        Place(companionName, x + 12, y + 132, std::min(280, width - 24), 34);
-        Place(companionStyle, x + 12, y + 178, std::min(220, width - 24), 140);
-        Place(companionSave, x + 12, y + 228, 150, 34);
-        Place(companionOpen, x + 174, y + 228, 112, 34);
-        Place(companionStatus, x + 12, y + 274, width - 24, 42);
-        Place(voiceLabel, x + 12, y + 332, width - 24, 24);
-        Place(voiceExe, x + 12, y + 364, std::max(1, width - 132), 34);
-        Place(voiceExeBrowse, x + width - 110, y + 364, 98, 34);
-        Place(voiceModel, x + 12, y + 406, std::max(1, width - 132), 34);
-        Place(voiceModelBrowse, x + width - 110, y + 406, 98, 34);
-        Place(mobileTitle, x + 12, y + 460, width - 24, 24);
-        Place(mobileStatus, x + 12, y + 492, width - 24, 88);
-        Place(mobileToggle, x + 12, y + 586, 152, 34);
-        Place(mobileApprove, x + 12, y + 632, std::max(1, width - 154), 32);
-        Place(mobileSave, x + width - 132, y + 632, 120, 32);
-        Place(mobileCopy, x + 176, y + 586, 152, 34);
+        Place(companionEnabled, x + 12, y + 90, std::min(245, width - 24), 30);
+        Place(companionFloating, x + (narrow ? 12 : 270), y + (narrow ? 126 : 90),
+              std::max(1, std::min(270, width - (narrow ? 24 : 282))), 30);
+        const int nameY = narrow ? 166 : 126, styleY = nameY + 68;
+        Place(nameLabel, x + 12, y + nameY, 220, 20);
+        Place(companionName, x + 12, y + nameY + 22, std::max(1, std::min(320, width - 24)), 34);
+        Place(styleLabel, x + 12, y + styleY, 220, 20);
+        Place(companionStyle, x + 12, y + styleY + 22, std::min(220, width - 24), 140);
+        Place(speak, x + (narrow ? 12 : 246), y + styleY + (narrow ? 62 : 22),
+              std::max(1, std::min(290, width - (narrow ? 24 : 258))), 30);
+        Place(personaTitle, x + 12, y + grid.gridTop - 30, width - 24, 22);
+        for (int i = 0; i < 10; ++i)
+            Place(personaCards[i], x + 12 + (i % grid.columns) * (grid.cardWidth + 8),
+                  y + grid.gridTop + (i / grid.columns) * 94, grid.cardWidth, 86);
+        Place(companionSave, x + 12, y + grid.actionsTop, 150, 34);
+        Place(companionOpen, x + 174, y + grid.actionsTop, 112, 34);
+        Place(companionStatus, x + 12, y + grid.actionsTop + 40, width - 24, 42);
+        const int scheduleY = y + grid.panelBottom + 12;
+        Place(scheduleTitle, x + 12, scheduleY + 10, width - 24, 26);
+        Place(scheduleInterval, x + 12, scheduleY + 44, 180, 130);
+        Place(schedulePrompt, x + 204, scheduleY + 44, std::max(1, width - 216), 34);
+    }
+    if (g_page == CHAT_DEFAULTS)
+    {
+        const int top = y + 1190;
+        Place(voiceLabel, x + 16, top, width - 32, 24);
+        Place(voiceExe, x + 16, top + 32, std::max(1, width - 140), 34);
+        Place(voiceExeBrowse, x + width - 114, top + 32, 98, 34);
+        Place(voiceModel, x + 16, top + 74, std::max(1, width - 140), 34);
+        Place(voiceModelBrowse, x + width - 114, top + 74, 98, 34);
+        Place(voiceSave, x + 16, top + 116, 160, 34);
+    }
+    if (g_page == MOBILE)
+    {
+        Place(mobileAndroid, x + 12, y + 8, 110, 34); Place(mobileIos, x + 130, y + 8, 90, 34);
+        Place(mobileDescription, x + 12, y + 54, width - 24, 44);
+        Place(mobileTitle, x + 12, y + 108, width - 24, 24);
+        Place(mobileStatus, x + 12, y + 140, width - 24, 88);
+        Place(mobileToggle, x + 12, y + 236, 152, 34); Place(mobileCopy, x + 176, y + 236, 152, 34);
+        Place(mobileApprove, x + 12, y + 282, std::max(1, width - 154), 32);
+        Place(mobileSave, x + width - 132, y + 282, 120, 32);
+        const int buttonWidth = std::max(1, (width - 48) / 3);
+        Place(mobileDev, x + 12, y + 330, buttonWidth, 34);
+        Place(mobileBeta, x + 20 + buttonWidth, y + 330, buttonWidth, 34);
+        Place(mobileMain, x + 28 + 2 * buttonWidth, y + 330, buttonWidth, 34);
     }
 }
 
@@ -231,8 +394,51 @@ inline bool Save(Json settings)
 
 inline bool Command(int id)
 {
-    if (id < First || (id >= CardFirst + PageSize && id < CardToggleFirst) || id >= CardToggleFirst + PageSize) return false;
-    if (g_page == COMPANION)
+    if (g_page == COMPANION && id >= PersonaFirst && id < PersonaFirst + 10)
+    {
+        SendMessageW(persona, CB_SETCURSEL, id - PersonaFirst, 0);
+        for (auto h : personaCards) if (h) InvalidateRect(h, nullptr, FALSE);
+        SetText(companionStatus, L"Selection previewed. Save companion to apply it.");
+        return true;
+    }
+    if (id < First || id > MobileMain || (id >= CardFirst + PageSize && id < CardToggleFirst) ||
+        (id >= CardToggleFirst + PageSize && id < VoiceSave)) return false;
+    if (g_page == MOBILE && (id == MobileAndroid || id == MobileIos))
+    {
+        iosPage = id == MobileIos;
+        SetText(mobileDescription, iosPage ? L"An iOS app will be available in the future." :
+            L"Pair Android over encrypted TLS. Scan the short-lived QR in Maya Mobile.");
+        Visible(false, false); ::Layout();
+        InvalidateRect(g_hwnd, nullptr, FALSE); return true;
+    }
+    if (g_page == MOBILE && (id == MobileDev || id == MobileBeta || id == MobileMain))
+    {
+        const wchar_t *url = id == MobileDev ? L"http://192.168.1.123:3000/DanielMarius/MayaWinManager/releases/tag/v0.0.10"
+            : id == MobileBeta ? L"http://192.168.1.123:3000/DanielMarius/MayaWinManager/releases/tag/v0.1.0"
+                               : L"http://192.168.1.123:3000/DanielMarius/MayaWinManager/releases/tag/v1.0.9";
+        ShellExecuteW(g_hwnd, L"open", url,
+                      nullptr, nullptr, SW_SHOWNORMAL);
+        return true;
+    }
+    if (g_page == MOBILE && id == MobileToggle) { ToggleMobileBridge(); ShowMobilePairing(); return true; }
+    if (g_page == MOBILE && id == MobileCopy) { if (g_mobilePort && !g_mobileCode.empty()) ShowMobilePairingQr(); return true; }
+    if (g_page == MOBILE && id == MobileSave)
+    {
+        auto settings = g_harnessPrefs;
+        settings["mobile_approval"] = SendMessageW(mobileApprove, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        if (Save(settings)) SetText(mobileStatus, L"Mobile approval preference saved.");
+        return true;
+    }
+    if ((g_page == COMPANION || g_page == CHAT_DEFAULTS) && id == VoiceSave)
+    {
+        const auto exe = ControlText(voiceExe), model = ControlText(voiceModel);
+        if ((!exe.empty() && !maya_voice::AbsoluteFile(W(exe))) || (!model.empty() && !maya_voice::AbsoluteFile(W(model))))
+        { SetText(g_status, L"Whisper paths must point to existing absolute files."); return true; }
+        auto settings = g_harnessPrefs; settings["voice"] = {{"exe", exe}, {"model", model}};
+        if (Save(settings)) SetText(g_status, L"Local Whisper settings saved.");
+        return true;
+    }
+    if (g_page == COMPANION || g_page == CHAT_DEFAULTS)
     {
         if (id == First + 14 || id == First + 15)
         {
@@ -244,6 +450,15 @@ inline bool Command(int id)
             else LoadCompanion();
             return true;
         }
+        if (id == VoiceExeBrowse || id == VoiceModelBrowse)
+        {
+            wchar_t path[32768]{}; OPENFILENAMEW dialog{}; dialog.lStructSize=sizeof(dialog); dialog.hwndOwner=g_hwnd;
+            dialog.lpstrFile=path; dialog.nMaxFile=static_cast<DWORD>(std::size(path));
+            dialog.lpstrFilter=L"All files (*.*)\0*.*\0\0"; dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+            if(GetOpenFileNameW(&dialog)) SetText(id==VoiceExeBrowse?voiceExe:voiceModel,path);
+            return true;
+        }
+        if (g_page != COMPANION) return false;
         if (id == MobileToggle) { ToggleMobileBridge(); ShowMobilePairing(); return true; }
         if (id == MobileSave) {
             auto settings = g_harnessPrefs;
@@ -253,7 +468,9 @@ inline bool Command(int id)
         }
         if (id == MobileCopy)
         {
-            if (!g_mobilePort || g_mobileCode.empty()) return true;
+            if (g_mobilePort && !g_mobileCode.empty()) ShowMobilePairingQr();
+            return true;
+            /*
             const auto info = L"Port: " + std::to_wstring(g_mobilePort) + L"\r\nSHA-256: " +
                               g_mobileFingerprint + L"\r\nCode: " + g_mobileCode;
             if (OpenClipboard(g_hwnd))
@@ -272,7 +489,7 @@ inline bool Command(int id)
                 }
                 CloseClipboard();
             }
-            return true;
+            return true; */
         }
         if (id == VoiceExeBrowse || id == VoiceModelBrowse)
         {
@@ -297,9 +514,18 @@ inline bool Command(int id)
             { SetText(companionStatus, L"Whisper paths must point to existing absolute files."); return true; }
             settings["voice"] = {{"exe", exe}, {"model", model}};
             settings["mobile_approval"] = SendMessageW(mobileApprove, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            const int index = (int)SendMessageW(persona, CB_GETCURSEL, 0, 0);
+            if (index < 0 || index >= (int)maya_companion::Personas.size()) return true;
+            const int interval = (int)SendMessageW(scheduleInterval, CB_GETCURSEL, 0, 0);
+            const auto prompt = ControlText(schedulePrompt);
+            if (interval > 0 && (prompt.empty() || prompt.size() > 1000))
+            { SetText(companionStatus, L"Enter a task prompt of up to 1000 bytes."); return true; }
+            const int minutes = interval == 1 ? 60 : interval == 2 ? 240 : interval == 3 ? 1440 : 0;
             settings["companion"] = {{"enabled", SendMessageW(companionEnabled, BM_GETCHECK, 0, 0) == BST_CHECKED},
                 {"floating", SendMessageW(companionFloating, BM_GETCHECK, 0, 0) == BST_CHECKED},
-                {"name", name}, {"style", style == 1 ? "concise" : style == 2 ? "coach" : "balanced"}};
+                {"name", name}, {"style", style == 1 ? "concise" : style == 2 ? "coach" : "balanced"},
+                {"persona", maya_companion::Personas[index].id}, {"speak", SendMessageW(speak, BM_GETCHECK, 0, 0) == BST_CHECKED},
+                {"schedule_minutes", minutes}, {"schedule_prompt", prompt}};
             if (Save(settings)) SetText(companionStatus, ApplyCompanionWindow()
                 ? L"Companion settings saved." : L"Settings saved. The floating window could not open.");
         }

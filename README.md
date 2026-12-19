@@ -2,7 +2,7 @@
 
 > **Independent project.** Maya Win-Manager is not affiliated with or endorsed by [Project Maya](https://github.com/mw00/project-maya). It uses the upstream Maya Engine and provides a separate native Windows management application.
 
-**Branch:** Dev · **Version:** 0.0.10 Rev 10 · **Maintainer:** DanielMarius
+**Branch:** Dev | **Version:** 0.0.10 Rev 12 | **Maintainer:** DanielMarius
 
 This branch is the active development line. Revisions may change frequently and are tested before promotion.
 
@@ -21,9 +21,10 @@ Win-Manager is a native C++17 Windows x64 application for installing and managin
 | Models | Browse installed profiles and the Maya catalog. Open a card for details, download a supported model and switch to its profile when ready. Switching can interrupt inference. |
 | Settings | Save the Maya endpoint and Windows behavior. Engine options may require a controlled restart. The Settings menu also opens the pages below. |
 | Plugins and skills | Inspect discovered skills, native tools and configured MCP connectors. Open a card's settings to view details and enable or disable it. Connectors require their own configuration and approval. |
-| Companion | Customize the assistant name and style, optionally show its floating status window, set local Whisper paths, and enable Android pairing on a trusted network. |
+| Companion | Choose a persona, response style and speech, show or hide the floating companion, and optionally schedule an idle task. Right-click the tray icon to wake a hidden companion. |
+| Mobile | Choose Android or iOS. Android offers a temporary pairing QR and release-channel links. iOS is planned. |
 | Usage | Review token usage and estimated savings. Edit model prices or restore built-in prices. |
-| Chat defaults | Set reasoning, context, sampling and tool approvals. Open the Agent catalog to inspect tools, skills and connectors. |
+| Chat defaults | Set reasoning, context, sampling and tool approvals. Configure local Whisper paths here. Open the Agent catalog to inspect tools, skills and connectors. |
 | Connect your tools | Copy the API endpoint, manage the optional key override and configure trusted MCP servers. The override is stored in Windows Credential Manager. |
 | Data | Review and manage local conversation data. Model weights are managed separately. |
 | Broker | Run preflight, select Maya + Broker, manage compatible media assets and Hugging Face accounts, and open the artifact gallery. |
@@ -33,13 +34,15 @@ Maya Agent is integrated into the Manager. It includes web search and fetch, wea
 
 ### Voice and Android
 
-Install [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and a compatible Whisper model separately. In Companion, select `whisper-cli.exe` and the model file, then save. The microphone button records locally and inserts a draft for review. The CPU path keeps GPU resources available for Maya. A local validation used the Windows x64 b5907 build and the multilingual base model. Runtime files and models are excluded from Git.
+Install [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and a compatible Whisper model separately. In Chat defaults, select `whisper-cli.exe` and the model file, then save. The microphone button records locally and inserts a draft for review. The CPU path keeps GPU resources available for Maya. A local validation used the Windows x64 b5907 build and the multilingual base model. Runtime files and models are excluded from Git.
 
 Build the Android app with Android SDK 35, JDK 17 or newer and Gradle 8.14.2. From the repository root run `pwsh -File src/android/build-app.ps1 -Variant Debug`. The script places output in a new directory under `builds/` and verifies the APK signature. For a release, supply the keystore path, alias and passwords through the four `MAYA_ANDROID_*` environment variables described in [the Android build notes](docs/agent-0.0.10-research.md#android-packaging), then run the same command with `-Variant Release`. Keep signing material outside Git. Updates to an installed Android app require the same signing identity.
 
-Enable Android pairing in Companion, enter the PC's LAN IPv4 address and port in the app, and verify the full SHA-256 fingerprint on the PC before entering the one-time code. The bridge is off by default. Restart pairing to revoke the current token or issue a new code. Keep both devices on a trusted LAN. To allow a paired phone to review pending agent tool calls, separately enable the mobile approval option in Companion and save. Each call still requires a one-time decision. Android dictation sends audio over the pinned TLS connection to the PC's configured Whisper installation. A separate headless test package passed Keystore and bridge checks on a physical A51. The production UI and audio pipeline passed isolated emulator checks. Live microphone capture on the phone remains to be checked.
+Enable Android pairing in Mobile, show the pairing QR and scan it in Maya Mobile. Manual pairing with the PC address, port, fingerprint and one-time code is also available. The bridge is off by default. Restart pairing to revoke the current token or issue a new code. Keep both devices on a trusted LAN. To allow a paired phone to review pending agent tool calls, separately enable the mobile approval option in Mobile and save. Each call still requires a one-time decision. Android dictation sends audio over the pinned TLS connection to the PC's configured Whisper installation. A separate headless test package passed Keystore and bridge checks on a physical A51. The production UI and audio pipeline passed isolated emulator checks. Live microphone capture on the phone remains to be checked.
 
 The Android client supports chat, thoughts, reasoning selection, images, live interruption and follow-up messages, dictation, skill toggles and a read-only model, monitor and usage overview. Long messages can be opened in pages. Plugin status is visible on the phone; tool permissions stay on the PC. Click the optional floating companion to expand its chat, type or dictate a message, or open full Chat. Close it or right-click to hide it. A bounded Windows microphone probe also reached the local Whisper process. Windows installation, Broker lifecycle and system settings remain on the PC. See [design and validation notes](docs/agent-0.0.10-research.md).
+
+The Companion page provides ten portrait cards. Enable the companion and show it on the desktop, then use the controls beneath it for chat, voice and settings. The close button or right-click menu hides it to the system tray. Right-click its tray icon to wake it. Optional scheduled tasks run only while the Manager is open and the PC is idle. See [companion and pairing details](docs/companions-0.0.10.md) for voice, animation and artwork limitations.
 
 ## Install and build
 

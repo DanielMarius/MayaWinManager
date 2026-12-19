@@ -3,11 +3,18 @@
 #include <windowsx.h>
 #include <algorithm>
 #include <cstdlib>
+#include <cmath>
+#include <string>
+#include <gdiplus.h>
+#include <sapi.h>
+#include <shlwapi.h>
+#include <shellapi.h>
+#include "companion_personas.h"
 #include <string>
 
 namespace maya_companion
 {
-struct Status { std::wstring name, activity, transcript; };
+struct Status { std::wstring name, activity, transcript; bool working = false; };
 using Provider = Status (*)();
 inline HWND window{}, owner{};
 inline HINSTANCE instance{};
@@ -24,6 +31,8 @@ inline HBRUSH editBackground{};
 inline std::wstring savedDraft;
 constexpr UINT_PTR RefreshTimer = 1;
 constexpr int SendId = 1, MicId = 2, FullId = 3, CloseId = 4;
+inline void Expand();
+#include "companion_avatar.h"
 
 inline std::wstring Text(HWND h)
 {
@@ -181,6 +190,10 @@ inline LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_CAPTURECHANGED: pressed = false; return 0;
     case WM_RBUTTONUP:
     case WM_CLOSE:
+        if (expanded && avatar)
+        {
+            savedDraft = Draft(); ShowWindow(h, SW_HIDE); return 0;
+        }
         if (input && IsWindow(input)) savedDraft = Text(input);
         if (IsWindow(owner)) PostMessageW(owner, openMessage + 1, 0, 0);
         DestroyWindow(h); return 0;
@@ -197,9 +210,9 @@ inline LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     return DefWindowProcW(h, m, w, l);
 }
 inline bool Show(HWND manager, HINSTANCE inst, HICON image, HFONT normal, HFONT strong,
-                 UINT message, Provider state)
+                 UINT message, Provider state, int selectedPersona = 0)
 {
-    if (window && IsWindow(window)) { Refresh(); ShowWindow(window, SW_SHOWNOACTIVATE); return true; }
+    if (window && IsWindow(window)) { Refresh(); return ShowAvatar(selectedPersona); }
     owner = manager; instance = inst; icon = image; font = normal; bold = strong;
     openMessage = message; provider = state; last = state ? state() : Status{};
     WNDCLASSEXW wc{}; wc.cbSize = sizeof(wc); wc.lpfnWndProc = Proc;
@@ -220,13 +233,13 @@ inline bool Show(HWND manager, HINSTANCE inst, HICON image, HFONT normal, HFONT 
     const auto region = CreateRoundRectRgn(0, 0, width + 1, height + 1, 18, 18);
     if (region && !SetWindowRgn(window, region, TRUE)) DeleteObject(region);
     if (!SetTimer(window, RefreshTimer, 1000, nullptr)) { DestroyWindow(window); return false; }
-    ShowWindow(window, SW_SHOWNOACTIVATE);
-    return true;
+    return ShowAvatar(selectedPersona);
 }
 inline void Hide()
 {
     if (input) savedDraft = Text(input);
     if (window && IsWindow(window)) DestroyWindow(window);
     window = nullptr;
+    DestroyAvatar();
 }
 }

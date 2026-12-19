@@ -45,7 +45,9 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
     Json result{{"runtime", "maya-agent"}, {"workspace", ""}, {"tool_approval", "ask"},
                 {"reasoning", "model"}, {"mcp", false}, {"web_search", true}, {"desktop", false}, {"searxng_url", ""},
                 {"mcp_servers", Json::array()}, {"disabled_plugins", Json::array()}, {"mail_archive", false}, {"mobile_approval", false},
-                {"companion", {{"enabled", false}, {"floating", false}, {"name", "Maya"}, {"style", "balanced"}}},
+                {"companion", {{"enabled", false}, {"floating", false}, {"name", "Maya"}, {"style", "balanced"},
+                               {"persona", "geralt"}, {"speak", true}, {"schedule_minutes", 0},
+                               {"schedule_prompt", "Summarize the current chat in a short checklist."}}},
                 {"voice", {{"exe", ""}, {"model", ""}}}};
     if (!settings.is_object()) return result;
     if (settings.contains("runtime") && settings["runtime"].is_string())
@@ -89,8 +91,27 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
     if (settings.contains("companion") && settings["companion"].is_object())
     {
         const auto &c = settings["companion"];
-        for (const auto *key : {"enabled", "floating"})
+        for (const auto *key : {"enabled", "floating", "speak"})
             if (c.contains(key) && c[key].is_boolean()) result["companion"][key] = c[key];
+        if (c.contains("schedule_minutes") && c["schedule_minutes"].is_number_integer())
+        {
+            const auto minutes = c["schedule_minutes"].get<int64_t>();
+            if (minutes == 60 || minutes == 240 || minutes == 1440)
+                result["companion"]["schedule_minutes"] = minutes;
+        }
+        if (c.contains("schedule_prompt") && c["schedule_prompt"].is_string())
+        {
+            const auto &prompt = c["schedule_prompt"].get_ref<const std::string &>();
+            if (!prompt.empty() && prompt.size() <= 1000 &&
+                prompt.find_first_of("\r\n\0", 0, 3) == std::string::npos)
+                result["companion"]["schedule_prompt"] = prompt;
+        }
+        if (c.contains("persona") && c["persona"].is_string())
+        {
+            const auto id = c["persona"].get<std::string>();
+            for (const auto *valid : {"geralt", "spike", "kakashi", "levi", "gojou", "tifa", "nier", "motoko", "mel", "zelda"})
+                if (id == valid) result["companion"]["persona"] = id;
+        }
         if (c.contains("name") && c["name"].is_string() && !c["name"].get_ref<const std::string &>().empty() &&
             c["name"].get_ref<const std::string &>().size() <= 48 &&
             c["name"].get_ref<const std::string &>().find_first_of("\r\n\0", 0, 3) == std::string::npos)

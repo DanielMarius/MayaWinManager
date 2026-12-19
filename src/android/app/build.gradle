@@ -1,5 +1,7 @@
 plugins { id 'com.android.application' }
 
+dependencies { implementation 'com.google.zxing:core:3.5.3' }
+
 def signing = ['MAYA_ANDROID_KEYSTORE', 'MAYA_ANDROID_STORE_PASSWORD', 'MAYA_ANDROID_KEY_ALIAS', 'MAYA_ANDROID_KEY_PASSWORD'].collect { System.getenv(it) }
 def hasReleaseSigning = signing.every { it != null && !it.isEmpty() }
 
@@ -10,7 +12,7 @@ android {
         applicationId 'org.danielmarius.maya'
         minSdk 26
         targetSdk 35
-        versionCode 10
+        versionCode 12
         versionName '0.0.10'
     }
     signingConfigs {

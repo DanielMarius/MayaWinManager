@@ -162,6 +162,16 @@ $nativeRc = @"
 106 ICON "$($build.Replace('\','/'))/Hy4.ico"
 107 ICON "$($build.Replace('\','/'))/InclusionAI.ico"
 108 ICON "$($build.Replace('\','/'))/ThinkingMachines.ico"
+301 RCDATA "$($source.Replace('\','/'))/assets/companions/geralt.png"
+302 RCDATA "$($source.Replace('\','/'))/assets/companions/spike.png"
+303 RCDATA "$($source.Replace('\','/'))/assets/companions/kakashi.png"
+304 RCDATA "$($source.Replace('\','/'))/assets/companions/levi.png"
+305 RCDATA "$($source.Replace('\','/'))/assets/companions/gojou.png"
+306 RCDATA "$($source.Replace('\','/'))/assets/companions/tifa.png"
+307 RCDATA "$($source.Replace('\','/'))/assets/companions/nier.png"
+308 RCDATA "$($source.Replace('\','/'))/assets/companions/motoko.png"
+309 RCDATA "$($source.Replace('\','/'))/assets/companions/mel.png"
+310 RCDATA "$($source.Replace('\','/'))/assets/companions/zelda.png"
 1 24 "$($manifestPath.Replace('\','/'))"
 $versionBlock
 "@
@@ -202,7 +212,7 @@ rc /nologo /fo "$build\MayaNative.res" "$nativeRcPath"
 if errorlevel 1 exit /b 1
 rc /nologo /fo "$build\MayaManagerWorker.res" "$workerRcPath"
 if errorlevel 1 exit /b 1
-cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /bigobj /W3 /DUNICODE /D_UNICODE /DNOMINMAX /I"$webviewSdk\include" /Fo"$build\obj-app\\" "$source\native\MayaNative.cpp" /Fe"$build\MayaNative.exe" /link "$build\MayaNative.res" /MANIFEST:NO /SUBSYSTEM:WINDOWS "$webviewSdk\x64\WebView2LoaderStatic.lib" /DELAYLOAD:gdiplus.dll delayimp.lib user32.lib gdi32.lib gdiplus.lib comctl32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib winhttp.lib ws2_32.lib iphlpapi.lib wbemuuid.lib crypt32.lib bcrypt.lib comdlg32.lib dwmapi.lib urlmon.lib shlwapi.lib uxtheme.lib imm32.lib oleacc.lib mfplay.lib mfplat.lib mfuuid.lib version.lib wintrust.lib
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /bigobj /W3 /DUNICODE /D_UNICODE /DNOMINMAX /I"$webviewSdk\include" /Fo"$build\obj-app\\" "$source\native\MayaNative.cpp" "$source\third_party\qrcodegen\qrcodegen.cpp" /Fe"$build\MayaNative.exe" /link "$build\MayaNative.res" /MANIFEST:NO /SUBSYSTEM:WINDOWS "$webviewSdk\x64\WebView2LoaderStatic.lib" /DELAYLOAD:gdiplus.dll delayimp.lib user32.lib gdi32.lib gdiplus.lib comctl32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib winhttp.lib ws2_32.lib iphlpapi.lib wbemuuid.lib crypt32.lib bcrypt.lib comdlg32.lib dwmapi.lib urlmon.lib shlwapi.lib uxtheme.lib imm32.lib oleacc.lib mfplay.lib mfplat.lib mfuuid.lib version.lib wintrust.lib
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Fo"$build\obj-worker\\" "$source\worker.cpp" "$source\runtime.cpp" /Fe"$build\MayaManagerWorker.exe" /link "$build\MayaManagerWorker.res" user32.lib shell32.lib ole32.lib oleaut32.lib wbemuuid.lib iphlpapi.lib winhttp.lib advapi32.lib urlmon.lib crypt32.lib wintrust.lib
 if errorlevel 1 exit /b 1
