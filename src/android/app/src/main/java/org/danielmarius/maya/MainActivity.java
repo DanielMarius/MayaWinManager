@@ -46,7 +46,7 @@ public final class MainActivity extends Activity {
     private Spinner chats;
     private EditText input;
     private TextView status;
-    private Button mic, stop, attachment, older, approval;
+    private Button mic, stop, send, attachment, older, approval;
     private String image = "";
     private int before = -1, nextBefore;
     private Wave wave;
@@ -57,9 +57,12 @@ public final class MainActivity extends Activity {
     private String currentReasoning = "";
     private volatile boolean foreground;
     private boolean polling, changing, destroyed;
+    private boolean chatRunning;
+    private long chatRun;
+    private final AtomicBoolean intervening = new AtomicBoolean(false);
+    private volatile int generation;
     private volatile AudioRecord recorder;
     private Thread audioThread;
-    private int generation;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!foreground || destroyed) return;
@@ -97,7 +100,8 @@ public final class MainActivity extends Activity {
             public void onNothingSelected(AdapterView<?> a) {}
             public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
                 if (!changing && pos < ids.size() && !ids.get(pos).equals(selected)) {
-                    selected = ids.get(pos); before = -1; generation++; showMessages(new JSONArray()); refresh();
+                    selected = ids.get(pos); before = -1; generation++; chatRunning = false; chatRun = 0;
+                    stop.setEnabled(false); send.setText("Send"); showMessages(new JSONArray()); refresh();
                 }
             }
         });
@@ -116,15 +120,18 @@ public final class MainActivity extends Activity {
         wave = new Wave(); wave.setVisibility(View.GONE); composer.addView(wave, new LinearLayout.LayoutParams(-1, dp(30)));
         LinearLayout tools = new LinearLayout(this); tools.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         mic = button("Mic"); mic.setContentDescription("Dictate with local Whisper on the paired PC");
-        stop = button("Stop"); Button send = button("Send");
+        stop = button("Stop"); send = button("Send");
         attachment = button("+ Image"); tools.addView(attachment); tools.addView(mic); tools.addView(stop); tools.addView(send); composer.addView(tools);
         attachment.setOnClickListener(v -> {
             if (!image.isEmpty()) { image = ""; attachment.setText("+ Image"); return; }
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(pick, 2);
         });
-        mic.setOnClickListener(v -> microphone()); stop.setOnClickListener(v -> action("stop", ""));
-        send.setOnClickListener(v -> action("send", input.getText().toString().trim()));
+        mic.setOnClickListener(v -> microphone()); stop.setOnClickListener(v -> stopCurrent());
+        send.setOnClickListener(v -> {
+            if (chatRunning) interruptAndSend(input.getText().toString().trim());
+            else action("send", input.getText().toString().trim());
+        });
         root.addView(composer); setContentView(root);
     }
     @Override protected void onResume() { super.onResume(); foreground = true; ui.removeCallbacks(tick); ui.post(tick); }
@@ -169,7 +176,9 @@ public final class MainActivity extends Activity {
                         nextBefore = history.optInt("before", 0);
                         older.setText(pageBefore < 0 ? "Older messages" : "Back to latest");
                         older.setEnabled(pageBefore >= 0 || nextBefore > 0);
-                        showMessages(history.optJSONArray("messages")); stop.setEnabled(history.optBoolean("running"));
+                        showMessages(history.optJSONArray("messages"));
+                        chatRunning = history.optBoolean("running"); chatRun = history.optLong("run", 0);
+                        stop.setEnabled(chatRunning); send.setText(chatRunning ? "Interrupt & send" : "Send");
                         approval.setVisibility(history.optBoolean("approval_pending") ? View.VISIBLE : View.GONE);
                     }
                     status.setText("Connected to Maya Win-Manager");
@@ -211,6 +220,64 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2); p.bottomMargin = dp(8); messages.addView(card, p);
         }
         if (follow || arr == null || arr.length() < 2) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+    }
+    private void interruptAndSend(String text) {
+        if (selected.isEmpty() || (text.isEmpty() && image.isEmpty()) || !intervening.compareAndSet(false, true)) return;
+        final String id = selected, attached = image;
+        final long run = chatRun;
+        final int seq = generation;
+        send.setEnabled(false); input.setEnabled(false); attachment.setEnabled(false); mic.setEnabled(false);
+        status.setText("Stopping the current reply…");
+        network.execute(() -> {
+            try {
+                JSONObject stopped = connection.request(op("interrupt").put("id", id).put("run", run));
+                if (stopped.has("error")) throw new Exception(stopped.optString("error"));
+                boolean ready = false;
+                long deadline = android.os.SystemClock.elapsedRealtime() + 90000;
+                while (android.os.SystemClock.elapsedRealtime() < deadline && foreground && generation == seq) {
+                    JSONObject history = connection.request(op("history").put("id", id), 10000);
+                    if (history.has("error")) throw new Exception(history.optString("error"));
+                    Intervention.Next next = Intervention.next(run, history.optLong("run", 0), history.optBoolean("running"));
+                    if (next == Intervention.Next.CHANGED) throw new Exception("The chat changed. Your draft was preserved.");
+                    if (next == Intervention.Next.SEND) { ready = true; break; }
+                    Thread.sleep(750);
+                }
+                if (!ready || !foreground || generation != seq)
+                    throw new Exception("Follow-up not sent. Check the chat and your draft.");
+                JSONObject result = connection.request(op("followup").put("id", id).put("run", run)
+                    .put("text", text).put("image", attached));
+                if (result.has("error")) throw new Exception(result.optString("error"));
+                ui.post(() -> {
+                    intervening.set(false);
+                    if (destroyed) return;
+                    finishIntervention();
+                    if (selected.equals(id) && input.getText().toString().trim().equals(text) && image.equals(attached)) {
+                        input.setText(""); image = ""; attachment.setText("+ Image"); before = -1; generation++;
+                    }
+                    refresh();
+                });
+            } catch (Exception e) {
+                ui.post(() -> {
+                    intervening.set(false);
+                    if (!destroyed) { finishIntervention(); error(e); }
+                });
+            }
+        });
+    }
+    private void finishIntervention() {
+        send.setEnabled(true); input.setEnabled(true); attachment.setEnabled(true); mic.setEnabled(true);
+    }
+    private void stopCurrent() {
+        if (!chatRunning || selected.isEmpty() || chatRun <= 0) return;
+        final String id = selected; final long run = chatRun;
+        stop.setEnabled(false); status.setText("Stopping the current reply…");
+        network.execute(() -> {
+            try {
+                JSONObject result = connection.request(op("stop").put("id", id).put("run", run), 10000);
+                if (result.has("error")) throw new Exception(result.optString("error"));
+                ui.post(() -> { if (!destroyed) refresh(); });
+            } catch (Exception e) { ui.post(() -> { if (!destroyed) { stop.setEnabled(true); error(e); } }); }
+        });
     }
     private void action(String operation, String text) {
         if (selected.isEmpty() || ("send".equals(operation) && text.isEmpty() && image.isEmpty())) return;

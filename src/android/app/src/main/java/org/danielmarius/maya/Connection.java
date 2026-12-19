@@ -70,6 +70,9 @@ final class Connection {
         host = h; port = p; pin = fingerprint.toUpperCase(java.util.Locale.US);
     }
     JSONObject request(JSONObject payload) throws Exception {
+        return request(payload, 200000);
+    }
+    JSONObject request(JSONObject payload, int readTimeout) throws Exception {
         final String expected = pin;
         if (expected.length() != 64) throw new Exception("Pairing details are missing.");
         X509TrustManager trust = new X509TrustManager() {
@@ -95,7 +98,7 @@ final class Connection {
         c.setSSLSocketFactory(ssl.getSocketFactory());
         // The user verified the exact certificate fingerprint above.
         c.setHostnameVerifier((hostname, session) -> hostname.equals(host));
-        c.setInstanceFollowRedirects(false); c.setConnectTimeout(5000); c.setReadTimeout(200000);
+        c.setInstanceFollowRedirects(false); c.setConnectTimeout(5000); c.setReadTimeout(readTimeout);
         c.setRequestMethod("POST"); c.setDoOutput(true); c.setRequestProperty("Content-Type", "application/json");
         if (!token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
         byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);

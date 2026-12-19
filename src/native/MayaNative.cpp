@@ -1071,6 +1071,7 @@ std::string g_deleteFile;
 std::string g_deleteThen;
 bool g_deleteFiles = false;
 std::wstring g_jobChatId;
+uint64_t g_mobileChatRun = 0;
 Message g_answer;
 Clock::time_point g_actionAt;
 
@@ -8828,6 +8829,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
     g_answer.role = "assistant";
     g_answer.jobId = resumeJob;
     g_jobChatId = chat.id;
+    ++g_mobileChatRun;
     g_actionAt = Clock::now();
     EnableBusy(true);
     ++g_contextSeq;
@@ -10051,6 +10053,7 @@ void StyleNativeToggle(HWND);
 #include "maya_mobile.h"
 #include "maya_mobile_skills.h"
 #include "maya_mobile_overview.h"
+#include "maya_mobile_intervention.h"
 #include "maya_mobile_approval.h"
 maya_mobile::Bridge g_mobileBridge;
 maya_mobile::ApprovalTicket *g_mobileApproval = nullptr; // UI thread, while the review dialog is open.
@@ -15546,17 +15549,24 @@ Json HandleMobileRequest(const Json &input)
         const auto efforts = ChatSamplingEfforts(ChatSamplingFamily(g_health.value("model", std::string())));
         const bool approvalPending = running && g_mobileApproval && g_harnessPrefs.value("mobile_approval", false) &&
             g_mobileApproval->Matches(U(id), g_mobileApproval->nonce);
-        return {{"messages", messages}, {"running", running}, {"before", first}, {"approval_pending", approvalPending},
+        return {{"messages", messages}, {"running", running}, {"run", id == g_jobChatId ? g_mobileChatRun : uint64_t(0)},
+                {"before", first}, {"approval_pending", approvalPending},
                 {"reasoning", U(ChatThinking(*it))}, {"reasoning_options", efforts}};
     }
-    if (op == "stop")
+    if (op == "interrupt" || op == "stop")
     {
-        if (g_busy != J_CHAT || id != g_jobChatId) return {{"error", "This chat has no active response."}};
+        if (!maya_mobile::MobileInterventionReady(g_busy == J_CHAT && !g_cancelled.load(), id == g_jobChatId,
+                                                   g_mobileChatRun, input, "run", false))
+            return {{"error", "This response has changed or already stopped."}};
         StopChat();
         return {{"ok", true}};
     }
-    if (op == "send")
+    if (op == "send" || op == "followup")
     {
+        if (op == "followup" && !maya_mobile::MobileInterventionReady(
+                g_busy == J_NONE && g_modelSettingsRequestInFlight == J_NONE, id == g_jobChatId, g_mobileChatRun,
+                input, "run", GetWindowTextLengthW(g_input) != 0 || !g_attachments.empty() || g_editMessage >= 0))
+            return {{"error", "The chat changed or a desktop draft is open. Your follow-up was not sent."}};
         const auto text = input.value("text", std::string());
         std::string image;
         const auto encoded = input.value("image", std::string());

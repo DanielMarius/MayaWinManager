@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 4 - Mobile interruption and follow-up
+
+- Add Interrupt & send on Android. Stop the observed reply, wait for that turn to finish and send the follow-up with its attachment.
+- Reject stale turn IDs and protect desktop drafts. Keep the mobile draft if the operation cannot complete.
+
 ## 0.0.10 Rev 3 - Companion and mobile skills
 
 - Add an optional floating companion with live status, drag positioning, click to open Chat and right-click to hide.

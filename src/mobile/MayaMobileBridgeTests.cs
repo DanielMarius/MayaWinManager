@@ -113,6 +113,10 @@ internal static class MayaMobileBridgeTests
             Call("{\"op\":\"history\",\"id\":\"fixture\"}", token, Fingerprint, 200);
             Call("{\"op\":\"send\",\"text\":\"fixture\"}", token, Fingerprint, 200);
             Call("{\"op\":\"stop\"}", token, Fingerprint, 200);
+            Call("{\"op\":\"interrupt\",\"id\":\"fixture\",\"run\":1}", token, Fingerprint, 200);
+            Call("{\"op\":\"followup\",\"id\":\"fixture\",\"run\":1,\"text\":\"fixture\"}", token, Fingerprint, 200);
+            Call("{\"op\":\"interrupt\"}", null, Fingerprint, 401);
+            Call("{\"op\":\"followup\"}", null, Fingerprint, 401);
             Call("{\"op\":\"transcribe\"}", token, Fingerprint, 200);
             Check(Call("{\"op\":\"overview\"}", token, Fingerprint, 200).Contains("ok"), "Overview did not reach Manager.");
             Call("{\"op\":\"reasoning\",\"id\":\"fixture\",\"effort\":\"high\"}", token, Fingerprint, 200);

@@ -8,6 +8,7 @@
 #include "maya_mobile_overview.h"
 #include "maya_mobile_approval.h"
 #include "maya_mobile_skills.h"
+#include "maya_mobile_intervention.h"
 #include <cassert>
 #include <iostream>
 
@@ -153,6 +154,13 @@ int wmain(int argc, wchar_t **argv)
     assert(overview.dump().find("not-for-mobile") == std::string::npos && overview.dump().find("private-path") == std::string::npos);
     assert(maya_mobile::MobileReasoningAllowed("high", {"none", "high"}));
     assert(!maya_mobile::MobileReasoningAllowed("invalid", {"none", "high"}));
+    const Json run = {{"run", uint64_t(7)}};
+    assert(maya_mobile::MobileInterventionReady(true, true, 7, run, "run", false));
+    assert(!maya_mobile::MobileInterventionReady(false, true, 7, run, "run", false));
+    assert(!maya_mobile::MobileInterventionReady(true, false, 7, run, "run", false));
+    assert(!maya_mobile::MobileInterventionReady(true, true, 8, run, "run", false));
+    assert(!maya_mobile::MobileInterventionReady(true, true, 7, run, "run", true));
+    assert(!maya_mobile::MobileRunMatches(Json{{"run", "7"}}, "run", true, 7));
     std::atomic_bool cancel{false};
     const auto transcript = maya_voice::Transcribe(argv[2], argv[2], pcm, cancel);
     assert(transcript.error.empty() && transcript.text == "Fixture transcription");

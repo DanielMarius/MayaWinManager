@@ -28,3 +28,7 @@ Native tests cover catalog discovery and toggles, all bundled skill instructions
 The 16 native regression groups passed, including the isolated TLS bridge. All 31 public catalog tools also passed requests against the actual GitHub and Hugging Face APIs using public example repositories. The Android debug APK built successfully. The optional live catalog test is in src/native/agent_public_live_tests.cpp and is kept out of the default offline regression suite. Catalog schemas are exposed on demand to keep ordinary chat requests small.
 
 The private WebView2 browser also passed its live public-page navigation, screenshot, snapshot, click and typing checks. The Windows UI Automation fixture passed on an isolated desktop. Run -DesktopFixture on Windows to repeat the latter without switching the user's desktop. Browser and desktop actions retain their individual approval gates.
+
+## Mobile interruption
+
+Interrupt & send stops the specific reply observed on the phone and waits for the Manager to become idle before sending the new message. A per-turn ID rejects stale requests. Desktop drafts and concurrent work are preserved. The phone retains its draft on failure. This does not inject instructions into a model stream. The next reply starts after the stop completes.
