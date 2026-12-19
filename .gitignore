@@ -26,6 +26,7 @@
 /Broker/runtime/
 
 # Local compiler scratch and diagnostics.
+/runtime/
 .build-*/
 build-*/
 /.verify-ui-*/

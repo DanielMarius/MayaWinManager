@@ -73,4 +73,4 @@ Live inspection found that switching the companion back on required Save. Apply 
 
 The signed Manager was launched from Explorer without elevation. A restart through its controls restored Maya v1.2.30, with the selected model healthy and the lifecycle log recording the previous processes' exit codes. A live Agent chat completed web search, page fetch and weather calls and returned a sourced forecast. The Plugins and skills page opened normally.
 
-Neo verified the APK hash and installed `org.danielmarius.maya` version 0.0.10 on the connected A51. Physical pairing, live microphone capture and real Whisper transcription remain unverified. Pairing is disabled until explicitly enabled on the PC and the phone is unlocked for setup.
+Neo verified the APK hash and installed `org.danielmarius.maya` version 0.0.10 on the connected A51. The native transcription pipe also passed with official Whisper.cpp b5907, the verified base model and a public speech recording. Physical pairing and live microphone capture remain unverified. Pairing is disabled until explicitly enabled on the PC and the phone is unlocked for setup.

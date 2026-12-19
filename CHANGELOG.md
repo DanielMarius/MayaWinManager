@@ -4,6 +4,7 @@
 
 - Apply and save both directions of the companion switches immediately. Re-enabling the companion now restores its floating window without requiring Save.
 - Verify a live Agent chat with web search, page fetch and weather tools. The Android 0.0.10 APK was installed on the A51; physical pairing and microphone testing remain pending.
+- Verify the native transcription pipe with official Whisper.cpp b5907 and its base model using a public speech recording. The local runtime stays outside Git.
 
 ## 0.0.10 Rev 7 - Navigation and companion reliability
 
