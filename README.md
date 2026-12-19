@@ -2,7 +2,7 @@
 
 > **Independent project.** Maya Win-Manager is not affiliated with or endorsed by [Project Maya](https://github.com/mw00/project-maya). It uses the upstream Maya Engine and provides a separate native Windows management application.
 
-**Branch:** Dev · **Version:** 0.0.10 Rev 0 · **Maintainer:** DanielMarius
+**Branch:** Dev · **Version:** 0.0.10 Rev 3 · **Maintainer:** DanielMarius
 
 This branch is the active development line. Revisions may change frequently and are tested before promotion.
 
@@ -21,7 +21,7 @@ Win-Manager is a native C++17 Windows x64 application for installing and managin
 | Models | Browse installed profiles and the Maya catalog. Open a card for details, download a supported model and switch to its profile when ready. Switching can interrupt inference. |
 | Settings | Save the Maya endpoint and Windows behavior. Engine options may require a controlled restart. The Settings menu also opens the pages below. |
 | Plugins and skills | Inspect discovered skills, native tools and configured MCP connectors. Open a card's settings to view details and enable or disable it. Connectors require their own configuration and approval. |
-| Companion | Optionally customize the assistant's name and style, set local Whisper paths, and enable Android pairing on a trusted network. |
+| Companion | Customize the assistant name and style, optionally show its floating status window, set local Whisper paths, and enable Android pairing on a trusted network. |
 | Usage | Review token usage and estimated savings. Edit model prices or restore built-in prices. |
 | Chat defaults | Set reasoning, context, sampling and tool approvals. Open the Agent catalog to inspect tools, skills and connectors. |
 | Connect your tools | Copy the API endpoint, manage the optional key override and configure trusted MCP servers. The override is stored in Windows Credential Manager. |
@@ -37,7 +37,7 @@ Install [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and a compatible 
 
 Build the Android app from `src/android` with Android SDK 35, JDK 17 or newer and Gradle 8.14.2. Run `gradle :app:assembleDebug` from that directory. Enable Android pairing in Companion, enter the PC's LAN IPv4 address and port in the app, and verify the full SHA-256 fingerprint on the PC before entering the one-time code. The bridge is off by default. Restart pairing to revoke the current token or issue a new code. Keep both devices on a trusted LAN. To allow a paired phone to review pending agent tool calls, separately enable the mobile approval option in Companion and save. Each call still requires a one-time decision. Android dictation sends audio over the pinned TLS connection to the PC's configured Whisper installation.
 
-The Android client supports chat, thoughts, reasoning selection, images, live interruption, dictation and a read-only model, monitor and usage overview. Windows installation, Broker lifecycle and system settings remain on the PC. See [design and validation notes](docs/agent-0.0.10-research.md).
+The Android client supports chat, thoughts, reasoning selection, images, live interruption, dictation, skill toggles and a read-only model, monitor and usage overview. Plugin status is visible on the phone; tool permissions stay on the PC. The optional floating companion opens Chat when clicked and can be hidden from its right-click menu. Windows installation, Broker lifecycle and system settings remain on the PC. See [design and validation notes](docs/agent-0.0.10-research.md).
 
 ## Install and build
 

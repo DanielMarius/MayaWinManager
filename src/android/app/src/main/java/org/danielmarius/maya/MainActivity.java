@@ -276,8 +276,55 @@ public final class MainActivity extends Activity {
     private void details() {
         if (connection.token.isEmpty()) { status.setText("Pair with Win-Manager first."); return; }
         new AlertDialog.Builder(this).setTitle("Chat details")
-            .setItems(new String[]{"Monitor, models and usage", "Reasoning · " + (currentReasoning.isEmpty() ? "unavailable" : currentReasoning)},
-                (dialog, which) -> { if (which == 0) overview(); else reasoning(); }).show();
+            .setItems(new String[]{"Monitor, models and usage", "Reasoning · " + (currentReasoning.isEmpty() ? "unavailable" : currentReasoning), "Plugins and skills"},
+                (dialog, which) -> { if (which == 0) overview(); else if (which == 1) reasoning(); else skills(); }).show();
+    }
+    private void skills() {
+        status.setText("Loading plugins and skills…");
+        network.execute(() -> {
+            try {
+                JSONObject response = connection.request(op("skills"));
+                if (response.has("error")) throw new Exception(response.optString("error"));
+                JSONArray cards = response.getJSONArray("cards");
+                ui.post(() -> {
+                    if (destroyed || !foreground) return;
+                    status.setText("Connected to Maya Win-Manager");
+                    LinearLayout list = column();
+                    list.setPadding(dp(12), dp(8), dp(12), dp(8));
+                    for (int i = 0; i < cards.length(); i++) {
+                        JSONObject card = cards.optJSONObject(i); if (card == null) continue;
+                        String id = card.optString("id"), kind = card.optString("kind");
+                        String title = card.optString("title"), description = card.optString("description");
+                        if ("Skill".equals(kind)) {
+                            CheckBox box = new CheckBox(this);
+                            box.setText(title + "\n" + description); box.setTextColor(TEXT);
+                            box.setChecked(card.optBoolean("enabled"));
+                            box.setOnClickListener(v -> {
+                                boolean enabled = box.isChecked(); box.setEnabled(false);
+                                network.execute(() -> {
+                                    try {
+                                        JSONObject result = connection.request(op("skill_set").put("name", id).put("enabled", enabled));
+                                        if (result.has("error")) throw new Exception(result.optString("error"));
+                                        ui.post(() -> box.setEnabled(true));
+                                    } catch (Exception e) {
+                                        ui.post(() -> { box.setChecked(!enabled); box.setEnabled(true); error(e); });
+                                    }
+                                });
+                            });
+                            list.addView(box);
+                        } else {
+                            TextView item = label(kind + " · " + title + " · " +
+                                (card.optBoolean("enabled") ? "ON" : "OFF") + "\n" + description +
+                                "\nConfigure this capability on the PC.", 14, MUTED);
+                            item.setPadding(dp(8), dp(10), dp(8), dp(10)); list.addView(item);
+                        }
+                    }
+                    ScrollView pane = new ScrollView(this); pane.addView(list);
+                    new AlertDialog.Builder(this).setTitle("Plugins and skills").setView(pane)
+                        .setPositiveButton("Close", null).show();
+                });
+            } catch (Exception e) { ui.post(() -> error(e)); }
+        });
     }
     private void reasoning() {
         if (selected.isEmpty() || reasoningOptions.isEmpty()) { status.setText("Open a chat first."); return; }

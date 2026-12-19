@@ -45,7 +45,7 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
     Json result{{"runtime", "maya-agent"}, {"workspace", ""}, {"tool_approval", "ask"},
                 {"reasoning", "model"}, {"mcp", false}, {"web_search", true}, {"desktop", false}, {"searxng_url", ""},
                 {"mcp_servers", Json::array()}, {"disabled_plugins", Json::array()}, {"mail_archive", false}, {"mobile_approval", false},
-                {"companion", {{"enabled", false}, {"name", "Maya"}, {"style", "balanced"}}},
+                {"companion", {{"enabled", false}, {"floating", false}, {"name", "Maya"}, {"style", "balanced"}}},
                 {"voice", {{"exe", ""}, {"model", ""}}}};
     if (!settings.is_object()) return result;
     if (settings.contains("runtime") && settings["runtime"].is_string())
@@ -89,7 +89,8 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
     if (settings.contains("companion") && settings["companion"].is_object())
     {
         const auto &c = settings["companion"];
-        if (c.contains("enabled") && c["enabled"].is_boolean()) result["companion"]["enabled"] = c["enabled"];
+        for (const auto *key : {"enabled", "floating"})
+            if (c.contains(key) && c[key].is_boolean()) result["companion"][key] = c[key];
         if (c.contains("name") && c["name"].is_string() && !c["name"].get_ref<const std::string &>().empty() &&
             c["name"].get_ref<const std::string &>().size() <= 48 &&
             c["name"].get_ref<const std::string &>().find_first_of("\r\n\0", 0, 3) == std::string::npos)
@@ -121,6 +122,16 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
         result["agent_skills"] = std::move(selected);
     }
     return result;
+}
+
+// Preserve settings owned by other pages when saving the Chat defaults controls.
+inline Json MergeHarnessChatControls(Json current, const Json &controls)
+{
+    if (!current.is_object()) current = Json::object();
+    for (const auto *key : {"runtime", "workspace", "searxng_url", "reasoning", "tool_approval",
+                            "mcp", "web_search", "desktop"})
+        if (controls.contains(key)) current[key] = controls[key];
+    return NormalizeHarnessChatSettings(current);
 }
 
 inline Json ChatHarnessSettings(const Json &prefs)

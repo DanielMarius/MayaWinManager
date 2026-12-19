@@ -32,3 +32,7 @@ The private browser passed live navigation, snapshots, screenshots, clicking and
 ## Revision 2 verification
 
 All 16 native regression groups passed with private desktop fixtures. The mobile review dialog passed allow, deny, stale and single-use checks. The signed x64 candidate and Android debug APK built successfully. Physical Android pairing, microphone capture with a real Whisper model and live model tool selection still need verification. The running Maya Engine and Manager were left unchanged.
+
+## Revision 3 verification
+
+Native regression tests and the Android debug build passed. The floating companion was tested on a private desktop. Mobile skill selection stays disabled while work is active. Physical Android pairing, microphone capture with a real Whisper model and live model selection remain unverified. Maya Engine and the running Manager were not restarted.

@@ -7,6 +7,7 @@
 #include "maya_mobile.h"
 #include "maya_mobile_overview.h"
 #include "maya_mobile_approval.h"
+#include "maya_mobile_skills.h"
 #include <cassert>
 #include <iostream>
 
@@ -31,6 +32,20 @@ int wmain(int argc, wchar_t **argv)
     assert(!ToolArgumentsValid("skill_view", Json{{"name", "../secret"}}, enabled));
     assert(!ToolArgumentsValid("skill_view", Json{{"name", "unknown"}}, enabled));
     auto prefs = NormalizeHarnessChatSettings();
+    auto savedPrefs = NormalizeHarnessChatSettings(Json{
+        {"mobile_approval", true}, {"mail_archive", true}, {"companion", {{"enabled", true}, {"floating", true}}},
+        {"voice", {{"exe", "fixture"}}}, {"agent_skills", Json::array({catalog.front().name})}});
+    const auto merged = MergeHarnessChatControls(savedPrefs, Json{{"web_search", false}});
+    assert(merged["mobile_approval"] == true && merged["mail_archive"] == true && merged["web_search"] == false);
+    assert(merged["companion"]["floating"] == true && merged["voice"]["exe"] == "fixture");
+    assert(merged["agent_skills"].size() == 1);
+    auto mobileCards = maya_mobile::SkillsView(savedPrefs, catalog);
+    assert(mobileCards["cards"].size() >= catalog.size());
+    Json selection;
+    assert(maya_mobile::SetSkillSelection(savedPrefs, catalog, catalog.front().name, false, selection) && selection.empty());
+    assert(maya_mobile::SetSkillSelection(savedPrefs, catalog, catalog.front().name, true, selection) && selection.size() == 1);
+    assert(!maya_mobile::SetSkillSelection(savedPrefs, catalog, "../bad", true, selection));
+    assert(!maya_mobile::SetSkillSelection(savedPrefs, catalog, "unavailable-skill", true, selection));
     auto cards = maya_plugin_settings::Cards(prefs, catalog);
     assert(cards.size() >= catalog.size() + 4);
     prefs = maya_plugin_settings::SetAllowed(prefs, "maya.public-catalog", false);

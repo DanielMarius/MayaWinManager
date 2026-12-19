@@ -11,7 +11,7 @@ constexpr int PageSize = 6;
 struct CardControls { HWND title{}, description{}, button{}, toggle{}; };
 static CardControls rows[PageSize];
 static HWND heading{}, subtitle{}, pageLabel{}, previous{}, next{}, details{}, detailText{}, toggle{}, configure{}, import{}, back{};
-static HWND companionTitle{}, companionHelp{}, companionEnabled{}, companionName{}, companionStyle{},
+static HWND companionTitle{}, companionHelp{}, companionEnabled{}, companionFloating{}, companionName{}, companionStyle{},
     companionSave{}, companionOpen{}, companionStatus{}, voiceLabel{}, voiceExe{}, voiceModel{}, voiceExeBrowse{}, voiceModelBrowse{},
     mobileTitle{}, mobileStatus{}, mobileToggle{}, mobileCopy{}, mobileApprove{}, mobileSave{};
 static std::vector<maya_plugin_settings::Card> cards;
@@ -51,6 +51,9 @@ inline void Create()
     companionEnabled = CreateWindowW(L"BUTTON", L"Enable companion", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
                                       0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     StyleNativeToggle(companionEnabled);
+    companionFloating = CreateWindowW(L"BUTTON", L"Show floating companion", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
+                                      0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+    StyleNativeToggle(companionFloating);
     companionName = Edit(L"", ES_AUTOHSCROLL, 0);
     SendMessageW(companionName, EM_SETLIMITTEXT, 48, 0);
     companionStyle = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | NativeThemedDropdownStyle,
@@ -122,6 +125,7 @@ inline void LoadCompanion()
 {
     const auto c = g_harnessPrefs.value("companion", Json::object());
     SendMessageW(companionEnabled, BM_SETCHECK, c.value("enabled", false) ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(companionFloating, BM_SETCHECK, c.value("floating", false) ? BST_CHECKED : BST_UNCHECKED, 0);
     SetText(companionName, W(c.value("name", std::string("Maya"))));
     SendMessageW(companionStyle, CB_RESETCONTENT, 0, 0);
     for (auto title : {L"Balanced", L"Concise", L"Coach"}) SendMessageW(companionStyle, CB_ADDSTRING, 0, (LPARAM)title);
@@ -147,7 +151,7 @@ inline void Visible(bool plugins, bool companion)
         for (HWND h : {rows[i].title, rows[i].description, rows[i].button, rows[i].toggle})
             SetPageControlVisible(h, show ? SW_SHOW : SW_HIDE);
     }
-    for (HWND h : {companionTitle, companionHelp, companionEnabled, companionName, companionStyle,
+    for (HWND h : {companionTitle, companionHelp, companionEnabled, companionFloating, companionName, companionStyle,
                     companionSave, companionOpen, companionStatus, voiceLabel, voiceExe, voiceModel, voiceExeBrowse, voiceModelBrowse,
                     mobileTitle, mobileStatus, mobileToggle, mobileCopy, mobileApprove, mobileSave})
         SetPageControlVisible(h, companion ? SW_SHOW : SW_HIDE);
@@ -193,6 +197,7 @@ inline void Layout(int x, int y, int width)
         Place(companionTitle, x + 12, y + 12, width - 24, 24);
         Place(companionHelp, x + 12, y + 42, width - 24, 40);
         Place(companionEnabled, x + 12, y + 90, 200, 30);
+        Place(companionFloating, x + 224, y + 90, std::min(250, std::max(1, width - 236)), 30);
         Place(companionName, x + 12, y + 132, std::min(280, width - 24), 34);
         Place(companionStyle, x + 12, y + 178, std::min(220, width - 24), 140);
         Place(companionSave, x + 12, y + 228, 150, 34);
@@ -281,8 +286,10 @@ inline bool Command(int id)
             settings["voice"] = {{"exe", exe}, {"model", model}};
             settings["mobile_approval"] = SendMessageW(mobileApprove, BM_GETCHECK, 0, 0) == BST_CHECKED;
             settings["companion"] = {{"enabled", SendMessageW(companionEnabled, BM_GETCHECK, 0, 0) == BST_CHECKED},
+                {"floating", SendMessageW(companionFloating, BM_GETCHECK, 0, 0) == BST_CHECKED},
                 {"name", name}, {"style", style == 1 ? "concise" : style == 2 ? "coach" : "balanced"}};
-            if (Save(settings)) SetText(companionStatus, L"Companion settings saved.");
+            if (Save(settings)) SetText(companionStatus, ApplyCompanionWindow()
+                ? L"Companion settings saved." : L"Settings saved. The floating window could not open.");
         }
         else if (id == CompanionOpen) ShowPage(CHAT);
         return true;

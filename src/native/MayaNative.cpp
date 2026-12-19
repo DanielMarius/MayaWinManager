@@ -32,6 +32,7 @@
 #include "maya_agent_webview.h"
 #include "agent_skills.h"
 #include "maya_voice.h"
+#include "maya_companion_window.h"
 #include "agent_plugin_settings.h"
 #include "maya_agent_public_catalog.h"
 #include "agent_workspace.h"
@@ -219,6 +220,7 @@ constexpr UINT NativeCompactToggleId = 219, NativeTrayOpenId = 224, NativeTrayCo
                NativeTrayExitId = 226, NativeTrayMessageId = WM_APP + 20, NativeHarnessApprovalMessage = WM_APP + 22,
                NativeHarnessQuestionsMessage = WM_APP + 23,
                NativeChatFollowLatestMessage = WM_APP + 24, NativeComposerAlignMessage = WM_APP + 25,
+               NativeCompanionOpenMessage = WM_APP + 26, NativeCompanionHideMessage = WM_APP + 27,
                NativeRestartTimerId = 14,
                 NativeBrokerSwitchAnimationTimerId = 15, NativeBrokerStatusPollTimerId = 16,
                 NativeHourlyUpdateCheckTimerId = 17, NativeUpdateProgressTimerId = 18;
@@ -4278,10 +4280,8 @@ bool SaveHarnessChatSettingsFromControls()
                   {"agent_skills", g_harnessPrefs.value("agent_skills", Json::array())},
                   {"mcp_servers", g_harnessPrefs.value("mcp_servers", Json::array())},
                   {"disabled_plugins", g_harnessPrefs.value("disabled_plugins", Json::array())},
-                  {"mail_archive", g_harnessPrefs.value("mail_archive", false)},
-                  {"companion", g_harnessPrefs.value("companion", Json::object())},
-                  {"voice", g_harnessPrefs.value("voice", Json::object())}};
-        next = NormalizeHarnessChatSettings(next);
+                  {"mail_archive", g_harnessPrefs.value("mail_archive", false)}};
+        next = MergeHarnessChatControls(g_harnessPrefs, next);
         const auto previous = g_harnessPrefs;
         g_harnessPrefs = next;
         if (!SaveChatPreferences(g_defaultSystem, g_showThinking))
@@ -6583,6 +6583,38 @@ void UndoPendingChatDelete()
     Layout();
 }
 void ShowFolderMenu(HWND owner, int contextIndex = -1, POINT contextPoint = {});
+maya_companion::Status CompanionStatus()
+{
+    const auto c = g_harnessPrefs.value("companion", Json::object());
+    return {W(c.value("name", std::string("Maya"))),
+            g_busy == J_CHAT ? L"Writing a reply" : g_busy != J_NONE ? L"Working" :
+            g_online ? L"Ready · click to open chat" : L"Maya offline"};
+}
+
+bool ApplyCompanionWindow()
+{
+    const auto c = g_harnessPrefs.value("companion", Json::object());
+    if (!c.value("enabled", false) || !c.value("floating", false))
+    { maya_companion::Hide(); return true; }
+    return maya_companion::Show(g_hwnd, g_inst, g_mayaIconSmall, g_font, g_bold,
+                                NativeCompanionOpenMessage, CompanionStatus);
+}
+
+void HideCompanionPreference()
+{
+    auto settings = g_harnessPrefs;
+    settings["companion"]["floating"] = false;
+    const auto previous = g_harnessPrefs;
+    g_harnessPrefs = NormalizeHarnessChatSettings(settings);
+    if (!SaveChatPreferences(g_defaultSystem, g_showThinking))
+    {
+        g_harnessPrefs = previous;
+        ApplyCompanionWindow();
+        SetText(g_status, L"Could not save the companion setting.");
+    }
+    if (g_page == COMPANION) maya_plugin_ui::LoadCompanion();
+}
+
 void PrepareCompanionAction(int action)
 {
     if (GetWindowTextLengthW(g_input) || !g_attachments.empty())
@@ -10017,6 +10049,7 @@ HWND Edit(const wchar_t *, DWORD, int);
 void StyleDropdown(HWND);
 void StyleNativeToggle(HWND);
 #include "maya_mobile.h"
+#include "maya_mobile_skills.h"
 #include "maya_mobile_overview.h"
 #include "maya_mobile_approval.h"
 maya_mobile::Bridge g_mobileBridge;
@@ -15412,6 +15445,21 @@ Json HandleMobileRequest(const Json &input)
         ShowMobilePairing();
         return {{"ok", true}};
     }
+    if (op == "skills" || op == "skill_set")
+    {
+        const auto skills = LoadMayaAgentSkillCatalog(g_harnessPrefs);
+        if (op == "skills") return maya_mobile::SkillsView(g_harnessPrefs, skills);
+        if (g_busy != J_NONE || g_modelSettingsRequestInFlight != J_NONE ||
+            !input.contains("enabled") || !input["enabled"].is_boolean())
+            return {{"error", "Manager is busy or the skill selection is invalid."}};
+        Json selection;
+        if (!maya_mobile::SetSkillSelection(g_harnessPrefs, skills, input.value("name", std::string()),
+                                            input["enabled"].get<bool>(), selection))
+            return {{"error", "This skill is unavailable."}};
+        if (!SaveMayaAgentSkillSelection(selection)) return {{"error", "Could not save the skill selection."}};
+        if (g_page == PLUGINS_SKILLS) maya_plugin_ui::Refresh();
+        return {{"ok", true}};
+    }
     if (op == "overview")
         return maya_mobile::MobileOverview(g_health, g_metrics, g_modelData, g_usageData, g_savingsData,
                                            g_online, g_usagePeriod);
@@ -15560,6 +15608,18 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         SetEvent(request->done);
         return 0;
     }
+    if (m == NativeCompanionOpenMessage)
+    {
+        ShowWindow(h, IsIconic(h) ? SW_RESTORE : SW_SHOW);
+        SetForegroundWindow(h);
+        ShowPage(CHAT);
+        return 0;
+    }
+    if (m == NativeCompanionHideMessage)
+    {
+        HideCompanionPreference();
+        return 0;
+    }
     if (m == NativeComposerAlignMessage)
     {
         g_composerAlignPending = false;
@@ -15675,6 +15735,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         DragAcceptFiles(h, TRUE);
         CreateUi();
         LoadChatPreferences();
+        ApplyCompanionWindow();
         Layout();
         UpdateConnectPage();
         LoadFolders();
@@ -21880,6 +21941,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     if (m == WM_DESTROY)
     {
+        maya_companion::Hide();
         g_mobileBridge.Stop(); // Only the opt-in helper owned by this Manager.
         g_voiceRecorder.Shutdown();
         KillTimer(h, 1);

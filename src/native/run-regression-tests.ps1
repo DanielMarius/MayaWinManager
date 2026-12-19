@@ -186,12 +186,14 @@ if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /Fo"$objectRoot\private_desktop_test_runner.obj" src\native\private_desktop_test_runner.cpp /Fe"$runner" /link user32.lib
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\approval-dialog.obj" src\native\maya_mobile_approval_dialog_tests.cpp /Fe"$objectRoot\approval-dialog.exe" /link user32.lib comctl32.lib
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\companion-window.obj" src\native\maya_companion_window_tests.cpp /Fe"$objectRoot\companion-window.exe" /link user32.lib gdi32.lib
+if errorlevel 1 exit /b 1
 exit /b %errorlevel%
 "@
     [IO.File]::WriteAllText($compile, $compileCommand, [Text.Encoding]::ASCII)
     $compiler = Start-Process $env:ComSpec -ArgumentList @('/d','/c',('"' + $compile + '"')) -WindowStyle Hidden -Wait -PassThru
     if ($compiler.ExitCode -ne 0) { throw 'Desktop fixture compilation failed.' }
-    foreach ($fixtureExe in @($exe, (Join-Path $objectRoot 'approval-dialog.exe'))) {
+    foreach ($fixtureExe in @($exe, (Join-Path $objectRoot 'approval-dialog.exe'), (Join-Path $objectRoot 'companion-window.exe'))) {
         $fixture = Start-Process $runner -ArgumentList ('"' + $fixtureExe + '"') -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput (Join-Path $runRoot ('desktop-' + [IO.Path]::GetFileNameWithoutExtension($fixtureExe) + '-out.log')) -RedirectStandardError (Join-Path $runRoot ('desktop-' + [IO.Path]::GetFileNameWithoutExtension($fixtureExe) + '-err.log'))
         Get-Content -LiteralPath (Join-Path $runRoot ('desktop-' + [IO.Path]::GetFileNameWithoutExtension($fixtureExe) + '-out.log'))
         if ($fixture.ExitCode -ne 0) {

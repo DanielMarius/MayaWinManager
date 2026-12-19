@@ -1,5 +1,11 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 3 - Companion and mobile skills
+
+- Add an optional floating companion with live status, drag positioning, click to open Chat and right-click to hide.
+- Preserve companion, voice and mobile preferences when saving Chat defaults.
+- Show the plugin and skill catalog on paired Android devices. Allow existing skills to be toggled while the Manager is idle.
+
 ## 0.0.10 Rev 2 — Paired tool reviews
 
 - Add an optional mobile review of pending tool requests. The paired device shows the complete arguments and can allow once or deny. Enable this separately in Companion settings.
