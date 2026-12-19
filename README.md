@@ -2,7 +2,7 @@
 
 > **Independent project.** Maya Win-Manager is not affiliated with or endorsed by [Project Maya](https://github.com/mw00/project-maya). It uses the upstream Maya Engine and provides a separate native Windows management application.
 
-**Branch:** Dev · **Version:** 0.0.10 Rev 4 · **Maintainer:** DanielMarius
+**Branch:** Dev · **Version:** 0.0.10 Rev 5 · **Maintainer:** DanielMarius
 
 This branch is the active development line. Revisions may change frequently and are tested before promotion.
 

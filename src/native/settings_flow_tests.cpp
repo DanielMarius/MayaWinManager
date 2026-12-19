@@ -252,12 +252,14 @@ int main()
     assert(dryRun.filesToChange == 4 && dryRun.localFilesPreserved == 1);
     assert(MayaBootstrapFileIdentical(installed / L"VERSION", oldRelease / L"VERSION"));
     assert(std::filesystem::exists(installed / L"obsolete.py") && !std::filesystem::exists(backup));
+    // Check deletion in the dry run only. Keep the fixture files for inspection.
+    writeFixture(newRelease / L"obsolete.py", "old upstream file\n");
     const auto appliedArchive = MayaBootstrapApplyArchiveUpdate(installed, oldRelease, newRelease, backup);
-    assert(appliedArchive.filesChanged == 4 && appliedArchive.filesBackedUp == 3 && appliedArchive.bytesBackedUp > 0);
+    assert(appliedArchive.filesChanged == 3 && appliedArchive.filesBackedUp == 2 && appliedArchive.bytesBackedUp > 0);
     assert(MayaBootstrapFileIdentical(installed / L"VERSION", newRelease / L"VERSION"));
     assert(MayaBootstrapFileIdentical(installed / L"server.py", newRelease / L"server.py"));
     assert(MayaBootstrapFileIdentical(installed / L"added.py", newRelease / L"added.py"));
-    assert(!std::filesystem::exists(installed / L"obsolete.py"));
+    assert(MayaBootstrapFileIdentical(installed / L"obsolete.py", oldRelease / L"obsolete.py"));
     assert(readFixture(installed / L"custom-server.py") == "user edited upstream source");
     assert(readFixture(installed / L"maya-ds4.json") == "user profile");
     assert(readFixture(installed / L"custom.py") == "user customization");

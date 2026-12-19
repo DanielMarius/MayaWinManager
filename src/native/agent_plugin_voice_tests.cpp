@@ -1,6 +1,7 @@
 #include <winsock2.h>
 #include "maya_agent.h"
 #include "agent_plugin_settings.h"
+#include "chat_attachments.h"
 #include "maya_agent_public_catalog.h"
 #include "maya_agent_mail_archive.h"
 #include "maya_voice.h"
@@ -53,6 +54,19 @@ int wmain(int argc, wchar_t **argv)
     assert(!maya_plugin_settings::Allowed(prefs, "maya.public-catalog"));
     prefs = maya_plugin_settings::SetAllowed(prefs, "maya.public-catalog", true);
     assert(maya_plugin_settings::Allowed(prefs, "maya.public-catalog"));
+    const Json vision{{"images", true}, {"videos", true}};
+    auto visionOff = maya_plugin_settings::SetAllowed(prefs, "maya.vision", false);
+    const auto offHealth = maya_plugin_settings::VisionHealth(vision, true, visionOff);
+    assert(offHealth["images"] == false && offHealth["videos"] == false && offHealth["agent_vision_disabled"] == true);
+    assert(maya_plugin_settings::VisionHealth(vision, false, visionOff) == vision);
+    assert(maya_plugin_settings::VisionHealth(vision, true,
+        maya_plugin_settings::SetAllowed(visionOff, "maya.vision", true)) == vision);
+    assert(!MayaAttachmentSizeError(MayaAttachmentKind::IMAGE, 10, offHealth).empty());
+    assert(!MayaAttachmentSizeError(MayaAttachmentKind::VIDEO, 10, offHealth).empty());
+    const auto visionCards = maya_plugin_settings::Cards(visionOff, catalog);
+    const auto visionCard = std::find_if(visionCards.begin(), visionCards.end(),
+        [](const auto &card) { return card.id == "maya.vision"; });
+    assert(visionCard != visionCards.end() && !visionCard->enabled);
     assert(maya_agent_mail_archive::ToolSchemas().size() == 3);
     std::string mailFailure;
     assert(maya_agent_mail_archive::ArgumentsValid("mail_archive_list", Json::object(), &mailFailure));

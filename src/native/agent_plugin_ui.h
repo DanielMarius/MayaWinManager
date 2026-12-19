@@ -325,6 +325,8 @@ inline bool Command(int id)
             }
             else if (c.kind == "MCP")
                 MessageBoxW(g_hwnd, L"Each connector call requires approval. To change its connection or credentials, import its configuration again from Chat defaults.", W(c.title).c_str(), MB_OK | MB_ICONINFORMATION);
+            else if (c.id == "maya.vision")
+                MessageBoxW(g_hwnd, L"This switch controls image and video input for Maya Agent. Maya Engine must also report the matching Vision capability. Engine settings are managed separately in Maya.", W(c.title).c_str(), MB_OK | MB_ICONINFORMATION);
             else ShowPage(c.id == "maya.public-catalog" ? CONNECT : CHAT_DEFAULTS);
         }
         else if (c.kind == "Skill")

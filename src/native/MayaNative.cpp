@@ -977,6 +977,13 @@ std::wstring g_modelActionError;
 Json g_health = Json::object(), g_metrics = Json::object(), g_modelData = Json::object(),
      g_catalogData = Json::object(), g_contextData = Json::object(), g_modelLiveContext = Json::object(),
      g_settingsData = Json::object();
+
+Json NativeChatVisionHealth(int chatIndex)
+{
+    const bool agent = chatIndex >= 0 && static_cast<size_t>(chatIndex) < g_chats.size() &&
+                       ChatRuntimeUsesAgent(g_chats[chatIndex].runtime);
+    return maya_plugin_settings::VisionHealth(HarnessChatHealthSnapshot(g_health), agent, g_harnessPrefs);
+}
 int NativeProfileComboIndex(const std::wstring& profile)
 {
     const auto found = std::find(g_profileOptions.begin(), g_profileOptions.end(), profile);
@@ -7150,6 +7157,7 @@ bool CopyUnicodeText(HWND owner, const std::wstring &text)
 }
 void AddAttachmentPaths(const std::vector<fs::path> &files)
 {
+    const auto health = NativeChatVisionHealth(g_chat);
     size_t added = 0, rejected = 0;
     std::wstring firstError;
     for (const auto &file : files)
@@ -7159,12 +7167,12 @@ void AddAttachmentPaths(const std::vector<fs::path> &files)
         std::string snapshot;
         std::string error;
         if (kind == MayaAttachmentKind::UNSUPPORTED)
-            error = MayaAttachmentSizeError(kind, 0, g_health);
+            error = MayaAttachmentSizeError(kind, 0, health);
         else if (!MayaAttachmentFileSize(file, size))
             error = "Could not read file.";
         else
-            error = MayaAttachmentSizeError(kind, size, g_health);
-        if (error.empty() && (!MayaReadFileBytes(file, MayaAttachmentReadLimit(kind, g_health), snapshot) ||
+            error = MayaAttachmentSizeError(kind, size, health);
+        if (error.empty() && (!MayaReadFileBytes(file, MayaAttachmentReadLimit(kind, health), snapshot) ||
                               snapshot.size() != size))
             error = "Could not read file.";
         if (error.empty() && kind == MayaAttachmentKind::TEXT)
@@ -7274,7 +7282,7 @@ LRESULT CALLBACK InputSubclassProc(HWND input, UINT message, WPARAM w, LPARAM l,
                     if (DragQueryFileW(drop, i, path.data(), n + 1)) { path.resize(n); files.emplace_back(path); }
                 }
             }
-            auto images = MayaClipboardImages(files, g_images);
+            auto images = MayaClipboardImages(files, NativeChatVisionHealth(g_chat).value("images", false));
             CloseClipboard();
             if (!images.empty())
             {
@@ -7288,7 +7296,7 @@ LRESULT CALLBACK InputSubclassProc(HWND input, UINT message, WPARAM w, LPARAM l,
         CloseClipboard();
         if (hasImage)
         {
-            if (!g_images) return DefSubclassProc(input, message, w, l);
+            if (!NativeChatVisionHealth(g_chat).value("images", false)) return DefSubclassProc(input, message, w, l);
             if (g_chat < 0 || g_chat >= (int)g_chats.size()) return 0;
             HBITMAP bitmap = MayaClipboardBitmap(input);
             if (!bitmap) { SetText(g_status, L"The clipboard image format could not be read."); return 0; }
@@ -8008,6 +8016,13 @@ Json BuildChatMessages(const Chat &chat, const std::vector<Message> &history, bo
             {
                 const auto &f = m.files[fileIndex];
                 const auto kind = MayaAttachmentType(f);
+                if (health.value("agent_vision_disabled", false) &&
+                    (kind == MayaAttachmentKind::IMAGE || kind == MayaAttachmentKind::VIDEO))
+                {
+                    const auto note = "[Media attachment omitted because Maya Agent Vision is disabled: " + U(f.filename().wstring()) + "]";
+                    text = text.empty() ? note : text + "\n\n" + note;
+                    continue;
+                }
                 uint64_t size = fileIndex < m.attachmentData.size() ? m.attachmentData[fileIndex].size() : 0;
                 if (fileIndex >= m.attachmentData.size() && !MayaAttachmentFileSize(f, size))
                     throw std::runtime_error("Could not read attached file: " + U(f.filename().wstring()));
@@ -8287,7 +8302,7 @@ void AttachSelectedBrokerArtifactToChat()
         SetText(g_brokerGalleryDetails, L"The selected gallery artifact is missing from disk.");
         return;
     }
-    const auto sizeError = MayaAttachmentSizeError(kind, size, g_health);
+    const auto sizeError = MayaAttachmentSizeError(kind, size, NativeChatVisionHealth(g_chat));
     if (!sizeError.empty())
     {
         SetText(g_brokerGalleryDetails, W(sizeError));
@@ -8643,7 +8658,7 @@ void RequestContextCount()
     const auto seq = g_contextSeq.load();
     const auto profile = g_profile;
     const auto maxContext = (uint64_t)g_health.value("max_context", 0LL);
-    const auto health = g_health;
+    const auto health = NativeChatVisionHealth(g_chat);
     const bool unresolvedAttachments = MayaHistoryHasServerAttachment(history);
     const bool tools = NativeMcpEnabled(g_useTools, g_mcpData);
     const auto effort = U(ChatThinking(chat));
@@ -8678,9 +8693,9 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
 {
     if (g_busy != J_NONE || g_chat < 0)
         return;
-    const Json health = HarnessChatHealthSnapshot(g_health);
     auto &chat = g_chats[g_chat];
     const bool mayaAgentRuntime = ChatRuntimeUsesAgent(chat.runtime);
+    const Json health = NativeChatVisionHealth(g_chat);
     if (mayaAgentRuntime && (!resumeJob.empty() || regenerate || g_editMessage >= 0))
     {
         SetText(g_status, L"Maya Agent cannot resume, edit, or regenerate this turn yet. Send a new message in this chat.");
@@ -9708,7 +9723,7 @@ void EditUserMessage(int index)
             SetText(g_status, L"Could not read a saved attachment for editing.");
             return;
         }
-        const auto invalid = MayaAttachmentSizeError(kind, size, g_health);
+        const auto invalid = MayaAttachmentSizeError(kind, size, NativeChatVisionHealth(g_chat));
         if (!invalid.empty())
         {
             SetText(g_status, W(invalid));
@@ -15573,7 +15588,8 @@ Json HandleMobileRequest(const Json &input)
         std::string extension;
         if (!encoded.empty())
         {
-            if (!g_health.value("images", false) || !maya_mobile::DecodeImage(encoded, image) ||
+            if (!NativeChatVisionHealth(static_cast<int>(it - g_chats.begin())).value("images", false) ||
+                !maya_mobile::DecodeImage(encoded, image) ||
                 (extension = maya_agent_images::ImageExtension(image)).empty())
                 return {{"error", "Image requires a vision-enabled model and a PNG, JPEG or WebP under 450 KB."}};
         }

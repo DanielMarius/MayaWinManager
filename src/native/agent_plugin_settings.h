@@ -19,6 +19,20 @@ inline bool Allowed(const Json &settings, const std::string &id)
     return !disabled.is_array() || std::find(disabled.begin(), disabled.end(), Json(id)) == disabled.end();
 }
 
+// This only controls the Manager's Agent requests. Engine capabilities remain unchanged.
+inline Json VisionHealth(Json health, bool agent, const Json &settings)
+{
+    if (!health.is_object()) health = Json::object();
+    health.erase("agent_vision_disabled");
+    if (agent && !Allowed(settings, "maya.vision"))
+    {
+        health["images"] = false;
+        health["videos"] = false;
+        health["agent_vision_disabled"] = true;
+    }
+    return health;
+}
+
 inline Json SetAllowed(Json settings, const std::string &id, bool enabled)
 {
     auto &disabled = settings["disabled_plugins"];
@@ -35,7 +49,7 @@ inline std::vector<Card> Cards(const Json &settings, const std::vector<maya_agen
     const auto &plugins = maya_agent_catalog::PluginCatalog();
     for (const auto &p : plugins)
     {
-        if (p.kind != maya_agent_catalog::PluginKind::nativeTool || p.id == "maya.vision") continue;
+        if (p.kind != maya_agent_catalog::PluginKind::nativeTool) continue;
         bool configured = p.id == "maya.web-research" ? settings.value("web_search", true) :
             p.id == "maya.workspace" ? !settings.value("workspace", std::string()).empty() :
             p.id == "maya.desktop" ? settings.value("desktop", false) :

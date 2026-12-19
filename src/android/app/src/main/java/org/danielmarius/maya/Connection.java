@@ -5,22 +5,12 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import org.json.JSONObject;
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
-import java.security.cert.X509Certificate;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
-import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 
 final class Connection {
     private static final String ALIAS = "maya.mobile.pairing";
@@ -73,48 +63,6 @@ final class Connection {
         return request(payload, 200000);
     }
     JSONObject request(JSONObject payload, int readTimeout) throws Exception {
-        final String expected = pin;
-        if (expected.length() != 64) throw new Exception("Pairing details are missing.");
-        X509TrustManager trust = new X509TrustManager() {
-            public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-            public void checkClientTrusted(X509Certificate[] c, String a) throws java.security.cert.CertificateException {
-                throw new java.security.cert.CertificateException("Client certificates are unsupported.");
-            }
-            public void checkServerTrusted(X509Certificate[] c, String a) throws java.security.cert.CertificateException {
-                try {
-                    if (c == null || c.length != 1) throw new Exception("Unexpected certificate chain.");
-                    c[0].checkValidity(); c[0].verify(c[0].getPublicKey());
-                    byte[] digest = MessageDigest.getInstance("SHA-256").digest(c[0].getEncoded());
-                    StringBuilder hex = new StringBuilder();
-                    for (byte b : digest) hex.append(String.format(java.util.Locale.US, "%02X", b & 255));
-                    if (!MessageDigest.isEqual(hex.toString().getBytes(StandardCharsets.US_ASCII),
-                            expected.getBytes(StandardCharsets.US_ASCII))) throw new Exception("Certificate fingerprint changed.");
-                } catch (Exception e) { throw new java.security.cert.CertificateException(e); }
-            }
-        };
-        SSLContext ssl = SSLContext.getInstance("TLSv1.2");
-        ssl.init(null, new TrustManager[]{trust}, new SecureRandom());
-        HttpsURLConnection c = (HttpsURLConnection) new URL("https://" + host + ":" + port + "/api").openConnection();
-        c.setSSLSocketFactory(ssl.getSocketFactory());
-        // The user verified the exact certificate fingerprint above.
-        c.setHostnameVerifier((hostname, session) -> hostname.equals(host));
-        c.setInstanceFollowRedirects(false); c.setConnectTimeout(5000); c.setReadTimeout(readTimeout);
-        c.setRequestMethod("POST"); c.setDoOutput(true); c.setRequestProperty("Content-Type", "application/json");
-        if (!token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
-        byte[] bytes = payload.toString().getBytes(StandardCharsets.UTF_8);
-        c.setFixedLengthStreamingMode(bytes.length);
-        try {
-            try (java.io.OutputStream out = c.getOutputStream()) { out.write(bytes); }
-            int status = c.getResponseCode();
-            if (status != 200) throw new Exception("Bridge returned HTTP " + status + ". Check pairing and the Manager.");
-            try (InputStream in = c.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[8192]; int n;
-                while ((n = in.read(buf)) != -1) {
-                    if (out.size() + n > 1024 * 1024) throw new Exception("Response exceeds the size limit.");
-                    out.write(buf, 0, n);
-                }
-                return new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
-            }
-        } finally { c.disconnect(); }
+        return new JSONObject(PinnedHttps.request(host, port, pin, token, payload.toString(), readTimeout));
     }
 }

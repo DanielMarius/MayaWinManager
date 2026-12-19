@@ -85,9 +85,29 @@ internal static class MayaMobileBridgeTests
             }
         }
     }
+    static void CheckJavaClient(string java, string classes, string token)
+    {
+        using (var child = Process.Start(new ProcessStartInfo(java, "-cp \"" + classes + "\" org.danielmarius.maya.PinnedHttpsTest")
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+              RedirectStandardOutput = true, RedirectStandardError = true }))
+        {
+            try
+            {
+                child.StandardInput.WriteLine(Port);
+                child.StandardInput.WriteLine(Fingerprint);
+                child.StandardInput.WriteLine(token);
+                child.StandardInput.Close();
+                Check(child.WaitForExit(30000), "The Java TLS client timed out.");
+                string output = child.StandardOutput.ReadToEnd(), error = child.StandardError.ReadToEnd();
+                Check(child.ExitCode == 0, "The Java TLS client failed: " + error);
+                Console.Write(output);
+            }
+            finally { if (!child.HasExited) { child.Kill(); child.WaitForExit(3000); } }
+        }
+    }
     static int Main(string[] args)
     {
-        if (args.Length != 1) return 2;
+        if (args.Length != 1 && args.Length != 3) return 2;
         string pipe = "MayaMobile-" + Guid.NewGuid().ToString("N").ToUpperInvariant();
         var server = new Thread(() => Serve(pipe)) { IsBackground = true }; server.Start();
         Process child = null;
@@ -127,6 +147,7 @@ internal static class MayaMobileBridgeTests
             Call("{\"op\":\"skill_set\"}", null, Fingerprint, 401);
             Call("{\"op\":\"approve\"}", null, Fingerprint, 401);
             Call("{\"op\":\"unknown\"}", token, Fingerprint, 400);
+            if (args.Length == 3) CheckJavaClient(args[1], args[2], token);
             Console.WriteLine("Mobile TLS pinning, one-time pairing, authentication and loopback forwarding passed.");
             return 0;
         }

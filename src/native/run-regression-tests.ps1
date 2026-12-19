@@ -46,6 +46,21 @@ $commandPath = Join-Path $runRoot 'run-regressions.cmd'
 $stdout = Join-Path $runRoot 'stdout.log'
 $stderr = Join-Path $runRoot 'stderr.log'
 $libraries = 'winhttp.lib advapi32.lib crypt32.lib ole32.lib oleaut32.lib shell32.lib ws2_32.lib bcrypt.lib wbemuuid.lib iphlpapi.lib comctl32.lib urlmon.lib shlwapi.lib user32.lib gdi32.lib'
+# Exercise the same Java TLS code used on Android when a JDK is available.
+$java = Get-Command java.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+$javac = Get-Command javac.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+$javaCompile = ''
+$javaArgs = ''
+if ($java -and $javac) {
+    $javaClasses = Join-Path $runRoot 'java-tls'
+    New-Item -ItemType Directory -Path $javaClasses | Out-Null
+    $javaCompile = '"' + $javac.Source + '" -encoding UTF-8 -d "' + $javaClasses + '" "' + (Join-Path $repoRoot 'src\android\app\src\main\java\org\danielmarius\maya\PinnedHttps.java') + '" "' + (Join-Path $repoRoot 'src\android\tests\PinnedHttpsTest.java') + '"'
+    $javaCompile += [Environment]::NewLine + 'if errorlevel 1 exit /b 1'
+    $javaArgs = ' "' + $java.Source + '" "' + $javaClasses + '"'
+} else {
+    Write-Output 'Java TLS client fixture skipped because java.exe or javac.exe is unavailable.'
+}
+
 $command = @"
 @echo off
 setlocal
@@ -110,6 +125,12 @@ if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\maya_agent_catalog_tests.exe"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_roundtrip_tests.cpp /Fe"$objectRoot\maya_agent_roundtrip_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\maya_agent_roundtrip_tests.exe" "$fixtureRoot"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\agent_workspace_tests.cpp /Fe"$objectRoot\agent_workspace_tests.exe" /link $libraries
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
@@ -143,7 +164,8 @@ if not "%commandExitCode%"=="0" exit /b 1
 "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /platform:x64 /reference:System.Web.Extensions.dll /out:"$objectRoot\MayaMobileBridgeTests.exe" src\mobile\MayaMobileBridgeTests.cs
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
-"$objectRoot\MayaMobileBridgeTests.exe" "$objectRoot\MayaMobileBridge.fixture.exe"
+$javaCompile
+"$objectRoot\MayaMobileBridgeTests.exe" "$objectRoot\MayaMobileBridge.fixture.exe"$javaArgs
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\monitor_window_geometry_tests.cpp /Fe"$objectRoot\monitor_window_geometry_tests.exe" /link user32.lib gdi32.lib
@@ -202,4 +224,4 @@ exit /b %errorlevel%
         }
     }
 }
-Write-Output "Win-Manager native regression fixtures passed (16). Output: $runRoot"
+Write-Output "Win-Manager native regression fixtures passed (17). Output: $runRoot"

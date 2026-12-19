@@ -1,5 +1,12 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 5 - Streamed tool round trip
+
+- Add an isolated HTTP/SSE regression that reconstructs a streamed workspace tool call, executes it against a fixture, and verifies the result reaches the next model request.
+- Check forced tool selection, matching call IDs, final streaming and path traversal rejection without contacting Maya Engine.
+- Share Android TLS pinning with a Java integration test against the actual isolated bridge, including incorrect pins and unauthenticated requests.
+- Add a Maya Vision catalog switch for Agent attachments without changing engine capabilities or Maya-only chat.
+
 ## 0.0.10 Rev 4 - Mobile interruption and follow-up
 
 - Add Interrupt & send on Android. Stop the observed reply, wait for that turn to finish and send the follow-up with its attachment.

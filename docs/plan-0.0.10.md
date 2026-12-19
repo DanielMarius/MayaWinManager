@@ -40,3 +40,11 @@ Native regression tests and the Android debug build passed. The floating compani
 ## Revision 4 verification
 
 All 16 native regression groups passed, including mobile turn validation and TLS authorization. The standalone Android intervention state checks passed and the debug APK built. All three Windows candidate executables have valid local signatures. Physical phone pairing, live model tool selection and microphone capture still require device testing. The running Maya Engine and Manager were left unchanged.
+
+## Revision 5 verification
+
+The isolated streamed tool round trip passed against a loopback fixture. It exercised the production HTTP stream parser, tool selection and workspace execution, then verified the tool result in the next request. The fixture does not establish live model selection or physical-device acceptance.
+
+The Java TLS client used by Android also passed against the isolated Windows bridge. Incorrect pins and missing authentication were rejected. A physical phone and its Android Keystore remain untested.
+
+Maya Vision now appears in Plugins and skills. Its switch controls image and video input for Maya Agent while retaining the engine's reported capabilities for Maya-only chat. The switch leaves Maya Engine settings unchanged.

@@ -32,3 +32,11 @@ The private WebView2 browser also passed its live public-page navigation, screen
 ## Mobile interruption
 
 Interrupt & send stops the specific reply observed on the phone and waits for the Manager to become idle before sending the new message. A per-turn ID rejects stale requests. Desktop drafts and concurrent work are preserved. The phone retains its draft on failure. This does not inject instructions into a model stream. The next reply starts after the stop completes.
+
+## Streamed tool round trip
+
+A bounded loopback fixture sends fragmented OpenAI-style tool-call deltas through the production HTTP stream parser. The test validates the selected tool, reads a fixture file with the production workspace tool, and checks the next request includes the matching call ID and actual result. It also checks final streamed text and rejects traversal. This exercises the protocol without invoking Maya Engine; model selection still needs a live model test.
+
+The Android client shares its pinned HTTPS implementation with a JDK integration test against the actual Windows bridge. The test checks an incorrect fingerprint, missing authentication and a successful authenticated request. Android Keystore storage and physical LAN pairing still require a device test.
+
+The Maya Vision card controls attachment access for Maya Agent. The engine must independently report support for the requested image or video type. Maya-only chat continues to use the engine's reported capabilities.
