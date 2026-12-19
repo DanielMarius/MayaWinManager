@@ -10,6 +10,7 @@
 #include "maya_mobile_approval.h"
 #include "maya_mobile_skills.h"
 #include "maya_mobile_intervention.h"
+#include "maya_mobile_text.h"
 #include <cassert>
 #include <iostream>
 
@@ -91,6 +92,19 @@ int wmain(int argc, wchar_t **argv)
     assert(maya_agent_mail_archive::Execute("mail_archive_read", Json{{"path", "fixture-message.eml"}}, rootText).find("Meeting tomorrow") != std::string::npos);
     const auto schemas = maya_agent_public_catalog::ToolSchemas();
     assert(schemas.size() == 31);
+    auto allOff = prefs;
+    for (const auto &schema : schemas)
+    {
+        const auto name = schema.at("function").at("name").get<std::string>();
+        const auto id = maya_plugin_settings::PublicToolId(name);
+        assert(maya_plugin_settings::PublicToolEnabled(prefs, name));
+        allOff = maya_plugin_settings::SetAllowed(allOff, id, false);
+        assert(!maya_plugin_settings::PublicToolEnabled(allOff, name));
+    }
+    const auto toolCards = maya_plugin_settings::Cards(allOff, catalog);
+    assert(std::count_if(toolCards.begin(), toolCards.end(), [](const auto &c) { return c.kind == "Tool" && !c.enabled; }) == 31);
+    assert(!maya_plugin_settings::PublicToolEnabled(maya_plugin_settings::SetAllowed(prefs, "maya.public-catalog", false), "github_readme"));
+    assert(!maya_plugin_settings::PublicToolEnabled(prefs, "github_unknown"));
     maya_agent_catalog::Registry registry;
     for (const auto &schema : schemas)
     {
@@ -175,6 +189,27 @@ int wmain(int argc, wchar_t **argv)
     assert(!maya_mobile::MobileInterventionReady(true, true, 8, run, "run", false));
     assert(!maya_mobile::MobileInterventionReady(true, true, 7, run, "run", true));
     assert(!maya_mobile::MobileRunMatches(Json{{"run", "7"}}, "run", true, 7));
+    const std::string longText = std::string(24000, 'a') + "\xf0\x9f\x8c\x8d" + std::string(25000, 'b');
+    const std::string thought(27000, 'r');
+    const auto preview = maya_mobile::MobileTextPreview(longText, thought, true);
+    assert(preview["text_size"] == longText.size() && preview.contains("text_tail"));
+    assert(maya_mobile::TextBoundary(longText, 24002) == 24000);
+    Json range = {{"text_size", longText.size()}, {"reasoning_size", thought.size()}, {"text_offset", 0}, {"reasoning_offset", 0}};
+    const auto firstPage = maya_mobile::MobileTextPage(longText, thought, range);
+    assert(firstPage["text"].get<std::string>() + longText.substr(24000) == longText);
+    range["text_offset"] = firstPage["text_offset"]; range["reasoning_offset"] = firstPage["reasoning_offset"];
+    range["revision"] = firstPage["revision"];
+    const auto secondPage = maya_mobile::MobileTextPage(longText + " appended", thought, range);
+    range["text_offset"] = secondPage["text_offset"]; range["reasoning_offset"] = secondPage["reasoning_offset"];
+    const auto lastPage = maya_mobile::MobileTextPage(longText + " appended", thought, range);
+    assert(firstPage["text"].get<std::string>() + secondPage["text"].get<std::string>() +
+           lastPage["text"].get<std::string>() == longText);
+    assert(firstPage["reasoning"].get<std::string>() + secondPage["reasoning"].get<std::string>() == thought);
+    range["text_offset"] = firstPage["text_offset"]; range["reasoning_offset"] = firstPage["reasoning_offset"];
+    auto changed = longText; changed[0] = 'z';
+    assert(maya_mobile::MobileTextPage(changed, thought, range).contains("error"));
+    range["text_offset"] = 24001;
+    assert(maya_mobile::MobileTextPage(longText, thought, range).contains("error"));
     std::atomic_bool cancel{false};
     const auto transcript = maya_voice::Transcribe(argv[2], argv[2], pcm, cancel);
     assert(transcript.error.empty() && transcript.text == "Fixture transcription");

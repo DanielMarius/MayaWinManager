@@ -137,7 +137,7 @@ internal static class MayaMobileBridge
                         }
                     }
                     lock (PairLock) if (Token == null || !Equal(Token, bearer)) { Reply(tls, 401, "{}"); return; }
-                    if (op != "list" && op != "history" && op != "image" && op != "send" && op != "stop" &&
+                    if (op != "list" && op != "history" && op != "image" && op != "text_page" && op != "send" && op != "stop" &&
                         op != "transcribe" && op != "new" && op != "overview" && op != "reasoning" &&
                         op != "approval" && op != "approve" && op != "skills" && op != "skill_set" &&
                         op != "interrupt" && op != "followup")

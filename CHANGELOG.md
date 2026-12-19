@@ -1,5 +1,12 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 6 - Android chat and tool controls
+
+- Add individual switches for all 31 public GitHub and Hugging Face tools. Disabled tools are not offered to Maya Agent.
+- Page long messages and thoughts over the paired connection without truncating them. Detect changes while loading additional pages.
+- Add an isolated Android device test for Keystore persistence, pinned TLS, chat input, message paging and the voice bridge. Verify the test bridge's process ownership and TLS package hash.
+- Verify public catalog tools, web search, page fetch, weather and image search against live services. Keep the Maya Engine and active workflows untouched during these tests.
+
 ## 0.0.10 Rev 5 - Streamed tool round trip
 
 - Add an isolated HTTP/SSE regression that reconstructs a streamed workspace tool call, executes it against a fixture, and verifies the result reaches the next model request.

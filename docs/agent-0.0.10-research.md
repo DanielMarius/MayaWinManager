@@ -40,3 +40,11 @@ A bounded loopback fixture sends fragmented OpenAI-style tool-call deltas throug
 The Android client shares its pinned HTTPS implementation with a JDK integration test against the actual Windows bridge. The test checks an incorrect fingerprint, missing authentication and a successful authenticated request. Android Keystore storage and physical LAN pairing still require a device test.
 
 The Maya Vision card controls attachment access for Maya Agent. The engine must independently report support for the requested image or video type. Maya-only chat continues to use the engine's reported capabilities.
+
+## Revision 6 verification
+
+The Android emulator passed Keystore save and restore, pinned TLS pairing, chat input, long-message paging and the audio bridge using a transcription fixture. A physical phone on the LAN and real Whisper transcription still need testing. Long-message pages preserve UTF-8 boundaries and reject changes to the previously observed text.
+
+The Windows regression suite passed 17 groups. All 31 public GitHub and Hugging Face tools passed live requests. Integrated web search, page fetch, Open-Meteo weather and image search also passed. Search fell back to DuckDuckGo after a provider rate limit. Live model selection remains unverified because these tests did not contact Maya Engine.
+
+To repeat the isolated Android proof, run `src/android/test-device-proof.ps1 -BuildRoot <unused-directory-under-builds>` in PowerShell 7. It needs the Android SDK, the Android 36.1 Google Play x64 system image, Android Studio JDK, Gradle 8.14.2, Visual Studio x64 tools, at least 3 GB free RAM and the pinned Bouncy Castle package at `MAYA_BC_NUPKG`. The test uses private ADB and emulator ports and closes only its own job trees.

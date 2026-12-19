@@ -48,3 +48,9 @@ The isolated streamed tool round trip passed against a loopback fixture. It exer
 The Java TLS client used by Android also passed against the isolated Windows bridge. Incorrect pins and missing authentication were rejected. A physical phone and its Android Keystore remain untested.
 
 Maya Vision now appears in Plugins and skills. Its switch controls image and video input for Maya Agent while retaining the engine's reported capabilities for Maya-only chat. The switch leaves Maya Engine settings unchanged.
+
+## Revision 6 verification
+
+Add individual controls for the 31 public catalog tools, and exclude disabled tools from the model's available schemas. Keep the parent plugin switch as a separate requirement. Page long Android messages and thoughts with a content revision check.
+
+Run the Windows regression suite, public API checks and the isolated Android device proof. The device proof uses a separate emulator, ADB server, test app and loopback bridge. It does not contact Maya Engine. Real microphone capture with Whisper and live model tool selection remain acceptance checks for a suitable idle session.

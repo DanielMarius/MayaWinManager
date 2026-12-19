@@ -10,4 +10,12 @@ android {
         versionCode 10
         versionName '0.0.10'
     }
+    buildTypes {
+        // The separate package is used only on an isolated Android test device.
+        deviceProof {
+            initWith debug
+            applicationIdSuffix '.deviceproof'
+            matchingFallbacks = ['debug']
+        }
+    }
 }

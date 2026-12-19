@@ -83,7 +83,7 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
     {
         for (const auto &id : settings["disabled_plugins"])
             if (id.is_string() && id.get_ref<const std::string &>().size() <= 64 &&
-                result["disabled_plugins"].size() < 32)
+                result["disabled_plugins"].size() < 128)
                 result["disabled_plugins"].push_back(id);
     }
     if (settings.contains("companion") && settings["companion"].is_object())

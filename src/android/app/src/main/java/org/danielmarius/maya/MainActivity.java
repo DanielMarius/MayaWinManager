@@ -187,6 +187,13 @@ public final class MainActivity extends Activity {
         });
     }
     private String rendered = "";
+    private String preview(JSONObject message, String field) {
+        String head = message.optString(field, ""), tail = message.optString(field + "_tail", "");
+        long length = message.optLong(field + "_size", head.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+        int headBytes = head.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        int tailBytes = tail.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        return length > headBytes ? head + (length > headBytes + tailBytes ? "\n…\n" : "") + tail : head;
+    }
     private void showMessages(JSONArray arr) {
         String signature = arr == null ? "" : arr.toString();
         if (signature.equals(rendered)) return; rendered = signature;
@@ -197,7 +204,7 @@ public final class MainActivity extends Activity {
             LinearLayout card = column(); card.setPadding(dp(12), dp(10), dp(12), dp(10));
             boolean user = "user".equals(o.optString("role")); card.setBackground(shape(user ? 0xff232943 : CARD, 16, 0xff34486c));
             card.addView(label(user ? "You" : "Maya", 13, BLUE));
-            String thought = o.optString("reasoning", "");
+            String thought = preview(o, "reasoning");
             if (!thought.isEmpty()) {
                 final String key = selected + ":" + o.optInt("index", i);
                 Button show = button(expandedThoughts.contains(key) ? "Hide thoughts" : "Show thoughts");
@@ -211,7 +218,15 @@ public final class MainActivity extends Activity {
                 });
                 card.addView(show); card.addView(reasoning);
             }
-            TextView body = label(o.optString("text"), 16, TEXT); body.setTextIsSelectable(true); card.addView(body);
+            TextView body = label(preview(o, "text"), 16, TEXT); body.setTextIsSelectable(true); card.addView(body);
+            long textSize = o.optLong("text_size", 0), reasoningSize = o.optLong("reasoning_size", 0);
+            if (textSize > o.optString("text", "").getBytes(java.nio.charset.StandardCharsets.UTF_8).length ||
+                reasoningSize > o.optString("reasoning", "").getBytes(java.nio.charset.StandardCharsets.UTF_8).length) {
+                final String chat = selected;
+                final int index = o.optInt("index", i);
+                Button full = button("Read full message");
+                full.setOnClickListener(v -> fullMessage(chat, index, textSize, reasoningSize)); card.addView(full);
+            }
             for (int j = 0; j < Math.min(4, o.optInt("images")); j++) {
                 final int messageIndex = o.optInt("index"), imageIndex = j;
                 Button show = button("View image " + (j + 1));
@@ -220,6 +235,52 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2); p.bottomMargin = dp(8); messages.addView(card, p);
         }
         if (follow || arr == null || arr.length() < 2) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+    }
+    private void fullMessage(String chat, int index, long textSize, long reasoningSize) {
+        LinearLayout box = column(); box.setPadding(dp(16), dp(12), dp(16), dp(8));
+        TextView content = label("Loading…", 16, TEXT); content.setTextIsSelectable(true);
+        ScrollView pane = new ScrollView(this); pane.addView(content);
+        box.addView(pane, new LinearLayout.LayoutParams(-1, dp(360)));
+        LinearLayout controls = new LinearLayout(this);
+        Button previous = button("Previous"), next = button("Next");
+        controls.addView(previous); controls.addView(next); box.addView(controls);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Full message")
+            .setView(box).setPositiveButton("Close", null).create();
+        ArrayList<long[]> positions = new ArrayList<>(); positions.add(new long[]{0, 0});
+        class Pages {
+            String revision = "";
+            void load() {
+                final long[] at = positions.get(positions.size() - 1);
+                final String expected = revision;
+                previous.setEnabled(false); next.setEnabled(false);
+                network.execute(() -> {
+                    try {
+                        JSONObject page = connection.request(op("text_page").put("id", chat).put("index", index)
+                            .put("text_size", textSize).put("reasoning_size", reasoningSize)
+                            .put("text_offset", at[0]).put("reasoning_offset", at[1]).put("revision", expected));
+                        if (page.has("error")) throw new Exception(page.optString("error"));
+                        ui.post(() -> {
+                            if (destroyed || !dialog.isShowing()) return;
+                            revision = page.optString("revision");
+                            String thought = page.optString("reasoning", ""), body = page.optString("text", "");
+                            content.setText((thought.isEmpty() ? "" : "Thinking\n" + thought + "\n\n") + body);
+                            pane.scrollTo(0, 0); previous.setEnabled(positions.size() > 1);
+                            long t = page.optLong("text_offset"), r = page.optLong("reasoning_offset");
+                            next.setEnabled(t < textSize || r < reasoningSize);
+                            next.setOnClickListener(v -> { positions.add(new long[]{t, r}); load(); });
+                        });
+                    } catch (Exception e) {
+                        ui.post(() -> { if (!destroyed && dialog.isShowing()) {
+                            content.setText(e.getMessage() == null ? "Could not load message." : e.getMessage());
+                            previous.setEnabled(positions.size() > 1);
+                        }});
+                    }
+                });
+            }
+        }
+        Pages pages = new Pages();
+        previous.setOnClickListener(v -> { if (positions.size() > 1) { positions.remove(positions.size() - 1); pages.load(); } });
+        dialog.show(); pages.load();
     }
     private void interruptAndSend(String text) {
         if (selected.isEmpty() || (text.isEmpty() && image.isEmpty()) || !intervening.compareAndSet(false, true)) return;

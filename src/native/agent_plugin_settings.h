@@ -3,6 +3,7 @@
 #include "chat_preferences.h"
 #include "maya_agent_catalog.h"
 #include "agent_skills.h"
+#include "maya_agent_public_catalog.h"
 
 namespace maya_plugin_settings
 {
@@ -17,6 +18,14 @@ inline bool Allowed(const Json &settings, const std::string &id)
 {
     const auto disabled = settings.value("disabled_plugins", Json::array());
     return !disabled.is_array() || std::find(disabled.begin(), disabled.end(), Json(id)) == disabled.end();
+}
+
+inline std::string PublicToolId(const std::string &name) { return "maya.tool." + name; }
+
+inline bool PublicToolEnabled(const Json &settings, const std::string &name)
+{
+    return maya_agent_public_catalog::IsTool(name) && Allowed(settings, "maya.public-catalog") &&
+           Allowed(settings, PublicToolId(name));
 }
 
 // This only controls the Manager's Agent requests. Engine capabilities remain unchanged.
@@ -60,6 +69,14 @@ inline std::vector<Card> Cards(const Json &settings, const std::vector<maya_agen
     cards.push_back({"maya.public-catalog", "GitHub and Hugging Face",
         "Read public repository, issue, release, model and dataset information over HTTPS.", "Plugin",
         Allowed(settings, "maya.public-catalog"), 0});
+    for (const auto &schema : maya_agent_public_catalog::ToolSchemas())
+    {
+        const auto &function = schema.at("function");
+        const auto name = function.at("name").get<std::string>();
+        const auto id = PublicToolId(name);
+        cards.push_back({id, name, function.at("description").get<std::string>() +
+            " Requires the GitHub and Hugging Face plugin.", "Tool", Allowed(settings, id), 0});
+    }
     const auto servers = settings.value("mcp_servers", Json::array());
     if (servers.is_array()) for (std::size_t i = 0; i < servers.size(); ++i)
     {

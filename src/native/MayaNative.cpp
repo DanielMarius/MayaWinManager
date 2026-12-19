@@ -8922,6 +8922,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {})
             if (toolsAllowed && maya_plugin_settings::Allowed(harnessSettings, "maya.public-catalog"))
                 for (const auto &schema : maya_agent_public_catalog::ToolSchemas())
                 {
+                    const auto name = schema.at("function").at("name").get<std::string>();
+                    if (!maya_plugin_settings::PublicToolEnabled(harnessSettings, name)) continue;
                     std::string failure;
                     if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::catalog, "public-catalog", {}, &failure))
                         throw std::runtime_error("Public catalog rejected a schema: " + failure);
@@ -10069,6 +10071,7 @@ void StyleNativeToggle(HWND);
 #include "maya_mobile_skills.h"
 #include "maya_mobile_overview.h"
 #include "maya_mobile_intervention.h"
+#include "maya_mobile_text.h"
 #include "maya_mobile_approval.h"
 maya_mobile::Bridge g_mobileBridge;
 maya_mobile::ApprovalTicket *g_mobileApproval = nullptr; // UI thread, while the review dialog is open.
@@ -15545,6 +15548,19 @@ Json HandleMobileRequest(const Json &input)
             maya_agent_images::ImageExtension(bytes).empty()) return {{"error", "Image is unavailable or exceeds 450 KB."}};
         return {{"image", maya_mobile::EncodeImage(bytes)}};
     }
+    if (op == "text_page")
+    {
+        size_t index = 0;
+        if (!maya_mobile::MobileTextNumber(input, "index", index)) return {{"error", "Invalid message index."}};
+        if (index < it->messages.size())
+        {
+            const auto &message = it->messages[index];
+            return maya_mobile::MobileTextPage(message.text, message.reasoning, input);
+        }
+        if (index == it->messages.size() && g_busy == J_CHAT && id == g_jobChatId)
+            return maya_mobile::MobileTextPage(g_answer.text, g_answer.reasoning, input);
+        return {{"error", "Message changed. Reopen the message."}};
+    }
     if (op == "history")
     {
         Json messages = Json::array();
@@ -15554,13 +15570,17 @@ Json HandleMobileRequest(const Json &input)
         for (size_t i = first; i < end; ++i)
         {
             const auto &m = it->messages[i];
-            Json item = {{"role", m.role}, {"text", m.text.substr(0, 8000)}, {"reasoning", m.reasoning.substr(0, 8000)}, {"index", i},
-                         {"images", mobileImages(m).size()}};
+            Json item = maya_mobile::MobileTextPreview(m.text, m.reasoning, false);
+            item["role"] = m.role; item["index"] = i; item["images"] = mobileImages(m).size();
             messages.push_back(std::move(item));
         }
         bool running = g_busy == J_CHAT && id == g_jobChatId;
-        if (running && end == it->messages.size()) messages.push_back({{"role", "assistant"}, {"text", g_answer.text.substr(0, 16000)},
-            {"reasoning", g_answer.reasoning.substr(0, 8000)}, {"index", it->messages.size()}, {"live", true}});
+        if (running && end == it->messages.size())
+        {
+            auto item = maya_mobile::MobileTextPreview(g_answer.text, g_answer.reasoning, true);
+            item["role"] = "assistant"; item["index"] = it->messages.size(); item["live"] = true;
+            messages.push_back(std::move(item));
+        }
         const auto efforts = ChatSamplingEfforts(ChatSamplingFamily(g_health.value("model", std::string())));
         const bool approvalPending = running && g_mobileApproval && g_harnessPrefs.value("mobile_approval", false) &&
             g_mobileApproval->Matches(U(id), g_mobileApproval->nonce);

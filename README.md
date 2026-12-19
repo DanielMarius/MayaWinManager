@@ -2,7 +2,7 @@
 
 > **Independent project.** Maya Win-Manager is not affiliated with or endorsed by [Project Maya](https://github.com/mw00/project-maya). It uses the upstream Maya Engine and provides a separate native Windows management application.
 
-**Branch:** Dev · **Version:** 0.0.10 Rev 5 · **Maintainer:** DanielMarius
+**Branch:** Dev · **Version:** 0.0.10 Rev 6 · **Maintainer:** DanielMarius
 
 This branch is the active development line. Revisions may change frequently and are tested before promotion.
 
@@ -37,7 +37,7 @@ Install [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and a compatible 
 
 Build the Android app from `src/android` with Android SDK 35, JDK 17 or newer and Gradle 8.14.2. Run `gradle :app:assembleDebug` from that directory. Enable Android pairing in Companion, enter the PC's LAN IPv4 address and port in the app, and verify the full SHA-256 fingerprint on the PC before entering the one-time code. The bridge is off by default. Restart pairing to revoke the current token or issue a new code. Keep both devices on a trusted LAN. To allow a paired phone to review pending agent tool calls, separately enable the mobile approval option in Companion and save. Each call still requires a one-time decision. Android dictation sends audio over the pinned TLS connection to the PC's configured Whisper installation.
 
-The Android client supports chat, thoughts, reasoning selection, images, live interruption and follow-up messages, dictation, skill toggles and a read-only model, monitor and usage overview. Plugin status is visible on the phone; tool permissions stay on the PC. The optional floating companion opens Chat when clicked and can be hidden from its right-click menu. Windows installation, Broker lifecycle and system settings remain on the PC. See [design and validation notes](docs/agent-0.0.10-research.md).
+The Android client supports chat, thoughts, reasoning selection, images, live interruption and follow-up messages, dictation, skill toggles and a read-only model, monitor and usage overview. Long messages can be opened in pages. Plugin status is visible on the phone; tool permissions stay on the PC. The optional floating companion opens Chat when clicked and can be hidden from its right-click menu. Windows installation, Broker lifecycle and system settings remain on the PC. See [design and validation notes](docs/agent-0.0.10-research.md).
 
 ## Install and build
 

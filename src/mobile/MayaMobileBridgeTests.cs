@@ -131,6 +131,8 @@ internal static class MayaMobileBridgeTests
             Call(Json.Serialize(new { op = "pair", code = Code }), null, Fingerprint, 403);
             Check(Call("{\"op\":\"list\"}", token, Fingerprint, 200).Contains("ok"), "List did not reach Manager.");
             Call("{\"op\":\"history\",\"id\":\"fixture\"}", token, Fingerprint, 200);
+            Check(Call("{\"op\":\"text_page\",\"id\":\"fixture\"}", token, Fingerprint, 200).Contains("ok"), "Text page did not reach Manager.");
+            Call("{\"op\":\"text_page\"}", null, Fingerprint, 401);
             Call("{\"op\":\"send\",\"text\":\"fixture\"}", token, Fingerprint, 200);
             Call("{\"op\":\"stop\"}", token, Fingerprint, 200);
             Call("{\"op\":\"interrupt\",\"id\":\"fixture\",\"run\":1}", token, Fingerprint, 200);
