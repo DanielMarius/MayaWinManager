@@ -52,6 +52,7 @@ foreach ($relative in $trackedSource) {
     $packageEntries.Add([pscustomobject]@{ Source = $path; Name = $relative.Replace('\', '/') })
 }
 
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $archiveName = "MayaWinManager-$version-win-x64.zip"
