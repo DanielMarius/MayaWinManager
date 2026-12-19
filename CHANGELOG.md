@@ -1,5 +1,9 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 9 - Local microphone check
+
+- Add a bounded native recorder probe. Windows microphone capture produced live level events and reached the configured Whisper process. The probe retains no audio or transcript.
+
 ## 0.0.10 Rev 9 - Physical pairing verification
 
 - Add a headless, test-only Android instrumentation check for Keystore persistence, pinned TLS, authentication, chat paging, sending and the audio bridge.

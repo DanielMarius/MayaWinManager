@@ -78,3 +78,7 @@ Neo verified the APK hash and installed `org.danielmarius.maya` version 0.0.10 o
 ## Revision 9 physical Android verification
 
 The separate `deviceProof` package passed headless on the A51 against the Windows bridge and a fixture. The test verified Android Keystore storage and restore, rejection of a wrong certificate pin and missing authentication, chat list and text paging, sending, and the audio bridge. The phone stayed locked. The test package remains installed. Production app setup, visual interaction and live microphone capture still require a user-operated device check. Maya Engine and the running Manager were unchanged.
+
+## Revision 9 local microphone verification
+
+The native recorder opened the Windows default microphone for two seconds and emitted 39 level events. The configured Whisper process returned text successfully. The probe reports only counts and errors and retains no recording or transcript. A spoken accuracy check and the Android microphone UI still require a user-operated test. No Maya Engine or Manager lifecycle action was taken.

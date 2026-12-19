@@ -47,6 +47,8 @@ The Android emulator passed Keystore save and restore, pinned TLS pairing, chat 
 
 The separate `PhysicalPairProof` instrumentation also passed on the A51 against the Windows bridge over the LAN. It checked the device Keystore, incorrect-pin and unauthenticated rejection, chat paging and sending, and the audio bridge with a fixture. Pairing details travelled through the existing SSH/USB connection and were withheld from logs. This headless check did not test the production app's visual setup or microphone. The Windows test fixture accepts `--lan-test` to exercise the production bridge listener; the default remains loopback-only.
 
+The bounded `maya_voice_capture_probe.cpp` check used the production Windows recorder with the configured Whisper executable and model. A two-second capture produced 39 level events and a successful transcription result. Only counts and errors were logged. Speech accuracy was not assessed without a known spoken sample.
+
 The Windows regression suite passed 17 groups. All 31 public GitHub and Hugging Face tools passed live requests. Integrated web search, page fetch, Open-Meteo weather and image search also passed. Search fell back to DuckDuckGo after a provider rate limit. Live model selection remains unverified because these tests did not contact Maya Engine.
 
 To repeat the isolated Android proof, run `src/android/test-device-proof.ps1 -BuildRoot <unused-directory-under-builds>` in PowerShell 7. It needs the Android SDK, the Android 36.1 Google Play x64 system image, Android Studio JDK, Gradle 8.14.2, Visual Studio x64 tools, at least 3 GB free RAM and the pinned Bouncy Castle package at `MAYA_BC_NUPKG`. The test uses private ADB and emulator ports and closes only its own job trees.
