@@ -68,3 +68,9 @@ The isolated Android instrumentation passed Keystore, pinned TLS, chat UI, text 
 ## Revision 8 companion switch
 
 Live inspection found that switching the companion back on required Save. Apply both switch directions immediately and verify the signed candidate and live preference behavior. Maya Engine remains running during Manager deployment.
+
+## Revision 8 acceptance checks
+
+The signed Manager was launched from Explorer without elevation. A restart through its controls restored Maya v1.2.30, with the selected model healthy and the lifecycle log recording the previous processes' exit codes. A live Agent chat completed web search, page fetch and weather calls and returned a sourced forecast. The Plugins and skills page opened normally.
+
+Neo verified the APK hash and installed `org.danielmarius.maya` version 0.0.10 on the connected A51. Physical pairing, live microphone capture and real Whisper transcription remain unverified. Pairing is disabled until explicitly enabled on the PC and the phone is unlocked for setup.
