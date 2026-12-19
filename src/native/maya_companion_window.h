@@ -29,6 +29,8 @@ inline bool expanded{};
 inline HWND transcript{}, input{}, send{}, mic{}, full{}, closeButton{};
 inline HBRUSH editBackground{};
 inline std::wstring savedDraft;
+inline bool voiceRecording{};
+inline unsigned voiceLevel{};
 constexpr UINT_PTR RefreshTimer = 1;
 constexpr int SendId = 1, MicId = 2, FullId = 3, CloseId = 4;
 inline void Expand();
@@ -54,9 +56,15 @@ inline std::wstring Draft() { return input ? Text(input) : savedDraft; }
 inline void ClearDraft() { savedDraft.clear(); if (input) SetWindowTextW(input, L""); }
 inline void VoiceLevel(unsigned level)
 {
-    if (mic) SetWindowTextW(mic, level ? (L"Mic " + std::to_wstring(level) + L"%").c_str() : L"Mic");
+    voiceLevel=std::min(level,100u);
+    if (window && expanded) { RECT r{}; GetClientRect(window,&r); r.top=r.bottom-44; InvalidateRect(window,&r,FALSE); }
 }
-inline void Recording(bool recording) { if (mic) SetWindowTextW(mic, recording ? L"Stop mic" : L"Mic"); }
+inline void Recording(bool recording)
+{
+    voiceRecording=recording; voiceLevel=0;
+    if (mic) SetWindowTextW(mic, recording ? L"Stop mic" : L"Mic");
+    if (window) InvalidateRect(window,nullptr,FALSE);
+}
 inline void Expand()
 {
     if (!window || expanded) return;
@@ -155,6 +163,16 @@ inline LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (font) SelectObject(dc, font);
         SetTextColor(dc, RGB(131, 201, 255));
         DrawTextW(dc, last.activity.c_str(), -1, &status, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        if (expanded)
+        {
+            RECT meter{12,r.bottom-42,r.right-12,r.bottom-37};
+            const auto track=CreateSolidBrush(RGB(42,55,83)); FillRect(dc,&meter,track); DeleteObject(track);
+            if (voiceRecording && voiceLevel)
+            {
+                meter.right=meter.left+(meter.right-meter.left)*voiceLevel/100;
+                const auto fill=CreateSolidBrush(RGB(72,196,255)); FillRect(dc,&meter,fill); DeleteObject(fill);
+            }
+        }
         if (originalFont) SelectObject(dc, originalFont);
         EndPaint(h, &ps);
         return 0;

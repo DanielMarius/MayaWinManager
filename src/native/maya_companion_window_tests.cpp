@@ -53,6 +53,20 @@ int wmain()
         maya_companion::window != window) return 7;
     SendMessageW(maya_companion::closeButton, BM_CLICK, 0, 0);
     DispatchPending(); if (IsWindowVisible(window)) return 28;
+    RECT screenWork{}, chatBounds{};
+    MONITORINFO monitor{sizeof(monitor)};
+    if (!GetMonitorInfoW(MonitorFromWindow(maya_companion::avatar, MONITOR_DEFAULTTONEAREST), &monitor)) return 29;
+    SetWindowPos(maya_companion::avatar, nullptr, monitor.rcWork.left, monitor.rcWork.bottom - maya_companion::AvatarH,
+                 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    maya_companion::OpenAvatarChat(false);
+    if (!GetWindowRect(window, &chatBounds) || !IsWindowVisible(window) ||
+        chatBounds.left < monitor.rcWork.left || chatBounds.top < monitor.rcWork.top ||
+        chatBounds.right > monitor.rcWork.right || chatBounds.bottom > monitor.rcWork.bottom) return 30;
+    maya_companion::Recording(true); maya_companion::VoiceLevel(73);
+    if (!maya_companion::voiceRecording || maya_companion::voiceLevel != 73) return 31;
+    maya_companion::Recording(false);
+    SendMessageW(maya_companion::closeButton, BM_CLICK, 0, 0);
+    DispatchPending(); if (IsWindowVisible(window)) return 32;
     SendMessageW(maya_companion::avatar, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(30, 250));
     SendMessageW(maya_companion::avatar, WM_LBUTTONUP, 0, MAKELPARAM(30, 250));
     DispatchPending(); if (!maya_companion::expanded || !maya_companion::input || !maya_companion::transcript) return 8;

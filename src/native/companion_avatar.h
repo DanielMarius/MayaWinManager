@@ -165,10 +165,28 @@ inline void HideAvatarToTray()
 }
 inline void OpenAvatarChat(bool voice)
 {
-    if (!window) return;
+    if (!window || !avatar) return;
     RECT r{}; GetWindowRect(avatar,&r);
-    SetWindowPos(window,HWND_TOPMOST,r.left-235,r.bottom-68,0,0,SWP_NOSIZE|SWP_SHOWWINDOW);
-    Expand();
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(MonitorFromWindow(avatar,MONITOR_DEFAULTTONEAREST),&mi)) return;
+    const RECT &work=mi.rcWork;
+    if (!expanded)
+    {
+        // Move the collapsed window to the avatar's monitor before it expands.
+        const int x=std::clamp<int>(r.left-235,work.left,std::max<LONG>(work.left,work.right-228));
+        const int y=std::clamp<int>(r.bottom-68,work.top,std::max<LONG>(work.top,work.bottom-68));
+        SetWindowPos(window,HWND_TOPMOST,x,y,0,0,SWP_NOSIZE|SWP_NOACTIVATE);
+        Expand();
+    }
+    if (!expanded) return;
+    RECT chat{}; GetWindowRect(window,&chat);
+    const int width=chat.right-chat.left, height=chat.bottom-chat.top;
+    int x=r.left-width-8;
+    if (x<work.left) x=r.right+8;
+    x=std::clamp<int>(x,work.left,std::max<LONG>(work.left,work.right-width));
+    const int y=std::clamp<int>(r.bottom-height,work.top,std::max<LONG>(work.top,work.bottom-height));
+    SetWindowPos(window,HWND_TOPMOST,x,y,0,0,SWP_NOSIZE|SWP_SHOWWINDOW);
+    if (input) SetFocus(input);
     if (voice) PostMessageW(owner,openMessage+3,0,0);
 }
 inline LRESULT CALLBACK AvatarProc(HWND h, UINT m, WPARAM w, LPARAM l)

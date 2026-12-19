@@ -29,6 +29,10 @@ The signed Windows candidate, 17 native regression groups and private desktop fi
 
 Maya v1.2.32 was started through Win-Manager with two answer lanes. Two concurrent bounded requests returned successfully and the engine reported no queued work afterward. Windows Error Reporting recorded a ChatGPT memory-leak warning on December 11. The inspected 14-day application events did not establish the cause of the later closures. Available physical memory was about 7 GiB during this check. Capture a crash timestamp and corresponding report to establish causation.
 
+## Revision 13 verification
+
+The live Agent test showed web search, thinking and the final answer in Chat. Opening the companion's mini chat after moving it exposed a placement issue. Clamp it to the avatar's monitor and show the microphone level in the mini chat. The private desktop fixture checks placement and meter state.
+
 ## Revision 0 verification
 
 The signed x64 candidate and Android debug APK built successfully. All 16 native regression groups and all 31 public API calls passed. The TLS fixture verified fingerprint pinning, one-time pairing and authentication. Maya Engine and the running Manager were not restarted or used for these tests. Physical microphone, real Whisper, Android device pairing and live model tool selection remain unverified. The companion provides explicit quick actions and the Android app covers chat and read-only monitoring, with Windows installation and Broker controls still local to the PC.

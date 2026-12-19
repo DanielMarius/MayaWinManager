@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 13 - Companion chat and voice feedback
+
+- Keep the mini chat inside the companion's monitor when opening or reopening it.
+- Show a live microphone level meter in mini chat and report the observed Agent stage in the companion window.
+
 ## 0.0.10 Rev 12 - Desktop companions and secure mobile pairing
 
 - Add a visual picker for ten desktop companions, with transparent portraits, gentle movement, a working indicator and a tray wake menu. Speech uses installed Windows voices.

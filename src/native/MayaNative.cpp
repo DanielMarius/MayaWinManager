@@ -6646,7 +6646,7 @@ maya_companion::Status CompanionStatus()
     auto name = W(c.value("name", std::string("Maya")));
     if (name == L"Maya") name = maya_companion::Personas[maya_companion::PersonaIndex(c.value("persona", std::string("geralt")))].name;
     return {name,
-            g_busy == J_CHAT ? L"Working on your request" : g_busy != J_NONE ? L"Working" :
+            g_busy == J_CHAT ? (g_agentStage.empty() ? L"Working on your request" : g_agentStage) : g_busy != J_NONE ? L"Working" :
             g_online ? L"Ready · click to open chat" : L"Maya offline", transcript, g_busy == J_CHAT};
 }
 
