@@ -74,3 +74,7 @@ Live inspection found that switching the companion back on required Save. Apply 
 The signed Manager was launched from Explorer without elevation. A restart through its controls restored Maya v1.2.30, with the selected model healthy and the lifecycle log recording the previous processes' exit codes. A live Agent chat completed web search, page fetch and weather calls and returned a sourced forecast. The Plugins and skills page opened normally.
 
 Neo verified the APK hash and installed `org.danielmarius.maya` version 0.0.10 on the connected A51. The native transcription pipe also passed with official Whisper.cpp b5907, the verified base model and a public speech recording. Physical pairing and live microphone capture remain unverified. Pairing is disabled until explicitly enabled on the PC and the phone is unlocked for setup.
+
+## Revision 9 physical Android verification
+
+The separate `deviceProof` package passed headless on the A51 against the Windows bridge and a fixture. The test verified Android Keystore storage and restore, rejection of a wrong certificate pin and missing authentication, chat list and text paging, sending, and the audio bridge. The phone stayed locked. The test package remains installed. Production app setup, visual interaction and live microphone capture still require a user-operated device check. Maya Engine and the running Manager were unchanged.

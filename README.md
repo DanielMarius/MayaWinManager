@@ -2,7 +2,7 @@
 
 > **Independent project.** Maya Win-Manager is not affiliated with or endorsed by [Project Maya](https://github.com/mw00/project-maya). It uses the upstream Maya Engine and provides a separate native Windows management application.
 
-**Branch:** Dev · **Version:** 0.0.10 Rev 8 · **Maintainer:** DanielMarius
+**Branch:** Dev · **Version:** 0.0.10 Rev 9 · **Maintainer:** DanielMarius
 
 This branch is the active development line. Revisions may change frequently and are tested before promotion.
 
@@ -35,7 +35,7 @@ Maya Agent is integrated into the Manager. It includes web search and fetch, wea
 
 Install [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and a compatible Whisper model separately. In Companion, select `whisper-cli.exe` and the model file, then save. The microphone button records locally and inserts a draft for review. The CPU path keeps GPU resources available for Maya. A local validation used the Windows x64 b5907 build and the multilingual base model. Runtime files and models are excluded from Git.
 
-Build the Android app from `src/android` with Android SDK 35, JDK 17 or newer and Gradle 8.14.2. Run `gradle :app:assembleDebug` from that directory. Enable Android pairing in Companion, enter the PC's LAN IPv4 address and port in the app, and verify the full SHA-256 fingerprint on the PC before entering the one-time code. The bridge is off by default. Restart pairing to revoke the current token or issue a new code. Keep both devices on a trusted LAN. To allow a paired phone to review pending agent tool calls, separately enable the mobile approval option in Companion and save. Each call still requires a one-time decision. Android dictation sends audio over the pinned TLS connection to the PC's configured Whisper installation.
+Build the Android app from `src/android` with Android SDK 35, JDK 17 or newer and Gradle 8.14.2. Run `gradle :app:assembleDebug` from that directory. Enable Android pairing in Companion, enter the PC's LAN IPv4 address and port in the app, and verify the full SHA-256 fingerprint on the PC before entering the one-time code. The bridge is off by default. Restart pairing to revoke the current token or issue a new code. Keep both devices on a trusted LAN. To allow a paired phone to review pending agent tool calls, separately enable the mobile approval option in Companion and save. Each call still requires a one-time decision. Android dictation sends audio over the pinned TLS connection to the PC's configured Whisper installation. A separate headless test package passed Keystore and bridge checks on a physical A51; production app setup and live microphone capture remain to be checked on the phone.
 
 The Android client supports chat, thoughts, reasoning selection, images, live interruption and follow-up messages, dictation, skill toggles and a read-only model, monitor and usage overview. Long messages can be opened in pages. Plugin status is visible on the phone; tool permissions stay on the PC. Click the optional floating companion to expand its chat, type or dictate a message, or open full Chat. Close it or right-click to hide it. Windows installation, Broker lifecycle and system settings remain on the PC. See [design and validation notes](docs/agent-0.0.10-research.md).
 

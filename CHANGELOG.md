@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 9 - Physical pairing verification
+
+- Add a headless, test-only Android instrumentation check for Keystore persistence, pinned TLS, authentication, chat paging, sending and the audio bridge.
+- Verify it on the A51 against the Windows bridge and a test chat fixture. The production app's visual setup and live microphone remain unverified.
+
 ## 0.0.10 Rev 8 - Immediate companion switches
 
 - Apply and save both directions of the companion switches immediately. Re-enabling the companion now restores its floating window without requiring Save.

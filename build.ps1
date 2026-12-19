@@ -87,10 +87,14 @@ if ($ciUnsignedBuild) {
         throw 'A local code-signing certificate with a private key is required for every launchable build.'
     }
     if (!$signTool) { throw 'A local signing certificate exists, but SignTool is unavailable.' }
-    $trustedRoot = Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $signingCertificate.Thumbprint
-    $trustedPublisher = Get-ChildItem Cert:\CurrentUser\TrustedPublisher | Where-Object Thumbprint -eq $signingCertificate.Thumbprint
-    if (!$trustedRoot -or !$trustedPublisher) {
-        throw 'The local signing certificate must be trusted in CurrentUser Root and TrustedPublisher before building.'
+    foreach ($storeName in @('Root', 'TrustedPublisher')) {
+        $store = [Security.Cryptography.X509Certificates.X509Store]::new($storeName, 'CurrentUser')
+        try {
+            $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+            $trusted = $store.Certificates.Find([Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+                $signingCertificate.Thumbprint, $false).Count -gt 0
+            if (!$trusted) { throw "The local signing certificate must be trusted in CurrentUser $storeName before building." }
+        } finally { $store.Close() }
     }
 }
 $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6)

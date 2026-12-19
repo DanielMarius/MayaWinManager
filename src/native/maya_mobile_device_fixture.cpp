@@ -53,7 +53,8 @@ bool FinishReply(HANDLE pipe, const Json &value)
 
 int wmain(int argc, wchar_t **argv)
 {
-    if (argc != 4) return 2; // bridge executable, voice fixture, loopback control port
+    const bool lanTest = argc == 5 && std::wstring(argv[4]) == L"--lan-test";
+    if (argc != 4 && !lanTest) return 2; // bridge executable, voice fixture, loopback control port
     const int port = _wtoi(argv[3]);
     if (port < 1024 || port > 65535) return 2;
     WSADATA wsa{}; if (WSAStartup(MAKEWORD(2, 2), &wsa)) return 3;
@@ -74,7 +75,7 @@ int wmain(int argc, wchar_t **argv)
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{}; limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) return 7;
-    auto command = maya_voice::QuotedPath(argv[1]) + L" --pipe " + name + L" --loopback-test";
+    auto command = maya_voice::QuotedPath(argv[1]) + L" --pipe " + name + (lanTest ? L"" : L" --loopback-test");
     STARTUPINFOW startup{}; startup.cb = sizeof(startup); PROCESS_INFORMATION child{};
     if (command.empty() || !CreateProcessW(argv[1], command.data(), nullptr, nullptr, FALSE,
             CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &child)) return 8;
@@ -96,7 +97,7 @@ int wmain(int argc, wchar_t **argv)
         if (n <= 0) { closesocket(client); CloseHandle(job); return 13; } at += n;
     }
     closesocket(client); closesocket(listener);
-    std::cout << "Fixture ready on loopback; pairing details withheld.\n" << std::flush;
+    std::cout << "Fixture ready; pairing details withheld.\n" << std::flush;
     const std::string text = std::string(24000, 'a') + "\xf0\x9f\x8c\x8d" + std::string(25000, 'b');
     const std::string reasoning(27000, 'r');
     bool sent = false; Json request;
