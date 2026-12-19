@@ -33,6 +33,7 @@
 #include "agent_skills.h"
 #include "maya_voice.h"
 #include "maya_companion_window.h"
+#include "companion_speech_text.h"
 #include "agent_activity.h"
 #include "../third_party/qrcodegen/qrcodegen.hpp"
 #include "mobile_pair_qr.h"
@@ -227,7 +228,7 @@ constexpr UINT NativeCompactToggleId = 219, NativeTrayOpenId = 224, NativeTrayCo
                NativeCompanionOpenMessage = WM_APP + 26, NativeCompanionHideMessage = WM_APP + 27,
                NativeRestartTimerId = 14,
                 NativeBrokerSwitchAnimationTimerId = 15, NativeBrokerStatusPollTimerId = 16,
-                NativeHourlyUpdateCheckTimerId = 17, NativeUpdateProgressTimerId = 18;
+                NativeHourlyUpdateCheckTimerId = 17, NativeUpdateProgressTimerId = 18, NativeCompanionVoiceTimerId = 19;
 constexpr UINT NativeHourlyUpdateCheckIntervalMs = 60 * 60 * 1000;
 constexpr int NativeHarnessRuntimeId = 350, NativeHarnessWorkspaceId = 351, NativeHarnessBrowseId = 352,
               NativeHarnessApprovalId = 353, NativeHarnessMcpId = 354, NativeHarnessWebSearchId = 355,
@@ -371,7 +372,7 @@ struct Chat
     std::string runtime = "maya", harnessSessionId;
     Json harnessSettings = Json::object();
     std::string pendingJob;
-    bool pinned = false, titleManual = false;
+    bool pinned = false, titleManual = false, companion = false;
     bool hasAblate = false, ablate = false;
     std::string ablateFor;
     std::vector<Message> messages;
@@ -3152,9 +3153,11 @@ bool SaveChatMetadata(const Chat &c)
 {
     const auto path = fs::path(g_chatDir) / (c.id + L".meta.json");
     const auto temp = fs::path(g_chatDir) / (c.id + L"." + NewId() + L".tmp");
-    const auto bytes = SerializeChatMetadata({U(c.title), c.system, U(c.folder), c.thinking, c.thinkingFor, c.pinned,
+    auto metadata = SerializeChatMetadata({U(c.title), c.system, U(c.folder), c.thinking, c.thinkingFor, c.pinned,
                                                c.pendingJob, c.titleManual, c.hasAblate, c.ablate, c.ablateFor,
-                                               c.thinkingPicked, c.runtime, c.harnessSessionId, c.harnessSettings}).dump(2);
+                                               c.thinkingPicked, c.runtime, c.harnessSessionId, c.harnessSettings});
+    if (c.companion) metadata["companion"] = true;
+    const auto bytes = metadata.dump(2);
     {
         std::ofstream f(temp, std::ios::binary | std::ios::out);
         if (!f || !f.write(bytes.data(), (std::streamsize)bytes.size()) || !f.flush())
@@ -4363,6 +4366,7 @@ void LoadChats()
                 c.runtime = saved.runtime;
                 c.harnessSessionId = saved.harnessSessionId;
                 c.harnessSettings = saved.harnessSettings;
+                c.companion = saved.companion;
             }
         }
         std::ifstream f(e.path(), std::ios::binary);
@@ -5885,16 +5889,18 @@ void RenderChat(bool forceFollowBottom)
     struct TranscriptRedrawGuard
     {
         HWND control;
-        explicit TranscriptRedrawGuard(HWND target) noexcept : control(target)
+        bool wasVisible;
+        explicit TranscriptRedrawGuard(HWND target) noexcept : control(target),
+            wasVisible((GetWindowLongPtrW(target, GWL_STYLE) & WS_VISIBLE) != 0)
         {
-            SendMessageW(control, WM_SETREDRAW, FALSE, 0);
+            if (wasVisible) SendMessageW(control, WM_SETREDRAW, FALSE, 0);
         }
         ~TranscriptRedrawGuard()
         {
-            SendMessageW(control, WM_SETREDRAW, TRUE, 0);
-            // WM_SETREDRAW changes WS_VISIBLE, so restore it from the selected chat.
+            if (wasVisible) SendMessageW(control, WM_SETREDRAW, TRUE, 0);
+            // WM_SETREDRAW changes WS_VISIBLE even for hidden controls.
             UpdateGreeting();
-            InvalidateRect(control, nullptr, FALSE);
+            if (wasVisible) InvalidateRect(control, nullptr, FALSE);
         }
     };
     [[maybe_unused]] TranscriptRedrawGuard redraw(g_transcript);
@@ -6621,13 +6627,55 @@ void UndoPendingChatDelete()
 void ShowFolderMenu(HWND owner, int contextIndex = -1, POINT contextPoint = {});
 bool g_companionTurn = false;
 std::wstring g_companionChatId;
+std::wstring g_companionSpeechPending;
+size_t g_companionSpeechRead = 0;
+bool g_companionVoiceConversation = false;
+bool g_companionSpeechMuted = false, g_companionSpeechCode = false;
+
+std::pair<std::wstring, std::wstring> CompanionWhisperPaths()
+{
+    const auto voice = g_harnessPrefs.value("voice", Json::object());
+    auto exe = W(voice.value("exe", std::string())), model = W(voice.value("model", std::string()));
+    if (maya_voice::AbsoluteFile(exe) && maya_voice::AbsoluteFile(model)) return {exe, model};
+    const auto dir = g_managerRoot / L"runtime" / L"whisper-b5907";
+    const auto localExe = (dir / L"whisper-cli.exe").wstring(), localModel = (dir / L"ggml-base.bin").wstring();
+    if (maya_voice::AbsoluteFile(localExe) && maya_voice::AbsoluteFile(localModel)) return {localExe, localModel};
+    return {exe, model};
+}
+
+void StopCompanionVoice(HWND h)
+{
+    g_companionVoiceConversation = false; g_companionSpeechMuted = true;
+    KillTimer(h, NativeCompanionVoiceTimerId);
+    maya_companion::VoiceMode(false); maya_companion::StopSpeech();
+    if (g_voiceRecorder.state() == maya_voice::State::recording && g_voiceCompanion) g_voiceRecorder.Stop();
+    maya_companion::Recording(false);
+}
+
+void StreamCompanionSpeech(bool final = false)
+{
+    if (!g_companionTurn || g_companionSpeechMuted || !g_harnessPrefs.value("companion", Json::object()).value("speak", true)) return;
+    const auto visible = W(g_answer.text);
+    if (visible.size() < g_companionSpeechRead) return;
+    g_companionSpeechPending += visible.substr(g_companionSpeechRead);
+    g_companionSpeechRead = visible.size();
+    for (;;)
+    {
+        auto sentence = maya_companion_speech::TakeSentence(g_companionSpeechPending, final);
+        if (sentence.empty()) break;
+        auto spoken = maya_companion_speech::SpokenText(sentence, g_companionSpeechCode);
+        if (!spoken.empty()) maya_companion::Speak(spoken);
+    }
+}
 maya_companion::Status CompanionStatus()
 {
     const auto c = g_harnessPrefs.value("companion", Json::object());
     std::wstring transcript;
+    auto name = W(c.value("name", std::string("Maya")));
+    if (name == L"Maya") name = maya_companion::Personas[maya_companion::PersonaIndex(c.value("persona", std::string("geralt")))].name;
     auto current = std::find_if(g_chats.begin(), g_chats.end(),
                                 [](const Chat &chat) { return !g_companionChatId.empty() && chat.id == g_companionChatId; });
-    if (current == g_chats.end() && g_chat >= 0 && g_chat < (int)g_chats.size()) current = g_chats.begin() + g_chat;
+    if (current == g_chats.end()) current = std::find_if(g_chats.begin(), g_chats.end(), [](const Chat &c) { return c.companion; });
     if (current != g_chats.end())
     {
         const auto &chat = *current;
@@ -6636,15 +6684,13 @@ maya_companion::Status CompanionStatus()
         {
             const auto &message = chat.messages[i];
             if (message.role != "user" && message.role != "assistant") continue;
-            transcript += (message.role == "user" ? L"You" : W(c.value("name", std::string("Maya")))) + L"\r\n";
+            transcript += (message.role == "user" ? L"You" : name) + L"\r\n";
             transcript += W(message.text.substr(0, 4000)) + L"\r\n\r\n";
         }
         if (g_busy == J_CHAT && chat.id == g_jobChatId && !g_answer.text.empty())
-            transcript += W(c.value("name", std::string("Maya"))) + L"\r\n" + W(g_answer.text) + L"\r\n";
+            transcript += name + L"\r\n" + W(g_answer.text) + L"\r\n";
     }
     if (transcript.empty()) transcript = L"Type a message below or use the microphone to dictate.";
-    auto name = W(c.value("name", std::string("Maya")));
-    if (name == L"Maya") name = maya_companion::Personas[maya_companion::PersonaIndex(c.value("persona", std::string("geralt")))].name;
     return {name,
             g_busy == J_CHAT ? (g_agentStage.empty() ? L"Working on your request" : g_agentStage) : g_busy != J_NONE ? L"Working" :
             g_online ? L"Ready · click to open chat" : L"Maya offline", transcript, g_busy == J_CHAT};
@@ -6655,13 +6701,16 @@ bool ApplyCompanionWindow()
     const auto c = g_harnessPrefs.value("companion", Json::object());
     if (!c.value("enabled", false) || !c.value("floating", false))
     {
-        if (g_voiceCompanion && g_voiceRecorder.state() == maya_voice::State::recording) g_voiceRecorder.Stop();
+        StopCompanionVoice(g_hwnd);
         maya_companion::Hide(); return true;
     }
     if (!MayaEnsureGdiplus(g_gdiplusToken)) return false;
+    const auto p = c.value("placement", Json::object());
+    const maya_companion::AvatarPlacement placement{
+        W(p.value("device", std::string())), p.value("x", 0), p.value("y", 0)};
     return maya_companion::Show(g_hwnd, g_inst, g_mayaIconSmall, g_font, g_bold,
                                 NativeCompanionOpenMessage, CompanionStatus,
-                                maya_companion::PersonaIndex(c.value("persona", std::string("geralt"))));
+                                maya_companion::PersonaIndex(c.value("persona", std::string("geralt"))), placement);
 }
 
 void HideCompanionPreference()
@@ -7116,6 +7165,7 @@ void FlushStream()
             const bool answerStarting = g_answer.text.empty();
             const bool hasReasoning = !g_answer.reasoning.empty();
             AppendNativeToolRoundText(g_answer.text, g_answer.tools, "at", U(part.text));
+            StreamCompanionSpeech();
             if (visible)
             {
                 if (NativeThoughtRefreshOnAnswerStart(answerStarting, hasReasoning))
@@ -8073,6 +8123,9 @@ Json BuildChatMessages(const Chat &chat, const std::vector<Message> &history, bo
         system += style == "concise" ? L"Keep responses concise." :
                   style == "coach" ? L"Explain steps clearly and help the user learn." : L"Be clear, helpful and balanced.";
     }
+    if (chat.companion && !system.empty())
+        system += L" In conversation, answer naturally and directly. Use short spoken-friendly sentences, "
+                  L"give the useful answer first, and ask a follow-up only when needed.";
     if (!system.empty())
         messages.push_back({{"role", "system"}, {"content", U(system)}});
     for (const auto &m : history)
@@ -9743,26 +9796,32 @@ bool SendCompanionPrompt(const std::wstring &prompt, bool newTask)
         g_health.value("status", std::string()) != "ok") return false;
     const auto previous = g_chat >= 0 && g_chat < (int)g_chats.size() ? g_chats[g_chat].id : std::wstring();
     auto target = std::find_if(g_chats.begin(), g_chats.end(),
-        [](const Chat &chat) { return !g_companionChatId.empty() && chat.id == g_companionChatId; });
+        [](const Chat &chat) { return chat.companion && (g_companionChatId.empty() || chat.id == g_companionChatId); });
     if (!newTask && target != g_chats.end() && ChatRuntimeUsesAgent(target->runtime))
         g_chat = static_cast<int>(target - g_chats.begin());
-    else if (newTask || g_chat < 0 || g_chat >= (int)g_chats.size() || !ChatRuntimeUsesAgent(g_chats[g_chat].runtime))
+    else
     {
         const auto count = g_chats.size();
         NewChat(true);
         if (g_chats.size() == count) return false;
         g_chats[g_chat].runtime = "maya-agent";
+        g_chats[g_chat].companion = true;
+        g_chats[g_chat].thinking = "low";
+        g_chats[g_chat].thinkingPicked = true;
+        g_chats[g_chat].title = L"Maya Companion";
+        g_chats[g_chat].titleManual = true;
         SaveChatMetadata(g_chats[g_chat]);
     }
     SendChat(false, {}, prompt);
     const bool sent = g_busy == J_CHAT;
-    if (sent) { g_companionTurn = true; g_companionChatId = g_jobChatId; }
+    if (sent) { g_companionTurn = true; g_companionChatId = g_jobChatId; g_companionSpeechRead = 0; g_companionSpeechPending.clear();
+                g_companionSpeechMuted = false; g_companionSpeechCode = false; }
     const auto original = std::find_if(g_chats.begin(), g_chats.end(), [&](const Chat &chat) { return chat.id == previous; });
     if (original != g_chats.end()) g_chat = static_cast<int>(original - g_chats.begin());
     SaveCurrentChatSelection();
     RefreshChatList();
     ApplyChatThinking();
-    RenderChat();
+    if (g_page == CHAT) RenderChat();
     return sent;
 }
 void TrySendStartupQuestion()
@@ -11413,7 +11472,7 @@ void UpdateGreeting()
     const bool hasMessages = hasSelectedChat && !g_chats[g_chat].messages.empty();
     const bool empty = NativeChatGreetingVisible(chatPage, hasSelectedChat, hasMessages, g_editMessage >= 0);
     const bool showConversation = chatPage && !empty;
-    if (g_transcript) ShowWindow(g_transcript, showConversation ? SW_SHOW : SW_HIDE);
+    SetControlVisible(g_transcript, showConversation);
     if (g_greeting) ShowWindow(g_greeting, empty ? SW_SHOW : SW_HIDE);
     if (g_chatModelMenu) ShowWindow(g_chatModelMenu, showConversation ? SW_SHOW : SW_HIDE);
     if (g_chatModelMenu)
@@ -15817,7 +15876,15 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     {
         ShowWindow(h, IsIconic(h) ? SW_RESTORE : SW_SHOW);
         SetForegroundWindow(h);
-        ShowPage(CHAT);
+        const auto chat = std::find_if(g_chats.begin(), g_chats.end(), [](const Chat &c) {
+            return c.companion && (g_companionChatId.empty() || c.id == g_companionChatId);
+        });
+        if (chat != g_chats.end())
+        {
+            g_chat = static_cast<int>(chat - g_chats.begin());
+            SaveCurrentChatSelection(); RefreshChatList(); ApplyChatThinking();
+        }
+        ShowPage(CHAT); RenderChat(true);
         return 0;
     }
     if (m == NativeCompanionOpenMessage + 2)
@@ -15828,21 +15895,24 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     if (m == NativeCompanionOpenMessage + 3)
     {
-        if (g_voiceRecorder.state() == maya_voice::State::recording && g_voiceCompanion)
+        if (g_companionVoiceConversation)
         {
-            g_voiceRecorder.Stop(); maya_companion::Recording(false); return 0;
+            StopCompanionVoice(h); return 0;
         }
         if (g_voiceRecorder.state() != maya_voice::State::idle) return 0;
-        const auto voice = g_harnessPrefs.value("voice", Json::object());
-        const auto exe = W(voice.value("exe", std::string())), model = W(voice.value("model", std::string()));
+        const auto [exe, model] = CompanionWhisperPaths();
         if (!maya_voice::AbsoluteFile(exe) || !maya_voice::AbsoluteFile(model))
         {
             MessageBoxW(maya_companion::window, L"Set the Whisper executable and model in Chat defaults first.",
                         L"Maya companion", MB_OK | MB_ICONINFORMATION);
             return 0;
         }
-        g_voiceCompanion = g_voiceRecorder.Start(h, exe, model);
+        maya_companion::StopSpeech();
+        g_companionVoiceConversation = true; maya_companion::VoiceMode(true);
+        g_voiceCompanion = g_voiceRecorder.Start(h, exe, model, true);
         maya_companion::Recording(g_voiceCompanion);
+        if (!g_voiceCompanion) { g_companionVoiceConversation = false; maya_companion::VoiceMode(false); }
+        else SetTimer(h, NativeCompanionVoiceTimerId, 200, nullptr);
         if (!g_voiceCompanion) MessageBoxW(maya_companion::window, L"Could not start microphone recording.", L"Maya companion", MB_OK | MB_ICONWARNING);
         return 0;
     }
@@ -15850,6 +15920,16 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     {
         ShowWindow(h, IsIconic(h) ? SW_RESTORE : SW_SHOW);
         SetForegroundWindow(h); ShowPage(COMPANION); return 0;
+    }
+    if (m == NativeCompanionOpenMessage + 5)
+    {
+        const auto placement = maya_companion::CurrentAvatarPlacement();
+        if (placement.device.empty()) return 0;
+        const auto previous = g_harnessPrefs;
+        g_harnessPrefs["companion"]["placement"] = {
+            {"device", Utf8(placement.device)}, {"x", placement.x}, {"y", placement.y}};
+        if (!SaveChatPreferences(g_defaultSystem, g_showThinking)) g_harnessPrefs = previous;
+        return 0;
     }
     if (m == NativeCompanionHideMessage)
     {
@@ -17846,8 +17926,21 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             g_voiceCompanion = false;
             maya_companion::Recording(false);
-            if (!result.error.empty()) SetText(g_status, W(result.error));
-            else if (!result.text.empty()) maya_companion::AddDraft(W(result.text));
+            if (result.error == "No speech detected." && g_companionVoiceConversation)
+            {
+                // Keep the explicitly enabled conversation listening until the user ends it.
+            }
+            else if (!result.error.empty())
+            {
+                SetText(g_status, W(result.error));
+                g_companionVoiceConversation = false; maya_companion::VoiceMode(false);
+                KillTimer(h, NativeCompanionVoiceTimerId);
+            }
+            else if (!result.text.empty())
+            {
+                const auto text = TrimChatInput(W(result.text));
+                if (!g_companionVoiceConversation || !SendCompanionPrompt(text, false)) maya_companion::AddDraft(text);
+            }
             return 0;
         }
         if (!result.error.empty()) SetText(g_status, W(result.error));
@@ -17865,6 +17958,20 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     if (m == WM_TIMER)
     {
+        if (w == NativeCompanionVoiceTimerId)
+        {
+            if (!g_companionVoiceConversation) { KillTimer(h, NativeCompanionVoiceTimerId); return 0; }
+            if (!maya_companion::window || !IsWindowVisible(maya_companion::window)) { StopCompanionVoice(h); return 0; }
+            if (!g_voiceCompanion && g_voiceRecorder.state() == maya_voice::State::idle &&
+                g_busy == J_NONE && !maya_companion::neuralSpeaker.Active())
+            {
+                const auto [exe, model] = CompanionWhisperPaths();
+                g_voiceCompanion = g_voiceRecorder.Start(h, exe, model, true);
+                maya_companion::Recording(g_voiceCompanion);
+                if (!g_voiceCompanion) { g_companionVoiceConversation = false; maya_companion::VoiceMode(false); KillTimer(h, NativeCompanionVoiceTimerId); }
+            }
+            return 0;
+        }
         UpdateAgentActivity();
         StartQueuedModelRefreshWhenIdle();
         if (w == NativeHourlyUpdateCheckTimerId)
@@ -21768,8 +21875,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (g_companionTurn)
             {
                 const auto c = g_harnessPrefs.value("companion", Json::object());
-                if (d->error.empty() && !g_answer.text.empty() && c.value("speak", true))
-                    maya_companion::Speak(W(g_answer.text));
+                if (d->error.empty() && !g_answer.text.empty() && c.value("speak", true) && !g_companionSpeechMuted) StreamCompanionSpeech(true);
+                else maya_companion::StopSpeech();
                 g_companionTurn = false;
             }
             if (!d->error.empty()) SetText(g_status, L"Request failed: " + W(d->error));
@@ -22224,6 +22331,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     if (m == WM_DESTROY)
     {
         maya_companion::Hide();
+        maya_companion::neuralSpeaker.Shutdown();
+        KillTimer(h, NativeCompanionVoiceTimerId);
         g_mobileBridge.Stop(); // Only the opt-in helper owned by this Manager.
         g_voiceRecorder.Shutdown();
         KillTimer(h, 1);
@@ -22294,6 +22403,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
                     L"Maya Win-Manager", MB_OK | MB_ICONERROR);
         return 1;
     }
+    maya_companion::neuralSpeaker.Configure(g_managerRoot / L"runtime" / L"voice" / L"kokoro-v1");
     g_worker = dir / L"MayaManagerWorker.exe";
     g_mayaIconLarge = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(101), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
     g_mayaIconSmall = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(101), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);

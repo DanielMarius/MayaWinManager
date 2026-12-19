@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <windowsx.h>
+#include <richedit.h>
 #include <algorithm>
 #include <cstdlib>
 #include <cmath>
@@ -10,6 +11,7 @@
 #include <shlwapi.h>
 #include <shellapi.h>
 #include "companion_personas.h"
+#include "companion_neural_voice.h"
 #include <string>
 
 namespace maya_companion
@@ -30,11 +32,50 @@ inline HWND transcript{}, input{}, send{}, mic{}, full{}, closeButton{};
 inline HBRUSH editBackground{};
 inline std::wstring savedDraft;
 inline bool voiceRecording{};
+inline bool voiceMode{};
 inline unsigned voiceLevel{};
 constexpr UINT_PTR RefreshTimer = 1;
 constexpr int SendId = 1, MicId = 2, FullId = 3, CloseId = 4;
 inline void Expand();
 #include "companion_avatar.h"
+
+inline void TranscriptText(const std::wstring &text)
+{
+    if (!transcript) return;
+    SCROLLINFO scroll{sizeof(scroll), SIF_RANGE | SIF_PAGE | SIF_POS};
+    const bool follow = !GetScrollInfo(transcript, SB_VERT, &scroll) ||
+        scroll.nPos >= scroll.nMax - static_cast<int>(scroll.nPage) - 2;
+    POINT position{};
+    SendMessageW(transcript, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&position));
+    SendMessageW(transcript, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(transcript, EM_SETREADONLY, FALSE, 0);
+    SetWindowTextW(transcript, L"");
+    const auto format = [](bool heading, bool user) {
+        CHARFORMAT2W f{}; f.cbSize = sizeof(f);
+        f.dwMask = CFM_COLOR | CFM_BOLD | CFM_SIZE;
+        f.crTextColor = heading ? (user ? RGB(115, 212, 255) : RGB(184, 164, 255)) : RGB(232, 240, 255);
+        f.dwEffects = heading ? CFE_BOLD : 0;
+        f.yHeight = heading ? 210 : 200;
+        SendMessageW(transcript, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&f));
+    };
+    size_t at = 0;
+    while (at < text.size())
+    {
+        const auto end = text.find(L"\r\n", at);
+        const auto line = text.substr(at, end == std::wstring::npos ? end : end - at);
+        const bool heading = line == L"You" || line == last.name;
+        format(heading, line == L"You");
+        const auto part = line + (end == std::wstring::npos ? L"" : L"\r\n");
+        SendMessageW(transcript, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(part.c_str()));
+        if (end == std::wstring::npos) break;
+        at = end + 2;
+    }
+    SendMessageW(transcript, EM_SETREADONLY, TRUE, 0);
+    if (follow) { SendMessageW(transcript, EM_SETSEL, -1, -1); SendMessageW(transcript, EM_SCROLLCARET, 0, 0); }
+    else SendMessageW(transcript, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&position));
+    SendMessageW(transcript, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(transcript, nullptr, TRUE);
+}
 
 inline std::wstring Text(HWND h)
 {
@@ -54,6 +95,19 @@ inline void AddDraft(const std::wstring &text)
 }
 inline std::wstring Draft() { return input ? Text(input) : savedDraft; }
 inline void ClearDraft() { savedDraft.clear(); if (input) SetWindowTextW(input, L""); }
+inline LRESULT CALLBACK ButtonHover(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    const auto original = reinterpret_cast<WNDPROC>(GetPropW(h, L"MayaCompanionButtonProc"));
+    if (m == WM_MOUSEMOVE && !GetPropW(h, L"MayaCompanionHover"))
+    {
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, h, 0};
+        if (TrackMouseEvent(&track)) SetPropW(h, L"MayaCompanionHover", reinterpret_cast<HANDLE>(1));
+        InvalidateRect(h, nullptr, FALSE);
+    }
+    if (m == WM_MOUSELEAVE) { RemovePropW(h, L"MayaCompanionHover"); InvalidateRect(h, nullptr, FALSE); }
+    if (m == WM_NCDESTROY) { RemovePropW(h, L"MayaCompanionHover"); RemovePropW(h, L"MayaCompanionButtonProc"); }
+    return original ? CallWindowProcW(original, h, m, w, l) : DefWindowProcW(h, m, w, l);
+}
 inline void VoiceLevel(unsigned level)
 {
     voiceLevel=std::min(level,100u);
@@ -62,17 +116,18 @@ inline void VoiceLevel(unsigned level)
 inline void Recording(bool recording)
 {
     voiceRecording=recording; voiceLevel=0;
-    if (mic) SetWindowTextW(mic, recording ? L"Stop mic" : L"Mic");
+    if (mic) SetWindowTextW(mic, voiceMode ? L"End voice" : L"Voice");
     if (window) InvalidateRect(window,nullptr,FALSE);
 }
+inline void VoiceMode(bool enabled) { voiceMode = enabled; Recording(voiceRecording); }
 inline void Expand()
 {
     if (!window || expanded) return;
     MONITORINFO mi{sizeof(mi)};
     if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mi)) return;
     RECT r{}; GetWindowRect(window, &r);
-    const int width = std::min<LONG>(420, mi.rcWork.right - mi.rcWork.left);
-    const int height = std::min<LONG>(420, mi.rcWork.bottom - mi.rcWork.top);
+    const int width = std::min<LONG>(520, mi.rcWork.right - mi.rcWork.left);
+    const int height = std::min<LONG>(550, mi.rcWork.bottom - mi.rcWork.top);
     if (width < 240 || height < 240) return;
     const int x = std::clamp<int>(r.right - width, mi.rcWork.left, mi.rcWork.right - width);
     const int y = std::clamp<int>(r.bottom - height, mi.rcWork.top, mi.rcWork.bottom - height);
@@ -85,16 +140,23 @@ inline void Expand()
         HWND c = CreateWindowExW(0, cls, label, WS_CHILD | WS_VISIBLE | style, x, y, w, h,
                                  window, (HMENU)(INT_PTR)id, instance, nullptr);
         if (c && font) SendMessageW(c, WM_SETFONT, (WPARAM)font, TRUE);
+        if (c && _wcsicmp(cls, L"BUTTON") == 0)
+        {
+            const auto proc = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(c, GWLP_WNDPROC));
+            if (SetPropW(c, L"MayaCompanionButtonProc", reinterpret_cast<HANDLE>(proc)))
+                SetWindowLongPtrW(c, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(ButtonHover));
+        }
         return c;
     };
-    closeButton = child(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, width - 72, 10, 60, 26, CloseId);
-    full = child(L"BUTTON", L"Full chat", BS_PUSHBUTTON | WS_TABSTOP, 12, 42, 84, 26, FullId);
-    transcript = child(L"EDIT", last.transcript.c_str(), ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL,
-                       12, 76, width - 24, height - 177, 0);
-    input = child(L"EDIT", savedDraft.c_str(), ES_MULTILINE | ES_AUTOVSCROLL | WS_TABSTOP | WS_BORDER,
-                  12, height - 91, width - 24, 48, 0);
-    mic = child(L"BUTTON", L"Mic", BS_PUSHBUTTON | WS_TABSTOP, 12, height - 35, 72, 26, MicId);
-    send = child(L"BUTTON", L"Send", BS_PUSHBUTTON | WS_TABSTOP, width - 84, height - 35, 72, 26, SendId);
+    closeButton = child(L"BUTTON", L"Close", BS_OWNERDRAW | WS_TABSTOP, width - 82, 12, 68, 32, CloseId);
+    full = child(L"BUTTON", L"Full chat", BS_OWNERDRAW | WS_TABSTOP, 14, 53, 88, 30, FullId);
+    transcript = child(MSFTEDIT_CLASS, L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL,
+                       14, 94, width - 28, height - 210, 0);
+    if (transcript) { SendMessageW(transcript, EM_SETBKGNDCOLOR, 0, RGB(23, 29, 49)); TranscriptText(last.transcript); }
+    input = child(L"EDIT", savedDraft.c_str(), ES_MULTILINE | ES_AUTOVSCROLL | WS_TABSTOP,
+                  20, height - 108, width - 40, 48, 0);
+    mic = child(L"BUTTON", voiceMode ? L"End voice" : L"Voice", BS_OWNERDRAW | WS_TABSTOP, 14, height - 47, 98, 34, MicId);
+    send = child(L"BUTTON", L"Send", BS_OWNERDRAW | WS_TABSTOP, width - 102, height - 47, 88, 34, SendId);
     if (transcript) { SendMessageW(transcript, EM_SETSEL, -1, -1); SendMessageW(transcript, EM_SCROLLCARET, 0, 0); }
     RECT header{0, 0, 0, 0}; GetClientRect(window, &header); header.bottom = 38;
     InvalidateRect(window, &header, FALSE);
@@ -105,14 +167,13 @@ inline void Refresh()
 {
     if (!window || !provider) return;
     const auto next = provider();
-    if (next.name == last.name && next.activity == last.activity && next.transcript == last.transcript) return;
+    if (next.name == last.name && next.activity == last.activity && next.transcript == last.transcript && next.working == last.working) return;
     const bool transcriptChanged = next.transcript != last.transcript;
     last = next;
     SetWindowTextW(window, last.name.c_str());
     if (expanded && transcript && transcriptChanged)
     {
-        SetWindowTextW(transcript, last.transcript.c_str());
-        SendMessageW(transcript, EM_SETSEL, -1, -1); SendMessageW(transcript, EM_SCROLLCARET, 0, 0);
+        TranscriptText(last.transcript);
     }
     InvalidateRect(window, nullptr, FALSE);
 }
@@ -129,6 +190,25 @@ inline LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         SetTextColor((HDC)w, RGB(232, 240, 255));
         SetBkColor((HDC)w, RGB(23, 29, 49));
         return (LRESULT)editBackground;
+    case WM_DRAWITEM:
+    {
+        const auto *item = reinterpret_cast<DRAWITEMSTRUCT *>(l);
+        if (!item || item->CtlType != ODT_BUTTON) break;
+        POINT cursor{}; RECT bounds{};
+        const bool hot = GetCursorPos(&cursor) && GetWindowRect(item->hwndItem, &bounds) && PtInRect(&bounds, cursor);
+        const bool down = (item->itemState & ODS_SELECTED) != 0;
+        HBRUSH face = CreateSolidBrush(down ? RGB(54, 91, 150) : hot ? RGB(43, 74, 124) : RGB(30, 43, 70));
+        HPEN edge = CreatePen(PS_SOLID, 1, RGB(85, 173, 255));
+        const auto brushOld = SelectObject(item->hDC, face), penOld = SelectObject(item->hDC, edge);
+        const auto r = item->rcItem;
+        RoundRect(item->hDC, r.left + 1, r.top + 1, r.right - 1, r.bottom - 1, 13, 13);
+        SelectObject(item->hDC, brushOld); SelectObject(item->hDC, penOld); DeleteObject(face); DeleteObject(edge);
+        wchar_t label[64]{}; GetWindowTextW(item->hwndItem, label, 64);
+        SetBkMode(item->hDC, TRANSPARENT); SetTextColor(item->hDC, RGB(222, 239, 255));
+        RECT labelRect = r; DrawTextW(item->hDC, label, -1, &labelRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        if (item->itemState & ODS_FOCUS) { InflateRect(&labelRect, -4, -4); DrawFocusRect(item->hDC, &labelRect); }
+        return TRUE;
+    }
     case WM_COMMAND:
         if (HIWORD(w) == BN_CLICKED && expanded && IsWindow(owner))
         {
@@ -165,7 +245,7 @@ inline LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         DrawTextW(dc, last.activity.c_str(), -1, &status, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         if (expanded)
         {
-            RECT meter{12,r.bottom-42,r.right-12,r.bottom-37};
+            RECT meter{120,r.bottom-35,r.right-118,r.bottom-29};
             const auto track=CreateSolidBrush(RGB(42,55,83)); FillRect(dc,&meter,track); DeleteObject(track);
             if (voiceRecording && voiceLevel)
             {
@@ -228,9 +308,11 @@ inline LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     return DefWindowProcW(h, m, w, l);
 }
 inline bool Show(HWND manager, HINSTANCE inst, HICON image, HFONT normal, HFONT strong,
-                 UINT message, Provider state, int selectedPersona = 0)
+                 UINT message, Provider state, int selectedPersona = 0, const AvatarPlacement &placement = {})
 {
     if (window && IsWindow(window)) { Refresh(); return ShowAvatar(selectedPersona); }
+    static HMODULE richEdit = LoadLibraryExW(L"Msftedit.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!richEdit) return false;
     owner = manager; instance = inst; icon = image; font = normal; bold = strong;
     openMessage = message; provider = state; last = state ? state() : Status{};
     WNDCLASSEXW wc{}; wc.cbSize = sizeof(wc); wc.lpfnWndProc = Proc;
@@ -251,7 +333,7 @@ inline bool Show(HWND manager, HINSTANCE inst, HICON image, HFONT normal, HFONT 
     const auto region = CreateRoundRectRgn(0, 0, width + 1, height + 1, 18, 18);
     if (region && !SetWindowRgn(window, region, TRUE)) DeleteObject(region);
     if (!SetTimer(window, RefreshTimer, 1000, nullptr)) { DestroyWindow(window); return false; }
-    return ShowAvatar(selectedPersona);
+    return ShowAvatar(selectedPersona, placement);
 }
 inline void Hide()
 {

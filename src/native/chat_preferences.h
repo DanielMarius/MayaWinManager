@@ -47,6 +47,7 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
                 {"mcp_servers", Json::array()}, {"disabled_plugins", Json::array()}, {"mail_archive", false}, {"mobile_approval", false},
                 {"companion", {{"enabled", false}, {"floating", false}, {"name", "Maya"}, {"style", "balanced"},
                                {"persona", "geralt"}, {"speak", true}, {"schedule_minutes", 0},
+                               {"placement", {{"device", ""}, {"x", 0}, {"y", 0}}},
                                {"schedule_prompt", "Summarize the current chat in a short checklist."}}},
                 {"voice", {{"exe", ""}, {"model", ""}}}};
     if (!settings.is_object()) return result;
@@ -91,6 +92,22 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
     if (settings.contains("companion") && settings["companion"].is_object())
     {
         const auto &c = settings["companion"];
+        if (c.contains("placement") && c["placement"].is_object())
+        {
+            const auto &p = c["placement"];
+            if (p.contains("device") && p["device"].is_string())
+            {
+                const auto device = p["device"].get<std::string>();
+                if (device.size() <= 64 && device.find('\0') == std::string::npos)
+                    result["companion"]["placement"]["device"] = device;
+            }
+            for (const auto *key : {"x", "y"})
+                if (p.contains(key) && p[key].is_number_integer())
+                {
+                    const auto value = p[key].get<int64_t>();
+                    if (value >= -32768 && value <= 32768) result["companion"]["placement"][key] = value;
+                }
+        }
         for (const auto *key : {"enabled", "floating", "speak"})
             if (c.contains(key) && c[key].is_boolean()) result["companion"][key] = c[key];
         if (c.contains("schedule_minutes") && c["schedule_minutes"].is_number_integer())

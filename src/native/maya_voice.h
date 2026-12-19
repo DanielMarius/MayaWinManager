@@ -37,6 +37,20 @@ inline std::vector<unsigned char> Wav(const std::vector<int16_t> &samples)
 
 struct Result { std::string text, error; };
 
+// Endpointing is used only for the explicitly enabled companion conversation.
+struct VoiceEndpoint
+{
+    unsigned elapsed{}, voiced{}, quiet{};
+    bool heard{};
+    bool Add(unsigned peak, unsigned samples)
+    {
+        elapsed += samples;
+        if (peak >= 650) { voiced += samples; quiet = 0; if (voiced >= Rate / 4) heard = true; }
+        else if (heard) quiet += samples;
+        return (heard && quiet >= Rate * 7 / 10) || (!heard && elapsed >= Rate * 8) || elapsed >= Rate * 30;
+    }
+};
+
 inline bool AbsoluteFile(const std::wstring &path)
 {
     std::error_code ec;
@@ -162,13 +176,14 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         auto result = std::move(result_); result_ = {}; state_ = State::idle; return result;
     }
-    bool Start(HWND owner, std::wstring exe, std::wstring model)
+    bool Start(HWND owner, std::wstring exe, std::wstring model, bool automatic = false)
     {
         if (state_ != State::idle || !AbsoluteFile(exe) || !AbsoluteFile(model)) return false;
         if (worker_.joinable()) worker_.join();
         stop_ = false; cancel_ = false; state_ = State::recording;
-        worker_ = std::thread([this, owner, exe = std::move(exe), model = std::move(model)] {
+        worker_ = std::thread([this, owner, exe = std::move(exe), model = std::move(model), automatic] {
             Result result; std::vector<int16_t> samples;
+            VoiceEndpoint endpoint;
             HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
             HWAVEIN input{};
             WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, Rate, Rate * 2, 2, 16, 0};
@@ -203,6 +218,7 @@ public:
                             unsigned peak = 0;
                             for (unsigned j = 0; j < count; ++j) peak = std::max(peak, static_cast<unsigned>(std::abs(static_cast<int>(p[j]))));
                             PostMessageW(owner, LevelMessage, std::min(100u, peak * 100u / 32768u), 0);
+                            if (automatic && endpoint.Add(peak, count)) { stop_ = true; break; }
                             waveInAddBuffer(input, &header, sizeof(WAVEHDR));
                         }
                     }
@@ -215,7 +231,8 @@ public:
             state_ = State::transcribing;
             if (result.error.empty() && !cancel_.load())
             {
-                if (samples.size() < Rate / 4) result.error = "Recording was too short.";
+                if (automatic && !endpoint.heard) result.error = "No speech detected.";
+                else if (samples.size() < Rate / 4) result.error = "Recording was too short.";
                 else result = Transcribe(exe, model, samples, cancel_);
             }
             if (!samples.empty()) SecureZeroMemory(samples.data(), samples.size() * sizeof(int16_t));

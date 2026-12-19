@@ -1,5 +1,13 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 14 - Companion conversation and rendering
+
+- Add optional local Kokoro neural speech with distinct voices, sentence-streamed playback, a Windows voice fallback and a hash-verified installer.
+- Add opt-in, turn-based voice conversation with silence detection, local Whisper transcription and automatic listening after playback. New companion chats use low reasoning effort and conversational prompts.
+- Keep the desktop character anchored while its joints move. Show controls on hover and animate the activity badge.
+- Give the companion a dedicated chat with styled speaker headings and preserve its scroll position while reading. Fix hidden transcript redraws that could paint over other pages.
+- Document Windows GPU memory accounting and the available ChatGPT crash evidence. Live microphone, perceived voice quality and full visual acceptance still require a human listening check.
+
 ## 0.0.10 Rev 13 - Companion chat and voice feedback
 
 - Keep the mini chat inside the companion's monitor when opening or reopening it.

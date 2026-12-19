@@ -521,15 +521,21 @@ inline bool Command(int id)
             if (interval > 0 && (prompt.empty() || prompt.size() > 1000))
             { SetText(companionStatus, L"Enter a task prompt of up to 1000 bytes."); return true; }
             const int minutes = interval == 1 ? 60 : interval == 2 ? 240 : interval == 3 ? 1440 : 0;
+            const auto placement = settings["companion"]["placement"];
             settings["companion"] = {{"enabled", SendMessageW(companionEnabled, BM_GETCHECK, 0, 0) == BST_CHECKED},
                 {"floating", SendMessageW(companionFloating, BM_GETCHECK, 0, 0) == BST_CHECKED},
                 {"name", name}, {"style", style == 1 ? "concise" : style == 2 ? "coach" : "balanced"},
                 {"persona", maya_companion::Personas[index].id}, {"speak", SendMessageW(speak, BM_GETCHECK, 0, 0) == BST_CHECKED},
-                {"schedule_minutes", minutes}, {"schedule_prompt", prompt}};
+                {"schedule_minutes", minutes}, {"schedule_prompt", prompt}, {"placement", placement}};
             if (Save(settings)) SetText(companionStatus, ApplyCompanionWindow()
                 ? L"Companion settings saved." : L"Settings saved. The floating window could not open.");
         }
-        else if (id == CompanionOpen) ShowPage(CHAT);
+        else if (id == CompanionOpen)
+        {
+            if (maya_companion::window && maya_companion::avatar)
+            { maya_companion::WakeAvatar(); maya_companion::OpenAvatarChat(false); }
+            else SetText(companionStatus, L"Enable the floating companion to open its chat.");
+        }
         return true;
     }
     if (g_page != PLUGINS_SKILLS) return false;

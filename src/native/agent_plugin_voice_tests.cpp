@@ -41,6 +41,14 @@ int wmain(int argc, wchar_t **argv)
     const auto merged = MergeHarnessChatControls(savedPrefs, Json{{"web_search", false}});
     assert(merged["mobile_approval"] == true && merged["mail_archive"] == true && merged["web_search"] == false);
     assert(merged["companion"]["floating"] == true && merged["voice"]["exe"] == "fixture");
+    const auto placement = NormalizeHarnessChatSettings(Json{{"companion", {
+        {"placement", {{"device", "display-fixture"}, {"x", 140}, {"y", 52}}}}}});
+    assert(placement["companion"]["placement"]["device"] == "display-fixture");
+    assert(placement["companion"]["placement"]["x"] == 140 && placement["companion"]["placement"]["y"] == 52);
+    const auto invalidPlacement = NormalizeHarnessChatSettings(Json{{"companion", {
+        {"placement", {{"device", std::string("bad\0device", 10)}, {"x", 99999}, {"y", "wrong"}}}}}});
+    assert(invalidPlacement["companion"]["placement"]["device"] == "");
+    assert(invalidPlacement["companion"]["placement"]["x"] == 0 && invalidPlacement["companion"]["placement"]["y"] == 0);
     const auto scheduled = NormalizeHarnessChatSettings(Json{{"companion", {
         {"schedule_minutes", 240}, {"schedule_prompt", "Review the checklist"}}}});
     assert(scheduled["companion"]["schedule_minutes"] == 240);

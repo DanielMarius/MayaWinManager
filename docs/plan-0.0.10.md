@@ -17,6 +17,16 @@ Work on the dev branch and publish only to Gitea. Update Maya Engine through Win
 
 ## Acceptance
 
+## Revision 14 companion conversation
+
+- [x] Add local neural speech, sentence streaming, a Windows speech fallback and a verified optional voice installer.
+- [x] Add explicit voice mode with silence detection and Whisper transcription. Resume listening after speech completes.
+- [x] Keep the character anchored, animate its joints and activity badge, and hide controls until hover.
+- [x] Use a dedicated styled companion chat and guard hidden transcript redraws.
+- [x] Verify native speech synthesis and run the native regression and private desktop fixtures.
+- [ ] Confirm the microphone, voice quality and visual behavior with a person on the desktop.
+- [x] Investigate GPU memory and Windows application events. Record the evidence and limits in [the investigation](companion-rev14-investigation.md).
+
 All enabled tools must be discoverable and usable by Maya Agent under their existing permission rules. A build alone does not establish microphone, device or live-model acceptance. Record the actual checks and limitations for each revision.
 
 ## Revision 10 verification

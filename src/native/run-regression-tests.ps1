@@ -137,6 +137,10 @@ if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\agent_workspace_tests.exe" "$workspaceFixtureRoot"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\companion_voice_tests.cpp /Fe"$objectRoot\companion_voice_tests.exe" /link $libraries winmm.lib
+if errorlevel 1 exit /b 1
+"$objectRoot\companion_voice_tests.exe"
+if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_skills_tests.cpp /Fe"$objectRoot\maya_agent_skills_tests.exe" /link $libraries
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
@@ -233,4 +237,4 @@ exit /b %errorlevel%
         }
     }
 }
-Write-Output "Win-Manager native regression fixtures passed (17). Output: $runRoot"
+Write-Output "Win-Manager native regression fixtures passed (18). Output: $runRoot"
