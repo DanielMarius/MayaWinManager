@@ -54,6 +54,8 @@ inline void Create()
     companionFloating = CreateWindowW(L"BUTTON", L"Show floating companion", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
                                       0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     StyleNativeToggle(companionFloating);
+    SetWindowLongPtrW(companionEnabled, GWLP_ID, First + 14);
+    SetWindowLongPtrW(companionFloating, GWLP_ID, First + 15);
     companionName = Edit(L"", ES_AUTOHSCROLL, 0);
     SendMessageW(companionName, EM_SETLIMITTEXT, 48, 0);
     companionStyle = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | NativeThemedDropdownStyle,
@@ -232,6 +234,18 @@ inline bool Command(int id)
     if (id < First || (id >= CardFirst + PageSize && id < CardToggleFirst) || id >= CardToggleFirst + PageSize) return false;
     if (g_page == COMPANION)
     {
+        if (id == First + 14 || id == First + 15)
+        {
+            // Turning a switch off must close the floating window immediately.
+            if (SendMessageW(id == First + 14 ? companionEnabled : companionFloating, BM_GETCHECK, 0, 0) != BST_CHECKED)
+            {
+                auto settings = g_harnessPrefs;
+                settings["companion"][id == First + 14 ? "enabled" : "floating"] = false;
+                if (Save(settings)) { ApplyCompanionWindow(); SetText(companionStatus, L"Companion switch saved."); }
+                else LoadCompanion();
+            }
+            return true;
+        }
         if (id == MobileToggle) { ToggleMobileBridge(); ShowMobilePairing(); return true; }
         if (id == MobileSave) {
             auto settings = g_harnessPrefs;

@@ -54,3 +54,13 @@ Maya Vision now appears in Plugins and skills. Its switch controls image and vid
 Add individual controls for the 31 public catalog tools, and exclude disabled tools from the model's available schemas. Keep the parent plugin switch as a separate requirement. Page long Android messages and thoughts with a content revision check.
 
 Run the Windows regression suite, public API checks and the isolated Android device proof. The device proof uses a separate emulator, ADB server, test app and loopback bridge. It does not contact Maya Engine. Real microphone capture with Whisper and live model tool selection remain acceptance checks for a suitable idle session.
+
+## Revision 7 repair
+
+Fix the sidebar ID collision with lifecycle controls, make the companion usable and closable, and expose process exit diagnostics on Monitor. Update Maya through the Manager, preserve the local engine edits and verify the resulting health. Test the Windows controls on a private desktop and the Android pairing protocol in an isolated emulator. Neo on Malkah can inspect the A51 using the source on Gitea; physical pairing requires an unlocked device and a user-approved pairing code. Record the outcome after tests.
+
+## Revision 7 verification
+
+Maya v1.2.30 returned healthy after a Manager-controlled restart with the selected DeepSeek profile. The live Plugins and skills and Companion pages opened without changing the engine state. The signed x64 build and all 17 native regression groups passed. The private companion fixture checked expansion, draft retention, send and microphone commands, and closing.
+
+The isolated Android instrumentation passed Keystore, pinned TLS, chat UI, text paging and the voice bridge. Neo confirmed the A51 is connected but locked. Physical pairing, a real microphone and live Whisper transcription remain unverified. The diagnostics recorded the controlled restart and process exit codes.

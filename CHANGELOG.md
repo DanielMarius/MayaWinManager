@@ -1,5 +1,12 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 7 - Navigation and companion reliability
+
+- Separate sidebar control IDs from Start and Stop. Verify the originating control before navigating.
+- Expand the floating companion into a chat with a draft, send, microphone, full-chat and close controls. Closing it saves the draft and turns off floating mode.
+- Record Maya API and engine process exits and reachability changes in a local diagnostics log accessible from Monitor.
+- Update Maya through Win-Manager while preserving the three local engine UI changes. Maya v1.2.30 is running after the update.
+
 ## 0.0.10 Rev 6 - Android chat and tool controls
 
 - Add individual switches for all 31 public GitHub and Hugging Face tools. Disabled tools are not offered to Maya Agent.

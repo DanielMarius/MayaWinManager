@@ -3,6 +3,16 @@
 #include <algorithm>
 #include <iterator>
 
+// Navigation IDs must never overlap the engine lifecycle buttons or the profile box.
+constexpr int NativeSidebarFirstId = 9700;
+constexpr int NativeSidebarCount = 12;
+constexpr int NativeSidebarControlId(int index) noexcept { return NativeSidebarFirstId + index; }
+constexpr int NativeSidebarIndexFromControlId(int id) noexcept
+{
+    return id >= NativeSidebarFirstId && id < NativeSidebarFirstId + NativeSidebarCount
+        ? id - NativeSidebarFirstId : -1;
+}
+
 struct NativeSidebarNavLayout
 {
     int itemHeight{};

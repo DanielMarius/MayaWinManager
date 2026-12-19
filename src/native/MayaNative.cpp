@@ -85,6 +85,7 @@
 #include "composer_layout.h"
 #include "chat_search_preview.h"
 #include "status_poll.h"
+#include "engine_diagnostics.h"
 #include "context_stops.h"
 #include "context_warning.h"
 #include "theme_policy.h"
@@ -438,6 +439,10 @@ UINT g_statusPollIntervalMs = NativeStatusPollIntervalMs(false);
 UINT g_metricsPollIntervalMs = NativeMetricsPollIntervalMs(false, false, false);
 Page g_page = CHAT;
 maya_voice::Recorder g_voiceRecorder;
+bool g_voiceCompanion = false;
+MayaEngineDiagnostics g_engineDiagnostics;
+HWND g_engineLogButton{};
+constexpr UINT NativeEngineLogId = 9712;
 HWND g_voiceButton{};
 HWND g_companionButton{};
 unsigned g_voiceLevel = 0;
@@ -2766,8 +2771,7 @@ bool NativePageFixedChrome(HWND h) noexcept
         h == g_compactToggle || h == g_runtimeModeLabel || h == g_brokerSwitch ||
         h == g_status || h == g_detail || h == g_undoDelete)
         return true;
-    const int id = GetDlgCtrlID(h);
-    return id >= 101 && id <= 112;
+    return std::find(std::begin(g_nav), std::end(g_nav), h) != std::end(g_nav);
 }
 
 void Place(HWND h, int x, int y, int w, int z)
@@ -6594,16 +6598,35 @@ void ShowFolderMenu(HWND owner, int contextIndex = -1, POINT contextPoint = {});
 maya_companion::Status CompanionStatus()
 {
     const auto c = g_harnessPrefs.value("companion", Json::object());
+    std::wstring transcript;
+    if (g_chat >= 0 && g_chat < (int)g_chats.size())
+    {
+        const auto &chat = g_chats[g_chat];
+        const size_t first = chat.messages.size() > 4 ? chat.messages.size() - 4 : 0;
+        for (size_t i = first; i < chat.messages.size(); ++i)
+        {
+            const auto &message = chat.messages[i];
+            if (message.role != "user" && message.role != "assistant") continue;
+            transcript += (message.role == "user" ? L"You" : W(c.value("name", std::string("Maya")))) + L"\r\n";
+            transcript += W(message.text.substr(0, 4000)) + L"\r\n\r\n";
+        }
+        if (g_busy == J_CHAT && chat.id == g_jobChatId && !g_answer.text.empty())
+            transcript += W(c.value("name", std::string("Maya"))) + L"\r\n" + W(g_answer.text) + L"\r\n";
+    }
+    if (transcript.empty()) transcript = L"Type a message below or use the microphone to dictate.";
     return {W(c.value("name", std::string("Maya"))),
             g_busy == J_CHAT ? L"Writing a reply" : g_busy != J_NONE ? L"Working" :
-            g_online ? L"Ready · click to open chat" : L"Maya offline"};
+            g_online ? L"Ready · click to open chat" : L"Maya offline", transcript};
 }
 
 bool ApplyCompanionWindow()
 {
     const auto c = g_harnessPrefs.value("companion", Json::object());
     if (!c.value("enabled", false) || !c.value("floating", false))
-    { maya_companion::Hide(); return true; }
+    {
+        if (g_voiceCompanion && g_voiceRecorder.state() == maya_voice::State::recording) g_voiceRecorder.Stop();
+        maya_companion::Hide(); return true;
+    }
     return maya_companion::Show(g_hwnd, g_inst, g_mayaIconSmall, g_font, g_bold,
                                 NativeCompanionOpenMessage, CompanionStatus);
 }
@@ -7748,6 +7771,9 @@ void BeginJob(Job job, const wchar_t *action, bool backgroundPoll)
     if (job == J_BROKER_STATUS && g_brokerStatusPollInFlight) return;
     if (g_busy != J_NONE && job != J_STATUS && !settingsDuringChat && !mcpDuringChat && !backgroundRoutine)
         return;
+    if (job == J_START || job == J_STOP || job == J_RESTART || job == J_UPDATE_START)
+        g_engineDiagnostics.Record(job == J_START ? "Manager requested Start." : job == J_STOP ? "Manager requested Stop." :
+            job == J_RESTART ? "Manager requested Restart." : "Manager requested Update.");
     if (job == J_MCP && g_mcpPollInFlight.exchange(true))
         return;
     if (job == J_REFRESH && g_metricsInFlight.exchange(true))
@@ -10123,7 +10149,7 @@ void SetPageControls()
                     g_mayaProjectCredit, g_mayaCreatorGithub, g_mayaCreatorHuggingFace,
                    g_mayaComaintainerGithub, g_mayaVersionLink, g_winManagerReleaseLink, g_releaseNotes,
                    g_managerVersionLabel, g_managerUpdateBadge, g_managerUpdateSummary, g_managerChannelBox, g_managerUpdateAction,
-                     g_showThinkingCheck, g_reportButton, g_requestToggle, g_aboutFacts, g_aboutReport, g_aboutReportCopy, g_dataInfo,
+                     g_showThinkingCheck, g_reportButton, g_engineLogButton, g_requestToggle, g_aboutFacts, g_aboutReport, g_aboutReportCopy, g_dataInfo,
                    GetDlgItem(g_hwnd, 260), g_samplingPreset, g_samplingEffort, g_samplingPresetLabel, g_samplingEffortLabel,
                    g_samplingPresetSegments[0], g_samplingPresetSegments[1], g_samplingPresetSegments[2],
                    g_samplingEffortSegments[0], g_samplingEffortSegments[1], g_samplingEffortSegments[2],
@@ -10189,6 +10215,7 @@ void SetPageControls()
         if (g_monitorRequestsHeading) SetPageControlVisible(g_monitorRequestsHeading, SW_SHOW);
         if (g_monitorRequests) SetPageControlVisible(g_monitorRequests, SW_SHOW);
         SetPageControlVisible(g_reportButton, SW_SHOW);
+        SetPageControlVisible(g_engineLogButton, SW_SHOW);
         const auto gpuRows = MonitorGpuRows(g_metrics);
         if (gpuRows.size() > 1 && !gpuRows.front().value("plain", false))
             for (size_t i = 0; i < gpuRows.size() && i < 16; ++i)
@@ -10615,6 +10642,7 @@ void Layout()
         ShowScrollBar(g_monitorRequests, SB_BOTH, FALSE);
     }
     Place(g_reportButton, monitorPageX, monitorActionsY, 170, 32);
+    Place(g_engineLogButton, monitorPageX + 180, monitorActionsY, 150, 32);
     const bool gpuFold = gpuRows > 1 && !MonitorGpuRows(g_metrics).front().value("plain", false);
     const int gpuLabelWidth = std::max(156, monitorPageWidth - 136);
     const auto gpuRowsData = MonitorGpuRows(g_metrics);
@@ -12326,18 +12354,9 @@ void CreateUi()
     SendMessageW(g_profileBox, CB_SETITEMHEIGHT, 0, 30);
     SetWindowSubclass(g_profileBox, ThemedComboProc, 1, 0);
     NativeRefreshProfileCombo(g_profile);
-    g_nav[0] = Button(L"Chat", 101);
-    g_nav[1] = Button(L"Monitor", 102);
-    g_nav[2] = Button(L"Models", 103);
-    g_nav[3] = Button(L"Settings", 104);
-    g_nav[4] = Button(L"Usage", 105);
-    g_nav[5] = Button(L"Chat defaults", 106);
-    g_nav[6] = Button(L"Connect your tools", 107);
-    g_nav[7] = Button(L"About and updates", 108);
-    g_nav[8] = Button(L"Data", 109);
-    g_nav[9] = Button(L"Broker", 110);
-    g_nav[10] = Button(L"Plugins and skills", 111);
-    g_nav[11] = Button(L"Companion", 112);
+    constexpr const wchar_t *navLabels[] = {L"Chat", L"Monitor", L"Models", L"Settings", L"Usage", L"Chat defaults",
+        L"Connect your tools", L"About and updates", L"Data", L"Broker", L"Plugins and skills", L"Companion"};
+    for (int i = 0; i < NativeSidebarCount; ++i) g_nav[i] = Button(navLabels[i], NativeSidebarControlId(i));
     maya_plugin_ui::Create();
     g_brokerTabs[0] = Button(L"Engine", NativeBrokerEngineTabId);
     g_brokerTabs[1] = Button(L"Hugging Face & models", NativeBrokerHubTabId);
@@ -12554,6 +12573,7 @@ void CreateUi()
         }
     }
     g_reportButton = Button(L"Copy diagnostics report", 146);
+    g_engineLogButton = Button(L"Engine diagnostics", NativeEngineLogId);
     g_requestToggle = Button(L"Show all requests", 201);
     g_modelsHeading = CreateWindowW(L"STATIC", L"INSTALLED MODELS · Enter or double-click for details", WS_CHILD | WS_VISIBLE, 0, 0, 1, 1,
                                     g_hwnd, nullptr, g_inst, nullptr);
@@ -15661,6 +15681,43 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         ShowPage(CHAT);
         return 0;
     }
+    if (m == NativeCompanionOpenMessage + 2)
+    {
+        const auto text = maya_companion::Draft();
+        if (text.empty() || g_busy != J_NONE || g_modelSettingsRequestInFlight != J_NONE) return 0;
+        if (g_chat < 0) NewChat();
+        if (g_chat < 0 || GetWindowTextLengthW(g_input) || !g_attachments.empty() || g_editMessage >= 0)
+        {
+            MessageBoxW(maya_companion::window, L"The main chat has a draft. It was preserved. Send or clear it before using the companion.",
+                        L"Maya companion", MB_OK | MB_ICONINFORMATION);
+            return 0;
+        }
+        SetWindowTextW(g_input, text.c_str());
+        SendChat();
+        const bool sent = g_busy == J_CHAT;
+        if (!sent) SetWindowTextW(g_input, L"");
+        return sent ? 1 : 0;
+    }
+    if (m == NativeCompanionOpenMessage + 3)
+    {
+        if (g_voiceRecorder.state() == maya_voice::State::recording && g_voiceCompanion)
+        {
+            g_voiceRecorder.Stop(); maya_companion::Recording(false); return 0;
+        }
+        if (g_voiceRecorder.state() != maya_voice::State::idle) return 0;
+        const auto voice = g_harnessPrefs.value("voice", Json::object());
+        const auto exe = W(voice.value("exe", std::string())), model = W(voice.value("model", std::string()));
+        if (!maya_voice::AbsoluteFile(exe) || !maya_voice::AbsoluteFile(model))
+        {
+            MessageBoxW(maya_companion::window, L"Set the Whisper executable and model in Companion settings first.",
+                        L"Maya companion", MB_OK | MB_ICONINFORMATION);
+            return 0;
+        }
+        g_voiceCompanion = g_voiceRecorder.Start(h, exe, model);
+        maya_companion::Recording(g_voiceCompanion);
+        if (!g_voiceCompanion) MessageBoxW(maya_companion::window, L"Could not start microphone recording.", L"Maya companion", MB_OK | MB_ICONWARNING);
+        return 0;
+    }
     if (m == NativeCompanionHideMessage)
     {
         HideCompanionPreference();
@@ -17234,8 +17291,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             return TRUE;
         }
-        const int navIndex = d->CtlID - 101;
-        const bool nav = d->CtlID >= 101 && d->CtlID <= 112;
+        const int navIndex = NativeSidebarIndexFromControlId(d->CtlID);
+        const bool nav = navIndex >= 0;
         const bool settingsChildPage = g_page == SAVINGS || g_page == CHAT_DEFAULTS ||
                                        g_page == CONNECT || g_page == DATA || g_page == PLUGINS_SKILLS || g_page == COMPANION;
         const bool sel = nav && (navIndex == (int)g_page || (navIndex == SETTINGS && settingsChildPage));
@@ -17271,10 +17328,10 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             (int)(d->CtlID - NativeSamplingEffortFirstId) == selectedEffortIndex;
         const bool selectedSegment = usagePeriodSelected || samplingPresetSelected || samplingEffortSelected;
         const bool pressed = (d->itemState & ODS_SELECTED) != 0;
-        const bool runningStart = d->CtlID == 111 &&
+        const bool runningStart = d->hwndItem == g_start &&
             (wcscmp(label, L"Running") == 0 || wcscmp(label, L"Broker Active") == 0);
-        const bool primaryStart = d->CtlID == 111 && !runningStart;
-        const bool stopAction = d->CtlID == 112;
+        const bool primaryStart = d->hwndItem == g_start && !runningStart;
+        const bool stopAction = d->hwndItem == g_stop;
         const bool restartAction = d->CtlID == 113;
         const bool updateAction = d->CtlID == 114 || d->CtlID == NativeManagerUpdateActionId;
         const bool headerSwitchAction = d->CtlID == NativeBrokerSwitchId;
@@ -17286,7 +17343,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             (wcsstr(label, L"Switch") != nullptr) || (wcsstr(label, L"switch") != nullptr));
         const bool compactAction = d->CtlID == NativeCompactToggleId;
         const bool sidebarToggle = d->CtlID == 263;
-        const bool settingsNav = d->CtlID == 104 && g_sidebarOpen;
+        const bool settingsNav = navIndex == SETTINGS && g_sidebarOpen;
         const bool modelSidebar = d->CtlID == NativeModelSidebarId;
         const bool controllerAction = primaryStart || runningStart || stopAction || restartAction || updateAction ||
                                       compactAction || headerSwitchAction;
@@ -17403,7 +17460,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (nav && !g_sidebarOpen)
         {
-            const int index = d->CtlID - 101;
+            const int index = navIndex;
             SetBkMode(d->hDC, TRANSPARENT);
             SetTextColor(d->hDC, sel ? C_CYAN_TEXT : C_MUTED);
             const int itemHeight = d->rcItem.bottom - d->rcItem.top;
@@ -17478,7 +17535,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         const bool supportMessage = d->CtlID == NativeSupportAboutId;
         const bool modelSelector = d->CtlID == NativeGreetingModelButtonId || d->CtlID == NativeChatModelButtonId;
         if (supportHeart) wcscpy_s(label, L"♥");
-        else if (d->CtlID == 108 && g_updateAvailable) wcscpy_s(label, L"About and updates");
+        else if (navIndex == ABOUT && g_updateAvailable) wcscpy_s(label, L"About and updates");
         SetBkMode(d->hDC, TRANSPARENT);
         SetTextColor(d->hDC, updateProgress ? RGB(255, 221, 157)
             : hovered && !disabled ? (stopAction || dangerAction ? C_RED_TEXT
@@ -17611,7 +17668,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 DeleteObject(arrow);
             }
         }
-        if (d->CtlID == 108 && g_updateAvailable)
+        if (navIndex == ABOUT && g_updateAvailable)
         {
             RECT dot{d->rcItem.right - 22, d->rcItem.top + 15, d->rcItem.right - 12, d->rcItem.top + 25};
             HBRUSH dotBrush = CreateSolidBrush(C_RED);
@@ -17632,6 +17689,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     if (m == maya_voice::LevelMessage)
     {
         g_voiceLevel = static_cast<unsigned>(w);
+        if (g_voiceCompanion) maya_companion::VoiceLevel(g_voiceLevel);
         if (g_voiceButton) InvalidateRect(g_voiceButton, nullptr, FALSE);
         return 0;
     }
@@ -17639,6 +17697,14 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     {
         const auto result = g_voiceRecorder.Take();
         g_voiceLevel = 0;
+        if (g_voiceCompanion)
+        {
+            g_voiceCompanion = false;
+            maya_companion::Recording(false);
+            if (!result.error.empty()) SetText(g_status, W(result.error));
+            else if (!result.text.empty()) maya_companion::AddDraft(W(result.text));
+            return 0;
+        }
         if (!result.error.empty()) SetText(g_status, W(result.error));
         else if (g_chat >= 0 && g_chats[g_chat].id == g_voiceChatId && g_input)
         {
@@ -18003,6 +18069,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (id == NativeVoiceButtonId && HIWORD(w) == BN_CLICKED && g_page == CHAT)
         {
+            if (g_voiceCompanion) { SetText(g_status, L"Finish the companion recording first."); return 0; }
             if (g_voiceRecorder.state() == maya_voice::State::recording)
             {
                 g_voiceRecorder.Stop();
@@ -18503,9 +18570,15 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             UpdateConnectPage();
             return 0;
         }
-        if (id >= 101 && id <= 110 && HIWORD(w) == BN_CLICKED)
+        if (id == NativeEngineLogId && (HWND)l == g_engineLogButton && HIWORD(w) == BN_CLICKED)
         {
-            const Page target = (Page)(id - 101);
+            if (!g_engineDiagnostics.File().empty()) ShellExecuteW(h, L"open", g_engineDiagnostics.File().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            return 0;
+        }
+        const int navIndex = NativeSidebarIndexFromControlId(id);
+        if (navIndex >= 0 && HIWORD(w) == BN_CLICKED && (HWND)l == g_nav[navIndex])
+        {
+            const Page target = (Page)navIndex;
             if (target == SETTINGS && IsSettingsPage(g_page))
             {
                 if (NativeSettingsMenuClickNavigatesHome(g_page == SETTINGS))
@@ -20068,7 +20141,16 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     if (m == WM_DONE)
     {
         std::unique_ptr<Done> d((Done *)l);
-        if (d->job == J_STATUS) g_statusPollInFlight = false;
+        if (d->job == J_STATUS)
+        {
+            g_statusPollInFlight = false;
+            try
+            {
+                const Configuration config(g_root, g_profile, false);
+                g_engineDiagnostics.Observe(d->error.empty() && d->value.is_object(), config.port, g_root);
+            }
+            catch (const std::exception &) { /* A missing profile must not disrupt status handling. */ }
+        }
         if (d->job == J_BROKER_STATUS)
         {
             g_brokerStatusPollInFlight = false;
@@ -22078,6 +22160,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
         return 1;
     }
     g_chatDir = lowIntegrityChatDir.wstring();
+    g_engineDiagnostics.Initialize(fs::path(g_userData) / L"MayaXS" / L"WinManager" / L"engine-diagnostics");
     INITCOMMONCONTROLSEX cc{sizeof(cc), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES |
                                 ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS};
     InitCommonControlsEx(&cc);

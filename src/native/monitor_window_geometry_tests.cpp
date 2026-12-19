@@ -5,6 +5,12 @@
 
 int main()
 {
+    for (int i = 0; i < NativeSidebarCount; ++i)
+    {
+        assert(NativeSidebarIndexFromControlId(NativeSidebarControlId(i)) == i);
+        assert(NativeSidebarControlId(i) != 111 && NativeSidebarControlId(i) != 112);
+    }
+    assert(NativeSidebarIndexFromControlId(111) == -1 && NativeSidebarIndexFromControlId(112) == -1);
     assert(!NativeWindowPlacementChanged({20, 30, 220, 130}, 20, 30, 200, 100));
     assert(NativeWindowPlacementChanged({20, 30, 220, 130}, 21, 30, 200, 100));
     assert(NativeWindowPlacementChanged({20, 30, 220, 130}, 20, 31, 200, 100));
