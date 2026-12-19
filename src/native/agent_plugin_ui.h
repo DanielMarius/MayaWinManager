@@ -236,14 +236,12 @@ inline bool Command(int id)
     {
         if (id == First + 14 || id == First + 15)
         {
-            // Turning a switch off must close the floating window immediately.
-            if (SendMessageW(id == First + 14 ? companionEnabled : companionFloating, BM_GETCHECK, 0, 0) != BST_CHECKED)
-            {
-                auto settings = g_harnessPrefs;
-                settings["companion"][id == First + 14 ? "enabled" : "floating"] = false;
-                if (Save(settings)) { ApplyCompanionWindow(); SetText(companionStatus, L"Companion switch saved."); }
-                else LoadCompanion();
-            }
+            auto settings = g_harnessPrefs;
+            settings["companion"][id == First + 14 ? "enabled" : "floating"] =
+                SendMessageW(id == First + 14 ? companionEnabled : companionFloating, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            if (Save(settings))
+                SetText(companionStatus, ApplyCompanionWindow() ? L"Companion switch saved." : L"Could not open the floating companion.");
+            else LoadCompanion();
             return true;
         }
         if (id == MobileToggle) { ToggleMobileBridge(); ShowMobilePairing(); return true; }

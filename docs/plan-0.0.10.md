@@ -64,3 +64,7 @@ Fix the sidebar ID collision with lifecycle controls, make the companion usable 
 Maya v1.2.30 returned healthy after a Manager-controlled restart with the selected DeepSeek profile. The live Plugins and skills and Companion pages opened without changing the engine state. The signed x64 build and all 17 native regression groups passed. The private companion fixture checked expansion, draft retention, send and microphone commands, and closing.
 
 The isolated Android instrumentation passed Keystore, pinned TLS, chat UI, text paging and the voice bridge. Neo confirmed the A51 is connected but locked. Physical pairing, a real microphone and live Whisper transcription remain unverified. The diagnostics recorded the controlled restart and process exit codes.
+
+## Revision 8 companion switch
+
+Live inspection found that switching the companion back on required Save. Apply both switch directions immediately and verify the signed candidate and live preference behavior. Maya Engine remains running during Manager deployment.

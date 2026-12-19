@@ -1,5 +1,9 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 8 - Immediate companion switches
+
+- Apply and save both directions of the companion switches immediately. Re-enabling the companion now restores its floating window without requiring Save.
+
 ## 0.0.10 Rev 7 - Navigation and companion reliability
 
 - Separate sidebar control IDs from Start and Stop. Verify the originating control before navigating.
