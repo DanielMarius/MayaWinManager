@@ -1,3 +1,4 @@
+#requires -Version 7.2
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$BuildRoot)
 
@@ -27,8 +28,9 @@ foreach ($file in @($adb,$emulator,"$javaHome\bin\java.exe",$gradle,$vc,$tls)) {
 if ((Get-FileHash -LiteralPath $tls -Algorithm SHA256).Hash -ne 'F091FFCCAB4D03993E660BACE277659A79DEE0972F54D7F1F4BD46D680966241') {
     throw 'Unexpected Bouncy Castle package hash.'
 }
-$port = 15037; $console = 5580; $control = 28765
-foreach ($p in @($port,$console,($console+1),$control,28766)) {
+$port = 15037; $console = 5580; $control = 28765; $audioPort = $console + 3000
+$node = (Get-Command node.exe -ErrorAction Stop).Source
+foreach ($p in @($port,$console,($console+1),$control,28766,$audioPort)) {
     $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$p)
     try { $probe.Start() } finally { $probe.Stop() }
 }
@@ -47,8 +49,14 @@ foreach ($dir in @($env:ANDROID_USER_HOME,$env:ANDROID_AVD_HOME,"$out\objects"))
 $avdName = 'MayaProof-' + [guid]::NewGuid().ToString('N').Substring(0,8)
 $avdDir = Join-Path $env:ANDROID_AVD_HOME "$avdName.avd"
 [IO.Directory]::CreateDirectory($avdDir) | Out-Null
+# Generate a synthetic WAV for the bridge check. No host microphone is used.
+$tone = Join-Path $out 'tone.b64'
+$generator = Start-Process -FilePath $node -ArgumentList ('"' + (Join-Path $PSScriptRoot 'tests\inject-audio.mjs') + '"') -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $tone
+if ($generator.ExitCode -ne 0) { throw 'Synthetic audio fixture generation failed.' }
+$audioFixture = ([IO.File]::ReadAllText($tone)).Trim()
+if ($audioFixture.Length -lt 1000 -or $audioFixture.Length -gt 24000) { throw 'Invalid audio fixture size.' }
 [IO.File]::WriteAllText((Join-Path $env:ANDROID_AVD_HOME "$avdName.ini"), "avd.ini.encoding=UTF-8`npath=$avdDir`ntarget=android-36.1`n")
-[IO.File]::WriteAllText((Join-Path $avdDir 'config.ini'), "AvdId=$avdName`navd.ini.displayname=$avdName`nimage.sysdir.1=system-images\android-36.1\google_apis_playstore\x86_64\`nabi.type=x86_64`nhw.cpu.arch=x86_64`nhw.cpu.ncore=2`nhw.ramSize=1024`nhw.lcd.width=720`nhw.lcd.height=1280`nhw.lcd.density=320`nhw.gpu.enabled=yes`nhw.gpu.mode=swiftshader_indirect`nhw.audioInput=no`ndisk.dataPartition.size=2147483648`nfastboot.forceColdBoot=yes`n")
+[IO.File]::WriteAllText((Join-Path $avdDir 'config.ini'), "AvdId=$avdName`navd.ini.displayname=$avdName`nimage.sysdir.1=system-images\android-36.1\google_apis_playstore\x86_64\`nabi.type=x86_64`nhw.cpu.arch=x86_64`nhw.cpu.ncore=2`nhw.ramSize=1024`nhw.lcd.width=720`nhw.lcd.height=1280`nhw.lcd.density=320`nhw.gpu.enabled=yes`nhw.gpu.mode=swiftshader_indirect`nhw.audioInput=yes`ndisk.dataPartition.size=2147483648`nfastboot.forceColdBoot=yes`n")
 $gradleInit = Join-Path $out 'outputs.gradle'
 [IO.File]::WriteAllText($gradleInit, "allprojects { p -> p.layout.buildDirectory.set(file(System.getenv('MAYA_ANDROID_BUILD') + '/' + p.name)) }`n")
 $cmd = Join-Path $out 'compile.cmd'
@@ -105,6 +113,7 @@ function Start-Owned([string]$label,[string]$exe,[string[]]$arguments) {
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $obj 'job.exe'), $quoted)
     $start.UseShellExecute = $false; $start.CreateNoWindow = $true
     $p = [Diagnostics.Process]::Start($start)
+    $null = $p.Handle
     $jobs.Add([pscustomobject]@{ Process=$p; Stop=$stop; Label=$label })
     return $p
 }
@@ -118,7 +127,12 @@ try {
     if ($adbProcess.ExecutablePath -ne $adb -or $adbProcess.ParentProcessId -ne $adbJob.Id) { throw 'ADB listener ownership could not be verified.' }
     Mark 'ADB ownership verified'
     $fixture = Start-Owned 'fixture' (Join-Path $obj 'device-fixture.exe') @((Join-Path $obj 'bridge.exe'),(Join-Path $obj 'voice-fixture.exe'),"$control")
-    $emuJob = Start-Owned 'emulator' $emulator @('-avd',$avdName,'-port',"$console",'-no-window','-no-metrics','-verbose','-no-snapshot','-no-boot-anim','-noaudio','-gpu','swiftshader_indirect','-cores','2','-memory','1024','-datadir',$avdDir)
+    # Host microphone input remains disabled. AudioRecord uses the emulator's null input.
+    $previousAudioDriver = $env:QEMU_AUDIO_DRV
+    try {
+        $env:QEMU_AUDIO_DRV = 'none' # Virtual silence, without opening host audio devices.
+        $emuJob = Start-Owned 'emulator' $emulator @('-avd',$avdName,'-port',"$console",'-no-window','-no-metrics','-no-snapshot','-no-boot-anim','-gpu','swiftshader_indirect','-cores','2','-memory','1024','-datadir',$avdDir)
+    } finally { $env:QEMU_AUDIO_DRV = $previousAudioDriver }
     $launchDeadline = [DateTime]::UtcNow.AddSeconds(60)
     $deadline = [DateTime]::UtcNow.AddMinutes(6); $boot = $false
     while ([DateTime]::UtcNow -lt $deadline -and !$emuJob.HasExited -and !$fixture.HasExited) {
@@ -159,10 +173,13 @@ try {
     }
     & $adb -P $port -s "emulator-$console" install -r $apk
     if ($LASTEXITCODE -ne 0) { throw 'Installing the isolated test package failed.' }
-    $proof = & $adb -P $port -s "emulator-$console" shell am instrument -w -e controlPort $control 'org.danielmarius.maya.deviceproof/org.danielmarius.maya.DeviceProof' 2>&1
-    [IO.File]::WriteAllLines((Join-Path $out 'instrumentation.log'),[string[]]$proof)
-    if ($LASTEXITCODE -ne 0 -or ($proof -join "`n") -notmatch 'proof=PASS:') { throw 'Android instrumentation failed. See instrumentation.log.' }
-    [IO.File]::WriteAllText((Join-Path $out 'result.txt'),'PASS Android Keystore, pinned TLS, chat UI, text pages and voice bridge.')
+    $instrument = Start-Owned 'instrumentation' $adb @('-P',"$port",'-s',"emulator-$console",'shell','am','instrument','-w','-e','controlPort',"$control",'-e','audioFixture',$audioFixture,'org.danielmarius.maya.deviceproof/org.danielmarius.maya.DeviceProof')
+    if (!$instrument.WaitForExit(90000)) { throw 'Android instrumentation timed out.' }
+    $proof = Get-Content -LiteralPath (Join-Path $out 'instrumentation.log') -Raw
+    if ($instrument.ExitCode -ne 0 -or $proof -notmatch 'proof=PASS:') {
+        throw 'Android instrumentation or audio failed. See instrumentation.log.'
+    }
+    [IO.File]::WriteAllText((Join-Path $out 'result.txt'),'PASS Android Keystore, pinned TLS, chat UI, text pages, synthetic audio bridge and virtual AudioRecord.')
 } catch {
     [IO.File]::WriteAllText((Join-Path $out 'result.txt'), 'FAIL ' + $_.Exception.Message)
     throw

@@ -49,6 +49,16 @@ The separate `PhysicalPairProof` instrumentation also passed on the A51 against 
 
 The bounded `maya_voice_capture_probe.cpp` check used the production Windows recorder with the configured Whisper executable and model. A two-second capture produced 39 level events and a successful transcription result. Only counts and errors were logged. Speech accuracy was not assessed without a known spoken sample.
 
+## Android packaging
+
+Run `pwsh -File src/android/build-app.ps1 -Variant Debug` from the repository root. Each run uses a new directory under `builds/` and verifies the APK with Android SDK `apksigner`. `-Offline` requires all Gradle dependencies to be cached.
+
+For `-Variant Release`, provide `MAYA_ANDROID_KEYSTORE` (absolute keystore path), `MAYA_ANDROID_STORE_PASSWORD`, `MAYA_ANDROID_KEY_ALIAS` and `MAYA_ANDROID_KEY_PASSWORD` in the build process environment. The build refuses release packaging without them. Keep the keystore and passwords outside the repository and avoid placing passwords in shell history. Use the same release identity for subsequent Android updates. The validation build used a temporary test identity and is unsuitable for distributing updates.
+
+## Revision 10 verification
+
+The isolated emulator exercised the production pairing UI, rejection of an invalid replacement while retaining the prior connection, Keystore restore, pinned TLS, chat, pagination, sending, virtual AudioRecord and a synthetic WAV through the transcription bridge. The emulator used silent virtual input with host audio disabled. This proves the capture path and bridge separately. Real speech accuracy and production pairing on the physical phone still require a device check. The Windows native regression suite and signed candidate passed. The Android debug and test-key-signed release APKs passed signature verification. Maya Engine and the running Manager were left unchanged.
+
 The Windows regression suite passed 17 groups. All 31 public GitHub and Hugging Face tools passed live requests. Integrated web search, page fetch, Open-Meteo weather and image search also passed. Search fell back to DuckDuckGo after a provider rate limit. Live model selection remains unverified because these tests did not contact Maya Engine.
 
 To repeat the isolated Android proof, run `src/android/test-device-proof.ps1 -BuildRoot <unused-directory-under-builds>` in PowerShell 7. It needs the Android SDK, the Android 36.1 Google Play x64 system image, Android Studio JDK, Gradle 8.14.2, Visual Studio x64 tools, at least 3 GB free RAM and the pinned Bouncy Castle package at `MAYA_BC_NUPKG`. The test uses private ADB and emulator ports and closes only its own job trees.

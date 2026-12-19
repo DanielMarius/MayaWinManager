@@ -32,8 +32,9 @@ final class Connection {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key());
         byte[] encrypted = cipher.doFinal(obj.toString().getBytes(StandardCharsets.UTF_8));
-        context.getSharedPreferences("pairing", 0).edit().putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
-            .putString("data", Base64.encodeToString(encrypted, Base64.NO_WRAP)).apply();
+        if (!context.getSharedPreferences("pairing", 0).edit().putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
+            .putString("data", Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit())
+            throw new java.io.IOException("Could not save pairing on this device.");
     }
     void load() {
         try {

@@ -173,12 +173,13 @@ int wmain(int argc, wchar_t **argv)
         assert(!ticket.Decide(Json{{"id", "chat-1"}, {"nonce", "one-time"}, {"allow", true}}));
         DestroyWindow(target);
     }
+    const Json metrics = Json::parse(R"({"live":{"state":"generating","tok_s":10},"hardware":{"gpu_power":200,"ram_used":123},"tiers":{"now":{"ram_gb":42}}})");
+    const Json models = Json::parse(R"({"models":[{"model":"DeepSeek","file":"private-path","running":true}],"gpus":[{"index":0,"name":"GPU"}]})");
     const Json overview = maya_mobile::MobileOverview(
-        Json{{"model_label", "DeepSeek"}, {"api_key", "not-for-mobile"}, {"max_context", 272000}},
-        Json{{"live", {{"state", "generating"}, {"tok_s", 10}}}, {"hardware", {{"gpus", Json::array({Json{{"index", 0}, {"power", 200}}})}}}},
-        Json{{"models", Json::array({Json{{"model", "DeepSeek"}, {"file", "private-path"}, {"running", true}}})}},
+        Json{{"model_label", "DeepSeek"}, {"api_key", "not-for-mobile"}, {"max_context", 272000}}, metrics, models,
         Json{{"totals", {{"read", 20}}}}, Json{{"usd", 2.5}}, true, "today");
     assert(overview["context"] == 272000 && overview["models"][0]["running"] == true && overview["gpus"][0]["power_w"] == 200);
+    assert(overview["memory"]["used_bytes"] == 123 && overview["memory"]["expert_ram_gb"] == 42);
     assert(overview.dump().find("not-for-mobile") == std::string::npos && overview.dump().find("private-path") == std::string::npos);
     assert(maya_mobile::MobileReasoningAllowed("high", {"none", "high"}));
     assert(!maya_mobile::MobileReasoningAllowed("invalid", {"none", "high"}));

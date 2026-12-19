@@ -40,7 +40,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService network = Executors.newFixedThreadPool(3);
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final AtomicBoolean recording = new AtomicBoolean(false);
-    private Connection connection;
+    private volatile Connection connection;
     private LinearLayout root, messages, composer;
     private ScrollView scroll;
     private Spinner chats;
@@ -56,13 +56,15 @@ public final class MainActivity extends Activity {
     private final ArrayList<String> reasoningOptions = new ArrayList<>();
     private String currentReasoning = "";
     private volatile boolean foreground;
-    private boolean polling, changing, destroyed;
+    private boolean polling, changing, destroyed, pairingPending;
+    private long noticeUntil;
     private boolean chatRunning;
     private long chatRun;
     private final AtomicBoolean intervening = new AtomicBoolean(false);
     private volatile int generation;
     private volatile AudioRecord recorder;
     private Thread audioThread;
+    private String micPermissionChat = "";
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!foreground || destroyed) return;
@@ -134,13 +136,19 @@ public final class MainActivity extends Activity {
         });
         root.addView(composer); setContentView(root);
     }
-    @Override protected void onResume() { super.onResume(); foreground = true; ui.removeCallbacks(tick); ui.post(tick); }
+    @Override protected void onResume() {
+        super.onResume(); foreground = true; ui.removeCallbacks(tick); ui.post(tick); resumeMicrophone();
+    }
     @Override protected void onPause() {
         foreground = false; ui.removeCallbacks(tick); recording.set(false);
         super.onPause();
     }
     @Override protected void onDestroy() { destroyed = true; network.shutdownNow(); super.onDestroy(); }
-    private void error(Exception e) { if (!destroyed) status.setText(e.getMessage() == null ? "Connection failed." : e.getMessage()); }
+    private void notice(String message) {
+        if (destroyed) return;
+        status.setText(message); noticeUntil = android.os.SystemClock.elapsedRealtime() + 15000;
+    }
+    private void error(Exception e) { notice(e.getMessage() == null ? "Connection failed." : e.getMessage()); }
     private JSONObject op(String operation) throws Exception { return new JSONObject().put("op", operation); }
     private void refresh() {
         if (connection.token.isEmpty() || polling) return;
@@ -181,7 +189,8 @@ public final class MainActivity extends Activity {
                         stop.setEnabled(chatRunning); send.setText(chatRunning ? "Interrupt & send" : "Send");
                         approval.setVisibility(history.optBoolean("approval_pending") ? View.VISIBLE : View.GONE);
                     }
-                    status.setText("Connected to Maya Win-Manager");
+                    if (android.os.SystemClock.elapsedRealtime() >= noticeUntil)
+                        status.setText("Connected to Maya Win-Manager");
                 });
             } catch (Exception e) { ui.post(() -> { polling = false; error(e); }); }
         });
@@ -494,12 +503,17 @@ public final class MainActivity extends Activity {
                 text.append("\nGPU\n"); JSONArray gpus = o.optJSONArray("gpus");
                 if (gpus != null) for (int i = 0; i < gpus.length(); i++) {
                     JSONObject g = gpus.optJSONObject(i); if (g == null) continue;
-                    text.append("GPU ").append(metric(g, "index")).append(" · ").append(metric(g, "util"))
+                    text.append("GPU ").append(metric(g, "index")).append(" · ").append(metric(g, "name"));
+                    if (!g.isNull("util")) text.append(" · ").append(metric(g, "util"))
                         .append("% · ").append(metric(g, "temp_c")).append(" °C · ").append(metric(g, "power_w")).append(" W");
                     if (!g.isNull("used_bytes") && !g.isNull("total_bytes")) text.append(" · ")
                         .append(String.format(java.util.Locale.US, "%.1f / %.1f GiB", g.optDouble("used_bytes") / 1073741824.0, g.optDouble("total_bytes") / 1073741824.0));
                     text.append('\n');
                 }
+                JSONObject memory = o.optJSONObject("memory");
+                text.append("\nMEMORY\nRAM ").append(metric(memory, "used_bytes")).append(" / ").append(metric(memory, "total_bytes"))
+                    .append(" bytes · expert RAM ").append(metric(memory, "expert_ram_gb")).append(" GB · disk ")
+                    .append(metric(memory, "expert_disk_gb")).append(" GB");
                 JSONObject u = o.optJSONObject("usage");
                 text.append("\nUSAGE · ").append(metric(o, "period")).append("\nRead ").append(metric(u, "read"))
                     .append(" · cached ").append(metric(u, "cached")).append(" · written ").append(metric(u, "written"))
@@ -560,6 +574,7 @@ public final class MainActivity extends Activity {
         });
     }
     private void pairing() {
+        if (pairingPending) { status.setText("Pairing is already in progress."); return; }
         LinearLayout box = column(); box.setPadding(dp(16), 0, dp(16), 0);
         EditText host = field(box, "PC LAN IPv4", connection.host);
         EditText port = field(box, "Port", connection.port == 0 ? "" : String.valueOf(connection.port));
@@ -569,17 +584,27 @@ public final class MainActivity extends Activity {
             .setMessage("Copy the details shown under Settings → Companion on the PC. Verify the fingerprint directly on that PC.")
             .setPositiveButton("Pair", (dialog, which) -> {
                 try {
-                    connection.forget();
-                    connection.endpoint(host.getText().toString().trim(), Integer.parseInt(port.getText().toString().trim()), pin.getText().toString().trim());
+                    // Keep the existing pairing until the replacement has been authenticated and saved.
+                    Connection candidate = new Connection(this);
+                    candidate.endpoint(host.getText().toString().trim(), Integer.parseInt(port.getText().toString().trim()), pin.getText().toString().trim());
                     String pairingCode = code.getText().toString().trim();
+                    pairingPending = true; status.setText("Pairing…");
                     network.execute(() -> {
                         try {
-                            JSONObject reply = connection.request(op("pair").put("code", pairingCode));
-                            connection.token = reply.getString("token"); connection.save();
-                            ui.post(() -> { status.setText("Paired."); generation++; refresh(); });
-                        } catch (Exception e) { connection.forget(); ui.post(() -> error(e)); }
+                            JSONObject reply = candidate.request(op("pair").put("code", pairingCode));
+                            candidate.token = reply.getString("token");
+                            ui.post(() -> {
+                                pairingPending = false;
+                                if (destroyed) return;
+                                try {
+                                    candidate.save(); connection = candidate;
+                                    selected = ""; ids.clear(); titles.clear(); before = -1; generation++;
+                                    showMessages(new JSONArray()); notice("Paired."); refresh();
+                                } catch (Exception e) { error(e); }
+                            });
+                        } catch (Exception e) { ui.post(() -> { pairingPending = false; error(e); }); }
                     });
-                } catch (Exception e) { error(e); }
+                } catch (Exception e) { pairingPending = false; error(e); }
             }).setNegativeButton("Cancel", null)
             .setNeutralButton("Forget", (dialog, which) -> {
                 connection.forget(); selected = ""; generation++; ids.clear(); titles.clear(); showMessages(new JSONArray());
@@ -592,7 +617,9 @@ public final class MainActivity extends Activity {
     private void microphone() {
         if (recording.get()) { recording.set(false); return; }
         if (connection.token.isEmpty()) { status.setText("Pair first, then configure Whisper on the PC."); return; }
+        if (selected.isEmpty()) { status.setText("Open a chat before dictating."); return; }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            micPermissionChat = selected;
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1); return;
         }
         final String recordingChat = selected;
@@ -637,6 +664,20 @@ public final class MainActivity extends Activity {
                 recording.set(false); ui.post(() -> { mic.setText("Mic"); wave.setVisibility(View.GONE); error(e); });
             }
         }, "Maya microphone"); audioThread.start();
+    }
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != 1) return;
+        if (results.length == 0 || results[0] != PackageManager.PERMISSION_GRANTED) {
+            micPermissionChat = ""; notice("Microphone permission was denied."); return;
+        }
+        resumeMicrophone();
+    }
+    private void resumeMicrophone() {
+        if (!foreground || micPermissionChat.isEmpty() ||
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
+        String chat = micPermissionChat; micPermissionChat = "";
+        if (!destroyed && chat.equals(selected) && !connection.token.isEmpty()) microphone();
     }
     static byte[] wav(byte[] pcm) {
         ByteBuffer b = ByteBuffer.allocate(44 + pcm.length).order(ByteOrder.LITTLE_ENDIAN);

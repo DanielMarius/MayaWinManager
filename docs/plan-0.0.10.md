@@ -17,6 +17,10 @@ Work on the dev branch and publish only to Gitea. Maya Engine and Drakula are ac
 
 All enabled tools must be discoverable and usable by Maya Agent under their existing permission rules. A build alone does not establish microphone, device or live-model acceptance. Record the actual checks and limitations for each revision.
 
+## Revision 10 verification
+
+The isolated Android instrumentation passed production pairing UI, failed replacement pairing, Keystore restoration, pinned TLS, chat, paging, sending, virtual AudioRecord and the synthetic WAV bridge. Native regression tests and the signed Windows candidate passed. Debug and test-key-signed release APKs built and passed signature verification. The physical A51 headless protocol test passed in Rev 9. Real microphone capture and production pairing on the phone remain unverified. Maya Engine and the running Manager were left unchanged.
+
 ## Revision 0 verification
 
 The signed x64 candidate and Android debug APK built successfully. All 16 native regression groups and all 31 public API calls passed. The TLS fixture verified fingerprint pinning, one-time pairing and authentication. Maya Engine and the running Manager were not restarted or used for these tests. Physical microphone, real Whisper, Android device pairing and live model tool selection remain unverified. The companion provides explicit quick actions and the Android app covers chat and read-only monitoring, with Windows installation and Broker controls still local to the PC.

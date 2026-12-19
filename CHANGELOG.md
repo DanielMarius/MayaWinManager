@@ -1,5 +1,12 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 10 - Android pairing and packaging
+
+- Keep the previous pairing until a replacement is authenticated and saved. Keep errors visible through status refreshes and resume dictation after permission is granted.
+- Show GPU and system memory readings from the actual Maya telemetry fields on Android. Avoid attributing aggregate readings to individual GPUs when several are present.
+- Add the Maya launcher icon and a signature-verifying Android build script. Release builds require an explicit signing keystore.
+- Exercise the production pairing UI, failed re-pairing, Keystore, chat, paging, virtual AudioRecord and a synthetic audio bridge in an isolated emulator. Physical phone microphone testing remains pending.
+
 ## 0.0.10 Rev 9 - Local microphone check
 
 - Add a bounded native recorder probe. Windows microphone capture produced live level events and reached the configured Whisper process. The probe retains no audio or transcript.
