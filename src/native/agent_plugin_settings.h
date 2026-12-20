@@ -47,6 +47,35 @@ inline Json VisionHealth(Json health, bool agent, const Json &settings)
     return health;
 }
 
+inline bool GroupedPlugin(const std::string &id)
+{
+    return id == "maya.web-research" || id == "maya.github" || id == "maya.huggingface";
+}
+
+inline std::vector<std::string> GroupTools(const std::string &id)
+{
+    if (id == "maya.web-research")
+        for (const auto &plugin : maya_agent_catalog::PluginCatalog())
+            if (plugin.id == id) return plugin.capabilities;
+    std::vector<std::string> names;
+    if (id != "maya.github" && id != "maya.huggingface") return names;
+    for (const auto &schema : maya_agent_public_catalog::ToolSchemas())
+    {
+        const auto name = schema.at("function").at("name").get<std::string>();
+        if (id == PublicGroup(name)) names.push_back(name);
+    }
+    return names;
+}
+
+inline bool GroupToolEnabled(const Json &settings, const std::string &group, const std::string &name)
+{
+    if (!GroupedPlugin(group) || !Allowed(settings, group)) return false;
+    const auto tools = GroupTools(group);
+    if (std::find(tools.begin(), tools.end(), name) == tools.end()) return false;
+    if (group == "maya.web-research")
+        return settings.value("web_search", true) && Allowed(settings, PublicToolId(name));
+    return PublicToolEnabled(settings, name);
+}
 inline Json SetAllowed(Json settings, const std::string &id, bool enabled)
 {
     auto &disabled = settings["disabled_plugins"];

@@ -10,6 +10,8 @@ Companion and Android are experimental. Companion Settings offers optional Insta
 
 This branch contains the 0.1.0 beta candidate. Development continues on the dev branch.
 
+In Plugins/Skills, open Web, GitHub or Hugging Face to control each tool. The group switch must also be on. Green indicates enabled and yellow indicates disabled.
+
 [GitHub releases](https://github.com/DanielMarius/MayaWinManager/releases) · [Project wiki](https://github.com/DanielMarius/MayaWinManager/wiki) · [Changelog](CHANGELOG.md) · [Requirements](REQUIREMENTS.md)
 
 ## What it does

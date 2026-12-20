@@ -2,10 +2,15 @@
 
 ## 0.1.0 - Beta candidate
 
-- Group Web, GitHub and Hugging Face controls with recognizable icons and status toggles.
-- Discover skills and optional connectors from the independent local catalog.
-- Switch installed models through the confirmed Maya restart workflow. Show model details and engine actions in readable, scrollable cards.
-- Add experimental CPU-only Instant Companion, thinking settings and handoff to the main model. Mark Companion and Android experimental.
+- Group Web, GitHub and Hugging Face tools with individual switches and clear status colors.
+- Add independent catalog discovery, model switching and detailed model cards.
+- Add experimental CPU-only Instant Companion and main-model handoff. Android remains experimental.
+
+
+## 0.0.10 Rev 21 - Individual plugin tools
+
+- Add individual Web, GitHub and Hugging Face tool switches inside their plugin cards.
+- Use green and yellow plugin switch outlines and exclude disabled tools from agent schemas.
 
 ## 0.0.10 Rev 20 - Model detail readability
 

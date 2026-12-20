@@ -130,6 +130,20 @@ int wmain(int argc, wchar_t **argv)
         allOff = maya_plugin_settings::SetAllowed(allOff, id, false);
         assert(!maya_plugin_settings::PublicToolEnabled(allOff, name));
     }
+    for (const auto &group : {"maya.web-research", "maya.github", "maya.huggingface"})
+    {
+        const auto names = maya_plugin_settings::GroupTools(group);
+        assert(!names.empty());
+        auto selected = maya_plugin_settings::SetAllowed(prefs, group, true);
+        if (std::string(group) == "maya.web-research") selected["web_search"] = true;
+        selected = maya_plugin_settings::SetAllowed(selected, maya_plugin_settings::PublicToolId(names.front()), false);
+        assert(!maya_plugin_settings::GroupToolEnabled(selected, group, names.front()));
+        assert(maya_plugin_settings::GroupToolEnabled(selected, group, names.back()));
+        assert(!maya_plugin_settings::GroupToolEnabled(selected, group, "unknown"));
+        selected = maya_plugin_settings::SetAllowed(selected, group, false);
+        assert(!maya_plugin_settings::GroupToolEnabled(selected, group, names.back()));
+    }
+    assert(maya_plugin_settings::GroupTools("maya.web-research").size() == 10);
     const auto toolCards = maya_plugin_settings::Cards(allOff, catalog);
     assert(std::none_of(toolCards.begin(), toolCards.end(), [](const auto &c) { return c.kind == "Tool"; }));
     auto githubOff = maya_plugin_settings::SetAllowed(prefs, "maya.github", false);
