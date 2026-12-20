@@ -9104,7 +9104,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
     const auto requiredBuiltInTool = mayaAgentRuntime ? MayaAgentRequiredBuiltInToolForPrompt(msgs) : std::string();
     if (!requiredBuiltInTool.empty() &&
         (!agentToolsAllowed || !harnessSettings.value("web_search", false) ||
-         !maya_plugin_settings::Allowed(harnessSettings, "maya.web-research")))
+         !maya_plugin_settings::GroupToolEnabled(harnessSettings, "maya.web-research", requiredBuiltInTool)))
     {
         const auto failure = !agentToolsAllowed
             ? "This request needs Maya Agent's " + requiredBuiltInTool + " tool, but Chat Defaults currently deny all tools. No unverified answer was generated."
@@ -9161,12 +9161,16 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                 for (const auto &schema : MayaAgentWebToolSchemas(HasMayaWebSearchApiKey()))
                 {
                     std::string failure;
+                    const auto name = schema.at("function").at("name").get<std::string>();
+                    if (!maya_plugin_settings::GroupToolEnabled(harnessSettings, "maya.web-research", name)) continue;
                     if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::web, "maya", {}, &failure))
                         throw std::runtime_error("Maya Agent web tool catalog rejected a built-in schema: " + failure);
                 }
                 for (const auto &schema : maya_agent_browser::ToolSchemas(health.value("images", false)))
                 {
                     std::string failure;
+                    const auto name = schema.at("function").at("name").get<std::string>();
+                    if (!maya_plugin_settings::GroupToolEnabled(harnessSettings, "maya.web-research", name)) continue;
                     if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::web, "maya", {}, &failure))
                         throw std::runtime_error("Maya Agent browser catalog rejected a built-in schema: " + failure);
                 }
@@ -12115,7 +12119,9 @@ LRESULT CALLBACK NativeTogglePaintProc(HWND hwnd, UINT message, WPARAM wParam, L
         const bool checked = SendMessageW(hwnd, BM_GETCHECK, 0, 0) == BST_CHECKED;
         const bool hovered = g_hoverToggle == hwnd;
         const COLORREF faceColor = hovered ? C_CARD2 : C_CARD;
-        const COLORREF edgeColor = hovered ? C_CYAN : checked ? C_CARD_EDGE : C_LINE;
+        const bool pluginToggle = GetPropW(hwnd, L"MayaPluginToggle") != nullptr;
+        const COLORREF stateColor = checked ? C_GREEN : C_WARN;
+        const COLORREF edgeColor = pluginToggle ? stateColor : hovered ? C_CYAN : checked ? C_CARD_EDGE : C_LINE;
         HBRUSH face = CreateSolidBrush(faceColor);
         HPEN edge = CreatePen(PS_SOLID, hovered || checked ? 2 : 1, edgeColor);
         HGDIOBJ oldBrush = SelectObject(dc, face);
@@ -12137,7 +12143,7 @@ LRESULT CALLBACK NativeTogglePaintProc(HWND hwnd, UINT message, WPARAM wParam, L
         RECT state{track.left - 40, r.top, track.left - 5, r.bottom};
         RECT text{r.left + 12, r.top, std::max(r.left + 12, state.left - 6), r.bottom};
         DrawTextW(dc, label, -1, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-        SetTextColor(dc, enabled ? checked ? C_CYAN_TEXT : C_MUTED : C_MUTED);
+        SetTextColor(dc, enabled ? pluginToggle ? stateColor : checked ? C_CYAN_TEXT : C_MUTED : C_MUTED);
         DrawTextW(dc, checked ? L"ON" : L"OFF", -1, &state,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
@@ -16968,7 +16974,9 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         else if (g_page == PLUGINS_SKILLS)
         {
             if (maya_plugin_ui::detailOpen)
-                DrawResponsiveNeonPanel(dc, {contentX, bodyY + 126, contentX + bodyW, bodyY + 484}, C_CYAN, 16);
+                DrawResponsiveNeonPanel(dc, {contentX, bodyY + 126, contentX + bodyW,
+                    bodyY + ((!maya_plugin_ui::cards.empty() && maya_plugin_ui::selected < maya_plugin_ui::cards.size() &&
+                    maya_plugin_settings::GroupedPlugin(maya_plugin_ui::cards[maya_plugin_ui::selected].id)) ? 594 : 484)}, C_CYAN, 16);
             else
             {
                 const int gap = 12, cols = bodyW >= 850 ? 3 : bodyW >= 530 ? 2 : 1;

@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 21 - Individual plugin tools
+
+- Add individual Web, GitHub and Hugging Face tool switches inside their plugin cards.
+- Use green and yellow plugin switch outlines and exclude disabled tools from agent schemas.
+
 ## 0.0.10 Rev 20 - Model detail readability
 
 - Wrap model details within the window, use the interface font and keep list measurement consistent.

@@ -7,7 +7,9 @@ constexpr int First = 15000, Previous = First, Next = First + 1, Details = First
     Toggle = First + 3, Configure = First + 4, Import = First + 5, CompanionSave = First + 6,
     CompanionOpen = First + 7, VoiceExeBrowse = First + 9, VoiceModelBrowse = First + 10,
     MobileToggle = First + 11, MobileCopy = First + 12, MobileSave = First + 13, CardFirst = First + 20, CardToggleFirst = First + 32;
-constexpr int PageSize = 6;
+constexpr int PageSize = 6, ToolFirst = 15100, ToolPageSize = 6;
+static HWND toolToggles[ToolPageSize]{};
+static std::size_t toolPage = 0;
 struct CardControls { HWND title{}, description{}, button{}, toggle{}; };
 static CardControls rows[PageSize];
 static HWND heading{}, subtitle{}, pageLabel{}, previous{}, next{}, details{}, detailText{}, toggle{}, configure{}, import{}, back{};
@@ -129,7 +131,15 @@ inline void Create()
         rows[i].button = Button(L"⚙ Settings", CardFirst + i);
         rows[i].toggle = CreateWindowW(L"BUTTON", L"Enabled", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
             0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)(CardToggleFirst + i), g_inst, nullptr);
+        SetPropW(rows[i].toggle, L"MayaPluginToggle", (HANDLE)1);
         StyleNativeToggle(rows[i].toggle);
+    }
+    for (int i = 0; i < ToolPageSize; ++i)
+    {
+        toolToggles[i] = CreateWindowW(L"BUTTON", L"", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
+            0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)(ToolFirst + i), g_inst, nullptr);
+        SetPropW(toolToggles[i], L"MayaPluginToggle", (HANDLE)1);
+        StyleNativeToggle(toolToggles[i]);
     }
     pageLabel = Label(L"");
     previous = Button(L"Previous", Previous);
@@ -138,6 +148,7 @@ inline void Create()
     detailText = Edit(L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 0);
     toggle = CreateWindowW(L"BUTTON", L"Enabled", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
         0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)Toggle, g_inst, nullptr);
+    SetPropW(toggle, L"MayaPluginToggle", (HANDLE)1);
     StyleNativeToggle(toggle);
     configure = Button(L"Configure", Configure);
     import = Button(L"Import MCP or skill", Import);
@@ -224,10 +235,33 @@ inline void Refresh()
         SetText(rows[i].button, L"⚙ Settings");
         SendMessageW(rows[i].toggle, BM_SETCHECK, c.enabled ? BST_CHECKED : BST_UNCHECKED, 0);
     }
-    SetText(pageLabel, W("Page " + std::to_string(page + 1) + " of " +
+    const bool groupDetail = detailOpen && selected < cards.size() && maya_plugin_settings::GroupedPlugin(cards[selected].id);
+    const auto tools = groupDetail ? maya_plugin_settings::GroupTools(cards[selected].id) : std::vector<std::string>{};
+    toolPage = std::min(toolPage, tools.empty() ? std::size_t(0) : (tools.size() - 1) / ToolPageSize);
+    for (int i = 0; i < ToolPageSize; ++i)
+    {
+        const auto index = toolPage * ToolPageSize + i;
+        if (!groupDetail || index >= tools.size()) continue;
+        const auto &name = tools[index];
+        SetText(toolToggles[i], W(name));
+        const bool on = maya_plugin_settings::GroupToolEnabled(g_harnessPrefs, cards[selected].id, name);
+        SendMessageW(toolToggles[i], BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
+        EnableWindow(toolToggles[i], cards[selected].enabled);
+    }
+    if (groupDetail)
+    {
+        SetText(pageLabel, W("Tools · Page " + std::to_string(toolPage + 1) + " of " +
+            std::to_string(std::max<std::size_t>(1, (tools.size() + ToolPageSize - 1) / ToolPageSize))));
+        EnableWindow(previous, toolPage > 0);
+        EnableWindow(next, (toolPage + 1) * ToolPageSize < tools.size());
+    }
+    else SetText(pageLabel, W("Page " + std::to_string(page + 1) + " of " +
                          std::to_string(std::max<std::size_t>(1, (cards.size() + PageSize - 1) / PageSize))));
-    EnableWindow(previous, page > 0);
-    EnableWindow(next, (page + 1) * PageSize < cards.size());
+    if (!groupDetail)
+    {
+        EnableWindow(previous, page > 0);
+        EnableWindow(next, (page + 1) * PageSize < cards.size());
+    }
     if (!cards.empty())
     {
         const auto &c = cards[selected];
@@ -249,7 +283,7 @@ inline void Refresh()
                 text += "\nPermissions:";
                 for (const auto &permission : p.permissions) text += "\n• " + permission;
             }
-        SetText(detailText, W(text));
+        SetText(detailText, NativeModelSheetEditText(W(text)));
     }
 }
 
@@ -286,7 +320,12 @@ inline void LoadCompanion()
 inline void Visible(bool plugins, bool companion)
 {
     for (HWND h : {heading, subtitle}) SetPageControlVisible(h, plugins ? SW_SHOW : SW_HIDE);
-    for (HWND h : {pageLabel, previous, next, import}) SetPageControlVisible(h, plugins && !detailOpen ? SW_SHOW : SW_HIDE);
+    const bool groupDetail = detailOpen && selected < cards.size() && maya_plugin_settings::GroupedPlugin(cards[selected].id);
+    for (HWND h : {pageLabel, previous, next}) SetPageControlVisible(h, plugins && (!detailOpen || groupDetail) ? SW_SHOW : SW_HIDE);
+    SetPageControlVisible(import, plugins && !detailOpen ? SW_SHOW : SW_HIDE);
+    const auto tools = groupDetail ? maya_plugin_settings::GroupTools(cards[selected].id) : std::vector<std::string>{};
+    for (int i = 0; i < ToolPageSize; ++i)
+        SetPageControlVisible(toolToggles[i], plugins && groupDetail && toolPage * ToolPageSize + i < tools.size() ? SW_SHOW : SW_HIDE);
     for (HWND h : {details, detailText, toggle, back}) SetPageControlVisible(h, plugins && detailOpen ? SW_SHOW : SW_HIDE);
     const bool showConfigure = plugins && detailOpen && !cards.empty() && cards[selected].kind != "Skill";
     SetPageControlVisible(configure, showConfigure ? SW_SHOW : SW_HIDE);
@@ -320,9 +359,24 @@ inline void Layout(int x, int y, int width)
         {
             Place(back, x + 12, y + 88, 140, 34);
             Place(details, x + 12, y + 140, width - 24, 46);
-            Place(detailText, x + 12, y + 196, width - 24, 230);
-            Place(toggle, x + 12, y + 438, 112, 34);
-            Place(configure, x + 136, y + 438, 150, 34);
+            const bool groupDetail = selected < cards.size() && maya_plugin_settings::GroupedPlugin(cards[selected].id);
+            if (groupDetail)
+            {
+                Place(detailText, x + 12, y + 190, width - 24, 84);
+                Place(toggle, x + 12, y + 282, std::min(220, width - 24), 34);
+                Place(configure, x + 242, y + 282, std::min(150, std::max(1, width - 254)), 34);
+                for (int i = 0; i < ToolPageSize; ++i)
+                    Place(toolToggles[i], x + 12, y + 328 + i * 36, width - 24, 32);
+                Place(previous, x + 12, y + 550, 92, 32);
+                Place(next, x + 112, y + 550, 80, 32);
+                Place(pageLabel, x + 204, y + 556, std::max(1, width - 216), 22);
+            }
+            else
+            {
+                Place(detailText, x + 12, y + 196, width - 24, 230);
+                Place(toggle, x + 12, y + 438, 112, 34);
+                Place(configure, x + 136, y + 438, 150, 34);
+            }
             return;
         }
         const int gap = 12, cols = width >= 850 ? 3 : width >= 530 ? 2 : 1;
@@ -417,6 +471,29 @@ inline bool Save(Json settings)
 
 inline bool Command(int id)
 {
+    if (g_page == PLUGINS_SKILLS && detailOpen && selected < cards.size() &&
+        maya_plugin_settings::GroupedPlugin(cards[selected].id))
+    {
+        const auto group = cards[selected].id;
+        const auto tools = maya_plugin_settings::GroupTools(group);
+        if (id >= ToolFirst && id < ToolFirst + ToolPageSize)
+        {
+            const auto index = toolPage * ToolPageSize + (id - ToolFirst);
+            if (index >= tools.size() || !cards[selected].enabled || g_busy != J_NONE) return true;
+            const auto &name = tools[index];
+            const bool enabled = maya_plugin_settings::GroupToolEnabled(g_harnessPrefs, group, name);
+            Save(maya_plugin_settings::SetAllowed(g_harnessPrefs, maya_plugin_settings::PublicToolId(name), !enabled));
+        }
+        else if (id == Previous || id == Next)
+        {
+            if (id == Previous && toolPage) --toolPage;
+            if (id == Next && (toolPage + 1) * ToolPageSize < tools.size()) ++toolPage;
+        }
+        else goto normal_command;
+        Refresh(); Visible(true, false); ::Layout(); InvalidateRect(g_hwnd, nullptr, FALSE);
+        return true;
+    }
+normal_command:
     if (g_page == COMPANION && id == InstantInstall)
     {
         StartInstantCompanionInstall();
@@ -577,7 +654,7 @@ inline bool Command(int id)
     else if (id == Previous && page) { --page; selected = page * PageSize; }
     else if (id == Next && (page + 1) * PageSize < cards.size()) { ++page; selected = page * PageSize; }
     else if (id >= CardFirst && id < CardFirst + PageSize)
-    { const auto n = page * PageSize + (id - CardFirst); if (n < cards.size()) { selected = n; detailOpen = true; } }
+    { const auto n = page * PageSize + (id - CardFirst); if (n < cards.size()) { selected = n; toolPage = 0; detailOpen = true; } }
     else if (id == Import)
     {
         const int choice = MessageBoxW(g_hwnd, L"Import a skill folder? Choose No to import an MCP configuration.",

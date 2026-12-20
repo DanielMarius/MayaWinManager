@@ -2,7 +2,7 @@
 
 ## Revisions 15–20 and beta 0.1.0
 
-1. Group native Web, GitHub and Hugging Face tools behind plugin switches. Discover skills and optional HTTP MCP connectors from the independently maintained MayaPluginCatalog folder.
+1. Group native Web, GitHub and Hugging Face tools behind plugin switches with individual tool controls. Discover skills and optional HTTP MCP connectors from the independently maintained MayaPluginCatalog folder.
 2. Provide installed-model cards with settings summaries and direct actions. Switch uses the existing confirmed Maya restart workflow. Scroll the cards beneath the fixed header and support keyboard actions.
 3. Offer experimental Instant Companion with a pinned Qwen3 4B GGUF and CPU runtime. Keep the main model available, support a deliberate handoff and expose companion thinking settings.
 4. Verify native regression fixtures, a live short conversation and a tool-call round trip. Check installation packaging and report real latency with its limitations.
