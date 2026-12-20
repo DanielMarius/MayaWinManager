@@ -1,5 +1,9 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 16 - Model action visibility
+
+- Keep the Switch action visible on eligible model cards during background refreshes. The action still respects the existing busy and restart guards.
+
 ## 0.0.10 Rev 15 - Grouped catalog and Instant companion
 
 - Group web, GitHub and Hugging Face tools into independently controlled cards. Show green enabled and yellow disabled borders with native icons.

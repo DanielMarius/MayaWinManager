@@ -13658,6 +13658,8 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
     std::wstring badgeText = running ? L"RUNNING"
         : model && model->value("broker_external_profile", false) ? L"PROFILE" : L"READY";
     bool actionEnabled = false;
+    const bool switchAvailable = !catalog && model &&
+        ModelSwitchEnabled(*model, false, false);
     COLORREF badgeColor = running ? C_GREEN_TEXT : C_MUTED;
     if (catalog && model)
     {
@@ -13712,7 +13714,7 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
         DrawTextW(dc, providerText.c_str(), -1, &provider, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
     RECT origin{textLeft, card.top + (catalog ? 82 : 68),
-                card.right - (!catalog && actionEnabled ? 110 : 12), card.top + (catalog ? 98 : 84)};
+                card.right - (switchAvailable ? 110 : 12), card.top + (catalog ? 98 : 84)};
     SetTextColor(dc, C_SOFT);
     std::string sourceLine = source.empty() ? "Maya-supported download" : source;
     if (catalog && !date.empty()) sourceLine += " · " + date;
@@ -13728,21 +13730,21 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
     }
     else if (!catalog && card.bottom - card.top >= 94)
     {
-        RECT added{textLeft, card.top + 88, card.right - (actionEnabled ? 110 : 12), card.bottom - 7};
+        RECT added{textLeft, card.top + 88, card.right - (switchAvailable ? 110 : 12), card.bottom - 7};
         SetTextColor(dc, C_MUTED);
         const auto addedText = W(date.empty() || date == "not set" ? "Setup date not recorded" : "Set up " + date);
         DrawTextW(dc, addedText.c_str(), -1, &added, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
-    if (!catalog && actionEnabled)
+    if (switchAvailable)
     {
         RECT action = NativeModelSwitchRect(card);
         HBRUSH fill = CreateSolidBrush(C_CARD3);
-        HPEN edge = CreatePen(PS_SOLID, 1, C_CYAN);
+        HPEN edge = CreatePen(PS_SOLID, 1, actionEnabled ? C_CYAN : C_CARD_EDGE);
         auto b = SelectObject(dc, fill); auto p = SelectObject(dc, edge);
         RoundRect(dc, action.left, action.top, action.right, action.bottom, 10, 10);
         SelectObject(dc, b); SelectObject(dc, p);
         DeleteObject(fill); DeleteObject(edge);
-        SetTextColor(dc, C_CYAN_TEXT);
+        SetTextColor(dc, actionEnabled ? C_CYAN_TEXT : C_MUTED);
         DrawTextW(dc, L"Switch", -1, &action, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     if (item.itemState & ODS_FOCUS) DrawFocusRect(dc, &card);
