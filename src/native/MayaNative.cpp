@@ -53,6 +53,7 @@
 #include "model_settings_tabs.h"
 #include "model_leftover.h"
 #include "model_details.h"
+#include "model_card_actions.h"
 #include "model_catalog.h"
 #include "model_brand.h"
 #include "model_profile_discovery.h"
@@ -2108,6 +2109,7 @@ int ModelSheetModelIndex()
 }
 void UpdateModelSheetView()
 {
+    const auto setContent = [](const std::wstring &text) { SetTextPreservingEditView(g_modelSheetContent, NativeModelSheetEditText(text)); };
     if (!g_modelSheetOpen) return;
     const int index = ModelSheetModelIndex();
     if (index < 0)
@@ -2139,17 +2141,17 @@ void UpdateModelSheetView()
             L"To load it: choose Disable & restore Maya on the Broker page, select this profile in the header, then Start. "
             L"You can choose Maya + Broker again after the model is loaded.");
     else if (g_modelSheetTab == 0)
-        SetTextPreservingEditView(g_modelSheetContent, W(ModelOverviewReport(model, g_modelData.value("loaded", false))));
+        setContent(W(ModelOverviewReport(model, g_modelData.value("loaded", false))));
     else if (g_modelSheetTab == 1)
-        SetTextPreservingEditView(g_modelSheetContent, W(ModelEngineReport(model)));
+        setContent(W(ModelEngineReport(model)));
     else if (!g_modelSheetPlanError.empty())
-        SetTextPreservingEditView(g_modelSheetContent, W(g_modelSheetPlanError));
+        setContent(W(g_modelSheetPlanError));
     else if (g_modelSheetPlanPreview && g_deleteFile == g_modelSheetFile)
-        SetTextPreservingEditView(g_modelSheetContent, L"Looking at this model's files…");
+        setContent(L"Looking at this model's files…");
     else if (g_modelSheetPlanFile == g_modelSheetFile && g_modelSheetPlan.is_object())
-        SetTextPreservingEditView(g_modelSheetContent, W(ModelDeletePlanReport(g_modelSheetPlan)));
+        setContent(W(ModelDeletePlanReport(g_modelSheetPlan)));
     else
-        SetTextPreservingEditView(g_modelSheetContent, L"Open Storage to inspect the files Maya can remove.");
+        setContent(L"Open Storage to inspect the files Maya can remove.");
 }
 void UpdateCatalogDownloadButton()
 {
@@ -2761,8 +2763,7 @@ bool NativePageUsesGenericScroll() noexcept
 
 bool NativePageUsesCatalogScroll() noexcept
 {
-    return g_page == MODELS && !g_modelSheetOpen && !g_modelSettingsOpen && !g_leftoverOpen &&
-           ModelCatalogVisible(g_modelsAddOpen, g_pullActive);
+    return g_page == MODELS && !g_modelSheetOpen && !g_modelSettingsOpen && !g_leftoverOpen;
 }
 
 // Chat and model detail use client-relative coordinates, including when only the header is refreshed.
@@ -7455,9 +7456,51 @@ LRESULT CALLBACK InputSubclassProc(HWND input, UINT message, WPARAM w, LPARAM l,
     return result;
 }
 void RequestModelSwitchToFile(const std::string &file);
-RECT NativeModelSwitchRect(RECT card)
+void OpenModelSheet(int index);
+int g_modelCardKeyboardAction = -1;
+bool NativeModelCardActionEnabled(NativeModelCardAction action, const Json &model)
 {
-    return {card.right - 102, card.bottom - 34, card.right - 12, card.bottom - 8};
+    switch (action)
+    {
+    case NativeModelCardAction::Switch:
+        return ModelSwitchEnabled(model, ModelSwitchBlockedByWork(), g_modelSwitchRequestInFlight || g_switchRestartWatching);
+    case NativeModelCardAction::Monitor:
+    case NativeModelCardAction::Details: return true;
+    case NativeModelCardAction::Load:
+        return model.value("running", false) && g_modelData.value("can_unload", false) && g_busy == J_NONE;
+    case NativeModelCardAction::Engine: return ModelSettingsButtonEnabled(model) && g_busy == J_NONE;
+    case NativeModelCardAction::Storage: return !model.value("broker_external_profile", false);
+    case NativeModelCardAction::Delete:
+        return g_busy == J_NONE && ModelDeleteEnabled(model, g_modelData["models"], g_modelData.value("restarts", false));
+    }
+    return false;
+}
+
+void InvokeNativeModelCardAction(int row, NativeModelCardAction action)
+{
+    if (!g_modelData.is_object() || !g_modelData.contains("models") || !g_modelData["models"].is_array() ||
+        row < 0 || row >= (int)g_modelData["models"].size()) return;
+    const auto &model = g_modelData["models"][row];
+    if (!model.is_object() || !NativeModelCardActionEnabled(action, model)) return;
+    SendMessageW(g_models, LB_SETCURSEL, row, 0);
+    g_modelSel = row;
+    UpdateModelLoadButton();
+    UpdateModelSwitchButton();
+    UpdateModelDeleteButton();
+    UpdateModelSettingsButton();
+    switch (action)
+    {
+    case NativeModelCardAction::Switch: RequestModelSwitchToFile(model.value("file", std::string())); break;
+    case NativeModelCardAction::Monitor: ShowPage(MONITOR); break;
+    case NativeModelCardAction::Load: SendMessageW(g_hwnd, WM_COMMAND, MAKEWPARAM(162, BN_CLICKED), (LPARAM)g_modelLoad); break;
+    case NativeModelCardAction::Details: OpenModelSheet(row); break;
+    case NativeModelCardAction::Engine: SendMessageW(g_hwnd, WM_COMMAND, MAKEWPARAM(163, BN_CLICKED), (LPARAM)g_modelSettingsButton); break;
+    case NativeModelCardAction::Storage:
+        OpenModelSheet(row);
+        SendMessageW(g_hwnd, WM_COMMAND, MAKEWPARAM(NativeModelSheetStorageId, BN_CLICKED), (LPARAM)g_modelSheetTabs[2]);
+        break;
+    case NativeModelCardAction::Delete: SendMessageW(g_hwnd, WM_COMMAND, MAKEWPARAM(147, BN_CLICKED), (LPARAM)g_modelDelete); break;
+    }
 }
 
 LRESULT CALLBACK ModelListSubclassProc(HWND list, UINT message, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR)
@@ -7466,6 +7509,30 @@ LRESULT CALLBACK ModelListSubclassProc(HWND list, UINT message, WPARAM w, LPARAM
     {
         RemoveWindowSubclass(list, ModelListSubclassProc, id);
         return DefSubclassProc(list, message, w, l);
+    }
+    if (list == g_models && message == WM_KILLFOCUS)
+    {
+        g_modelCardKeyboardAction = -1;
+        InvalidateRect(list, nullptr, FALSE);
+    }
+    if (list == g_models && message == WM_KEYDOWN && (w == VK_LEFT || w == VK_RIGHT) &&
+        g_modelSel >= 0 && g_modelData.is_object() && g_modelData.contains("models") &&
+        g_modelData["models"].is_array() && g_modelSel < (int)g_modelData["models"].size())
+    {
+        const auto &model = g_modelData["models"][g_modelSel];
+        const int count = NativeModelCardActionCount(model.value("running", false));
+        g_modelCardKeyboardAction = g_modelCardKeyboardAction < 0 ? (w == VK_RIGHT ? 0 : count - 1) :
+            (g_modelCardKeyboardAction + (w == VK_RIGHT ? 1 : count - 1)) % count;
+        InvalidateRect(list, nullptr, FALSE);
+        return 0;
+    }
+    if (list == g_models && NativeModelListDetailsKey(message, w) && g_modelCardKeyboardAction >= 0 &&
+        g_modelSel >= 0 && g_modelData.is_object() && g_modelData.contains("models") &&
+        g_modelData["models"].is_array() && g_modelSel < (int)g_modelData["models"].size())
+    {
+        const bool running = g_modelData["models"][g_modelSel].value("running", false);
+        InvokeNativeModelCardAction(g_modelSel, NativeModelCardActionAt(running, g_modelCardKeyboardAction));
+        return 0;
     }
     if (NativeModelListDetailsKey(message, w))
     {
@@ -7482,17 +7549,21 @@ LRESULT CALLBACK ModelListSubclassProc(HWND list, UINT message, WPARAM w, LPARAM
             g_modelData.is_object() && g_modelData.contains("models") && g_modelData["models"].is_array() &&
             row < (int)g_modelData["models"].size())
         {
+            g_modelCardKeyboardAction = -1;
             InflateRect(&card, -4, -3);
-            const auto action = NativeModelSwitchRect(card);
             const auto &model = g_modelData["models"][row];
-            if (PtInRect(&action, point) && model.is_object() &&
-                ModelSwitchEnabled(model, ModelSwitchBlockedByWork(), g_modelSwitchRequestInFlight || g_switchRestartWatching))
+            if (model.is_object())
             {
-                const auto file = model.value("file", std::string());
-                SendMessageW(list, LB_SETCURSEL, row, 0);
-                g_modelSel = row;
-                RequestModelSwitchToFile(file);
-                return 0;
+                const bool running = model.value("running", false);
+                for (int i = 0; i < NativeModelCardActionCount(running); ++i)
+                {
+                    const auto rect = NativeModelCardActionRect(card, i, running);
+                    if (PtInRect(&rect, point))
+                    {
+                        InvokeNativeModelCardAction(row, NativeModelCardActionAt(running, i));
+                        return 0;
+                    }
+                }
             }
         }
     }
@@ -10620,10 +10691,8 @@ void SetPageControls()
             for (auto h : {g_leftoverList, g_leftoverDetails, g_leftoverDelete, g_leftoverClose})
                 if (h) SetPageControlVisible(h, SW_SHOW);
         } else {
-            for (auto h : {g_modelsHeading, g_modelAddButton, g_models, g_modelAction, g_modelDelete, g_modelRefresh,
-                           g_modelLoad, g_modelSettingsButton, g_leftoverOpenButton})
+            for (auto h : {g_modelsHeading, g_modelAddButton, g_models, g_modelRefresh, g_leftoverOpenButton})
                 if (h) SetPageControlVisible(h, SW_SHOW);
-            SetText(g_modelDelete, L"Delete selected");
             const bool showCatalog = ModelCatalogVisible(g_modelsAddOpen, g_pullActive);
             if (showCatalog)
                 for (auto h : {g_catalogHeading, g_catalogDescription, g_catalog, g_pullProgress})
@@ -10889,10 +10958,11 @@ void Layout()
         ? std::max(0, (int)SendMessageW(g_catalog, LB_GETCOUNT, 0, 0)) : 0;
     const int installedRows = g_models ? std::max(0, (int)SendMessageW(g_models, LB_GETCOUNT, 0, 0)) : 0;
     const int catalogListHeight = NativeCatalogListHeight(catalogRows);
-    const int installedListHeight = std::max(118, installedRows * 118);
+    const int installedListHeight = std::max(1, installedRows) * NativeInstalledModelCardHeight;
     const int catalogHeaderOffset = 56 + installedListHeight + 22;
     const int catalogListOffset = catalogHeaderOffset + 80;
-    const int modelButtonsRawY = top + catalogListOffset + catalogListHeight + 24;
+    const int modelButtonsRawY = top + (ModelCatalogVisible(g_modelsAddOpen, g_pullActive)
+        ? catalogListOffset + catalogListHeight : 56 + installedListHeight) + 24;
     if (g_page == MONITOR)
         g_pageScrollLimit = monitorScrollLimit;
     else if (modelCatalogPage)
@@ -11036,8 +11106,8 @@ void Layout()
     else
     {
         const bool showCatalog = ModelCatalogVisible(g_modelsAddOpen, g_pullActive);
-        const int modelScroll = showCatalog ? g_catalogScrollY : 0;
-        const int contentButtonY = showCatalog ? modelButtonsRawY - modelScroll : modelButtonY;
+        const int modelScroll = g_catalogScrollY;
+        const int contentButtonY = modelButtonsRawY - modelScroll;
         Place(g_modelAddButton, x + bodyW - 158, bodyY - modelScroll, 148, 28);
         Place(g_modelsHeading, x, bodyY + 30 - modelScroll, bodyW, 24);
         if (showCatalog)
@@ -11057,18 +11127,15 @@ void Layout()
                   std::max(64, downloadX - catalogLeft - catalogHeaderGap), 24);
             Place(g_modelDownload, downloadX, catalogHeaderY, downloadWidth, 30);
             Place(g_modelSetupCommand, setupX, catalogHeaderY, setupWidth, 30);
-            Place(g_models, x, bodyY + 56 - modelScroll, bodyW, installedListHeight);
             Place(g_catalogDescription, x, catalogHeaderY + 38, bodyW, 36);
             Place(g_catalog, x, bodyY + catalogListOffset - modelScroll, bodyW, catalogListHeight);
         }
-        else
-            Place(g_models, x, bodyY + 56, bodyW, bodyH - 138);
+        Place(g_models, x, bodyY + 56 - modelScroll, bodyW, installedListHeight);
         Place(g_pullProgress, showCatalog ? x : x + bodyW / 2 + 10,
               showCatalog ? contentButtonY - 20 : bodyY + bodyH - 74,
               showCatalog ? bodyW : bodyW / 2 - 10, 12);
-        std::vector<HWND> modelButtons{g_modelAction, g_modelDelete};
+        std::vector<HWND> modelButtons{g_modelRefresh, g_leftoverOpenButton};
         if (g_pullActive) modelButtons.push_back(g_modelCancel);
-        modelButtons.insert(modelButtons.end(), {g_modelRefresh, g_modelLoad, g_modelSettingsButton, g_leftoverOpenButton});
         const int modelGap = 8, modelButtonW = std::max(64, (bodyW - modelGap * (int)(modelButtons.size() - 1)) / (int)modelButtons.size());
         for (size_t i = 0; i < modelButtons.size(); ++i)
             Place(modelButtons[i], x + (int)i * (modelButtonW + modelGap), contentButtonY, modelButtonW, 34);
@@ -12926,12 +12993,12 @@ void CreateUi()
     g_reportButton = Button(L"Copy diagnostics report", 146);
     g_engineLogButton = Button(L"Engine diagnostics", NativeEngineLogId);
     g_requestToggle = Button(L"Show all requests", 201);
-    g_modelsHeading = CreateWindowW(L"STATIC", L"INSTALLED MODELS · Enter or double-click for details", WS_CHILD | WS_VISIBLE, 0, 0, 1, 1,
+    g_modelsHeading = CreateWindowW(L"STATIC", L"INSTALLED MODELS · Select a card, then use Left/Right for actions", WS_CHILD | WS_VISIBLE, 0, 0, 1, 1,
                                     g_hwnd, nullptr, g_inst, nullptr);
     g_models = CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT |
                              LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, 0,
                              0, 1, 1, g_hwnd, (HMENU)140, g_inst, nullptr);
-    SendMessageW(g_models, LB_SETITEMHEIGHT, 0, 118);
+    SendMessageW(g_models, LB_SETITEMHEIGHT, 0, NativeInstalledModelCardHeight);
     SetWindowSubclass(g_models, ModelListSubclassProc, 1, 0);
     g_catalogHeading = CreateWindowW(L"STATIC", L"MODEL CATALOG",
                                     WS_CHILD | WS_VISIBLE, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
@@ -13005,10 +13072,11 @@ void CreateUi()
     g_modelSheetTabs[1] = Button(L"Engine", NativeModelSheetEngineId);
     g_modelSheetTabs[2] = Button(L"Storage", NativeModelSheetStorageId);
     g_modelSheetContent = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | ES_MULTILINE |
-        ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_HSCROLL, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
+        ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     g_modelSheetEditEngine = Button(L"Edit engine settings…", NativeModelSheetEditEngineId);
     g_modelSheetClose = Button(L"Back to models", NativeModelSheetCloseId);
-    SendMessageW(g_modelSheetContent, WM_SETFONT, (WPARAM)g_mono, TRUE);
+    SendMessageW(g_modelSheetContent, WM_SETFONT, (WPARAM)g_font, TRUE);
+    SendMessageW(g_modelSheetContent, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(12, 12));
     g_usage = CreateWindowW(L"STATIC", L"Token usage", WS_CHILD | SS_OWNERDRAW, 0, 0, 1, 1,
                             g_hwnd, (HMENU)(INT_PTR)NativeUsageCardId, g_inst, nullptr);
     g_usagePeriodButtons[0] = Button(L"Today", NativeUsageTodayId);
@@ -13658,8 +13726,6 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
     std::wstring badgeText = running ? L"RUNNING"
         : model && model->value("broker_external_profile", false) ? L"PROFILE" : L"READY";
     bool actionEnabled = false;
-    const bool switchAvailable = !catalog && model &&
-        ModelSwitchEnabled(*model, false, false);
     COLORREF badgeColor = running ? C_GREEN_TEXT : C_MUTED;
     if (catalog && model)
     {
@@ -13714,7 +13780,7 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
         DrawTextW(dc, providerText.c_str(), -1, &provider, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
     RECT origin{textLeft, card.top + (catalog ? 82 : 68),
-                card.right - (switchAvailable ? 110 : 12), card.top + (catalog ? 98 : 84)};
+                card.right - 12, card.top + (catalog ? 98 : 84)};
     SetTextColor(dc, C_SOFT);
     std::string sourceLine = source.empty() ? "Maya-supported download" : source;
     if (catalog && !date.empty()) sourceLine += " · " + date;
@@ -13730,24 +13796,39 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
     }
     else if (!catalog && card.bottom - card.top >= 94)
     {
-        RECT added{textLeft, card.top + 88, card.right - (switchAvailable ? 110 : 12), card.bottom - 7};
+        RECT added{textLeft, card.top + 86, card.right - 12, card.top + 100};
         SetTextColor(dc, C_MUTED);
         const auto addedText = W(date.empty() || date == "not set" ? "Setup date not recorded" : "Set up " + date);
         DrawTextW(dc, addedText.c_str(), -1, &added, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
-    if (switchAvailable)
+    if (!catalog && model && model->is_object())
     {
-        RECT action = NativeModelSwitchRect(card);
-        HBRUSH fill = CreateSolidBrush(C_CARD3);
-        HPEN edge = CreatePen(PS_SOLID, 1, actionEnabled ? C_CYAN : C_CARD_EDGE);
-        auto b = SelectObject(dc, fill); auto p = SelectObject(dc, edge);
-        RoundRect(dc, action.left, action.top, action.right, action.bottom, 10, 10);
-        SelectObject(dc, b); SelectObject(dc, p);
-        DeleteObject(fill); DeleteObject(edge);
-        SetTextColor(dc, actionEnabled ? C_CYAN_TEXT : C_MUTED);
-        DrawTextW(dc, L"Switch", -1, &action, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        const auto facts = NativeModelCardFacts(*model);
+        RECT factsRect{textLeft, card.top + 102, card.right - 12, card.top + 116};
+        SetTextColor(dc, C_CYAN_TEXT);
+        const auto factText = W(facts);
+        DrawTextW(dc, factText.c_str(), -1, &factsRect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        const bool active = model->value("running", false);
+        for (int i = 0; i < NativeModelCardActionCount(active); ++i)
+        {
+            const auto action = NativeModelCardActionAt(active, i);
+            RECT button = NativeModelCardActionRect(card, i, active);
+            const bool enabled = NativeModelCardActionEnabled(action, *model);
+            const COLORREF color = action == NativeModelCardAction::Delete ? C_RED : C_CYAN;
+            HBRUSH fill = CreateSolidBrush(C_CARD3);
+            HPEN edge = CreatePen(PS_SOLID, 1, enabled ? color : C_CARD_EDGE);
+            auto b = SelectObject(dc, fill); auto p = SelectObject(dc, edge);
+            RoundRect(dc, button.left, button.top, button.right, button.bottom, 10, 10);
+            SelectObject(dc, b); SelectObject(dc, p);
+            DeleteObject(fill); DeleteObject(edge);
+            SetTextColor(dc, !enabled ? C_MUTED : action == NativeModelCardAction::Delete ? C_RED_TEXT : C_CYAN_TEXT);
+            DrawTextW(dc, NativeModelCardActionLabel(action, g_modelData.value("loaded", false)), -1, &button,
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (selected && GetFocus() == item.hwndItem && g_modelCardKeyboardAction == i)
+                DrawFocusRect(dc, &button);
+        }
     }
-    if (item.itemState & ODS_FOCUS) DrawFocusRect(dc, &card);
+    if ((item.itemState & ODS_FOCUS) && (catalog || g_modelCardKeyboardAction < 0)) DrawFocusRect(dc, &card);
 }
 
 void DrawSavingsCards(const DRAWITEMSTRUCT &item)
@@ -17266,7 +17347,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         auto measure = (MEASUREITEMSTRUCT *)l;
         if (measure->CtlType == ODT_LISTBOX && measure->CtlID == 140)
         {
-            measure->itemHeight = 118;
+            measure->itemHeight = NativeInstalledModelCardHeight;
             return TRUE;
         }
         if (measure->CtlType == ODT_LISTBOX && measure->CtlID == 141)
@@ -19756,6 +19837,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         if (id == 140 && (HIWORD(w) == LBN_SELCHANGE || HIWORD(w) == LBN_DBLCLK))
         {
+            g_modelCardKeyboardAction = -1;
             g_modelSel = (int)SendMessageW(g_models, LB_GETCURSEL, 0, 0);
             UpdateModelLoadButton();
             UpdateModelSwitchButton();

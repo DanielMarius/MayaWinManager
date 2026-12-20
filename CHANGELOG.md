@@ -1,5 +1,22 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 20 - Model detail readability
+
+- Wrap model details within the window, use the interface font and keep list measurement consistent.
+
+## 0.0.10 Rev 19 - Model detail text
+
+- Preserve line breaks in Overview, Engine and Storage reports in the Windows model panel.
+
+## 0.0.10 Rev 18 - Model card spacing
+
+- Separate model settings summaries from card actions at the native display scale.
+
+## 0.0.10 Rev 17 - Model card actions
+
+- Add model settings summaries and direct Switch, Details, Engine settings, Storage, Delete, Monitor and Load/Unload actions where applicable.
+- Scroll installed model cards beneath the fixed header and support keyboard selection of card actions.
+
 ## 0.0.10 Rev 16 - Model action visibility
 
 - Keep the Switch action visible on eligible model cards during background refreshes. The action still respects the existing busy and restart guards.

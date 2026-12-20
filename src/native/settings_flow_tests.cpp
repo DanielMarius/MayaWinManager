@@ -38,6 +38,7 @@
 #include "model_settings_tabs.h"
 #include "model_leftover.h"
 #include "model_details.h"
+#include "model_card_actions.h"
 #include "model_catalog.h"
 #include "model_profile_discovery.h"
 #include "model_switch_result.h"
@@ -2748,6 +2749,26 @@ int main()
            neverUsedModelList.find("running now") == std::string::npos);
     assert(ModelListLabel({{"model", "deepseek-v4.1-flash"}, {"quant", "IQ4"}, {"running", true}, {"ok", false}}, true) ==
            "DeepSeek V4.1 Flash  IQ4  ·  CUDA  ·  running now  [RUNNING]");
+    {
+        assert(NativeModelSheetEditText(L"one\ntwo\r\nthree") == L"one\r\ntwo\r\nthree");
+        const RECT card{10, 20, 650, 188};
+        assert(NativeInstalledModelCardHeight == 168 && NativeModelCardActionCount(true) == 6 &&
+               NativeModelCardActionCount(false) == 5);
+        assert(NativeModelCardActionAt(false, 0) == NativeModelCardAction::Switch &&
+               NativeModelCardActionAt(true, 0) == NativeModelCardAction::Monitor &&
+               NativeModelCardActionAt(true, 5) == NativeModelCardAction::Delete);
+        for (bool running : {false, true})
+            for (int i = 0; i < NativeModelCardActionCount(running); ++i)
+            {
+                const RECT button = NativeModelCardActionRect(card, i, running);
+                assert(button.left >= card.left && button.right <= card.right && button.top >= card.top &&
+                       button.bottom <= card.bottom && button.top >= card.top + 122 && button.right > button.left);
+                if (i) assert(NativeModelCardActionRect(card, i - 1, running).right < button.left);
+            }
+        assert(NativeModelCardFacts(Json{{"settings", {{"context", 262144}, {"draft", "dspark"},
+            {"gpus", {0}}, {"images", true}}}}).find("262144") != std::string::npos);
+        assert(NativeModelCardFacts(Json{{"settings", nullptr}}).empty());
+    }
     assert(NativeModelListDetailsKey(WM_KEYDOWN, VK_RETURN) &&
            !NativeModelListDetailsKey(WM_KEYDOWN, VK_ESCAPE) &&
            !NativeModelListDetailsKey(WM_CHAR, VK_RETURN));
