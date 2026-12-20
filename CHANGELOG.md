@@ -1,5 +1,13 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 15 - Grouped catalog and Instant companion
+
+- Group web, GitHub and Hugging Face tools into independently controlled cards. Show green enabled and yellow disabled borders with native icons.
+- Discover descriptions, skills and optional approved HTTP MCP connectors from the separate MayaPluginCatalog repository.
+- Add Switch to installed model cards using the existing confirmation and restart workflow.
+- Add optional CPU-only Instant companion setup using Qwen3 4B, companion thinking settings and a handoff to the main model. The setup verifies pinned downloads.
+- Mark Companion and Android as experimental. Preserve the existing Maya runtime while validating the Manager.
+
 ## 0.0.10 Rev 14 - Companion conversation and rendering
 
 - Add optional local Kokoro neural speech with distinct voices, sentence-streamed playback, a Windows voice fallback and a hash-verified installer.

@@ -134,7 +134,7 @@ public:
                     if(!got)break;pending.append(buf,got);size_t p=0;
                     for(;;){auto e=pending.find('\n',p);if(e==std::string::npos){pending.erase(0,p);break;}std::string line=pending.substr(p,e-p);if(!line.empty()&&line.back()=='\r')line.pop_back();p=e+1;
                         if(line.rfind("data:",0)!=0)continue;auto s=line.substr(5);while(!s.empty()&&s.front()==' ')s.erase(s.begin());if(s=="[DONE]"){ended=true;continue;}auto j=Json::parse(s,nullptr,false);if(j.is_discarded())continue;
-                        if(j.contains("id")&&j["id"].is_string()&&job.empty())job=j["id"].get<std::string>();
+                        if(cfg.resumable&&j.contains("id")&&j["id"].is_string()&&job.empty())job=j["id"].get<std::string>();
                         if(NativeStreamChunkHasError(j)){apiError=true;throw std::runtime_error(NativeStreamErrorMessage(j));}
                         ++received;onEvent(j);
                     }
@@ -146,7 +146,8 @@ public:
         try {
             if(job.empty()) {
                 finished=read(L"POST",L"/v1/chat/completions",&data);
-                if(!finished&&job.empty())throw std::runtime_error("Maya chat stream ended before a resumable job was received.");
+                if(!finished&&job.empty())throw std::runtime_error(cfg.resumable ?
+                    "Maya chat stream ended before a resumable job was received." : "Local companion stream ended unexpectedly.");
             }
             const ULONGLONG until=GetTickCount64()+600000;
             while(!finished&&!wasCancelled) {

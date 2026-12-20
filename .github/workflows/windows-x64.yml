@@ -153,6 +153,9 @@ jobs:
             if (Test-Path -LiteralPath $file -PathType Leaf) { Copy-Item -LiteralPath $file -Destination $portable }
           }
           Copy-Item -LiteralPath 'build.ps1','release-lane.ps1' -Destination $portable
+          $portableTools = Join-Path $portable 'tools'
+          New-Item -ItemType Directory -Path $portableTools | Out-Null
+          Copy-Item -LiteralPath 'tools\install-instant-companion.ps1','tools\test-instant-companion.ps1' -Destination $portableTools
           $portableBrokerSource = Join-Path $portable 'Broker'
           New-Item -ItemType Directory -Path $portableBrokerSource -Force | Out-Null
           Copy-Item -LiteralPath 'Broker\build.ps1','Broker\build-media.ps1' -Destination $portableBrokerSource -Force

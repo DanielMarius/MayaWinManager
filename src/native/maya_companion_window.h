@@ -28,14 +28,14 @@ inline Status last{};
 inline POINT down{}, origin{};
 inline bool pressed{}, moved{};
 inline bool expanded{};
-inline HWND transcript{}, input{}, send{}, mic{}, full{}, closeButton{};
+inline HWND transcript{}, input{}, send{}, mic{}, full{}, closeButton{}, mainModel{};
 inline HBRUSH editBackground{};
 inline std::wstring savedDraft;
 inline bool voiceRecording{};
 inline bool voiceMode{};
 inline unsigned voiceLevel{};
 constexpr UINT_PTR RefreshTimer = 1;
-constexpr int SendId = 1, MicId = 2, FullId = 3, CloseId = 4;
+constexpr int SendId = 1, MicId = 2, FullId = 3, CloseId = 4, MainModelId = 5;
 inline void Expand();
 #include "companion_avatar.h"
 
@@ -150,6 +150,7 @@ inline void Expand()
     };
     closeButton = child(L"BUTTON", L"Close", BS_OWNERDRAW | WS_TABSTOP, width - 82, 12, 68, 32, CloseId);
     full = child(L"BUTTON", L"Full chat", BS_OWNERDRAW | WS_TABSTOP, 14, 53, 88, 30, FullId);
+    mainModel = child(L"BUTTON", L"Continue on main", BS_OWNERDRAW | WS_TABSTOP, 110, 53, 144, 30, MainModelId);
     transcript = child(MSFTEDIT_CLASS, L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL,
                        14, 94, width - 28, height - 210, 0);
     if (transcript) { SendMessageW(transcript, EM_SETBKGNDCOLOR, 0, RGB(23, 29, 49)); TranscriptText(last.transcript); }
@@ -214,6 +215,7 @@ inline LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             if (LOWORD(w) == CloseId) { SendMessageW(h, WM_CLOSE, 0, 0); return 0; }
             if (LOWORD(w) == FullId) { PostMessageW(owner, openMessage, 0, 0); return 0; }
+            if (LOWORD(w) == MainModelId) { PostMessageW(owner, openMessage + 6, 0, 0); return 0; }
             if (LOWORD(w) == SendId)
             {
                 if (SendMessageW(owner, openMessage + 2, 0, 0)) ClearDraft();

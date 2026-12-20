@@ -63,6 +63,8 @@ Source: "{#RepoRoot}\CHANGELOG.md"; DestDir: "{app}\MayaWinManager"; Flags: igno
 Source: "{#RepoRoot}\REQUIREMENTS.md"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
 #endif
 Source: "{#RepoRoot}\build.ps1"; DestDir: "{app}\MayaWinManager"; Flags: ignoreversion
+Source: "{#RepoRoot}\tools\install-instant-companion.ps1"; DestDir: "{app}\MayaWinManager\tools"; Flags: ignoreversion
+Source: "{#RepoRoot}\tools\test-instant-companion.ps1"; DestDir: "{app}\MayaWinManager\tools"; Flags: ignoreversion
 Source: "{#RepoRoot}\src\*"; DestDir: "{app}\MayaWinManager\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#RepoRoot}\skills\*"; DestDir: "{app}\MayaWinManager\skills"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#RepoRoot}\Broker\build.ps1"; DestDir: "{app}\MayaWinManager\Broker"; Flags: ignoreversion

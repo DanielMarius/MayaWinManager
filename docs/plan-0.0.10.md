@@ -1,5 +1,13 @@
 # Maya Win-Manager 0.0.10 development plan
 
+## Revision 15 and beta 0.1.0
+
+1. Group native Web, GitHub and Hugging Face tools behind plugin switches. Discover skills and optional HTTP MCP connectors from the independently maintained MayaPluginCatalog folder.
+2. Provide an installed-model Switch action using the existing confirmed Maya restart workflow.
+3. Offer experimental Instant Companion with a pinned Qwen3 4B GGUF and CPU runtime. Keep the main model available, support a deliberate handoff and expose companion thinking settings.
+4. Verify native regression fixtures, a live short conversation and a tool-call round trip. Check installation packaging and report real latency with its limitations.
+5. Commit development to Gitea dev and promote the tested change to beta 0.1.0. Leave main unchanged. Keep Companion and Android labeled experimental.
+
 ## Scope and safeguards
 
 Work on the dev branch and publish only to Gitea. Update Maya Engine through Win-Manager only with Daniel's explicit authorization. Preserve other workflows and credentials. Use isolated builds and local test fixtures.

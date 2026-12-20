@@ -67,6 +67,19 @@ int wmain(int argc, wchar_t **argv)
     assert(!maya_mobile::SetSkillSelection(savedPrefs, catalog, "unavailable-skill", true, selection));
     auto cards = maya_plugin_settings::Cards(prefs, catalog);
     assert(cards.size() >= catalog.size() + 4);
+    {
+        const auto catalogRoot = std::filesystem::path(argv[3]) / L"catalog-fixture";
+        const auto pluginRoot = catalogRoot / L"plugins" / L"demo";
+        std::filesystem::create_directories(pluginRoot);
+        std::ofstream manifest(pluginRoot / L"plugin.json", std::ios::binary);
+        manifest << R"({"id":"maya.catalog.demo","kind":"mcp","title":"Demo","description":"Test connector","url":"https://example.com/mcp"})";
+        manifest.close();
+        auto configured = prefs;
+        configured["mcp_servers"] = Json::array({Json{{"id", "cat-demo"}, {"enabled", true}, {"url", "https://example.com/mcp"}}});
+        const auto found = maya_plugin_settings::Cards(configured, catalog, catalogRoot);
+        assert(std::count_if(found.begin(), found.end(), [](const auto &c) { return c.id == "maya.catalog.demo" && c.enabled; }) == 1);
+        assert(std::none_of(found.begin(), found.end(), [](const auto &c) { return c.id == "cat-demo"; }));
+    }
     prefs = maya_plugin_settings::SetAllowed(prefs, "maya.public-catalog", false);
     assert(!maya_plugin_settings::Allowed(prefs, "maya.public-catalog"));
     prefs = maya_plugin_settings::SetAllowed(prefs, "maya.public-catalog", true);
@@ -118,7 +131,13 @@ int wmain(int argc, wchar_t **argv)
         assert(!maya_plugin_settings::PublicToolEnabled(allOff, name));
     }
     const auto toolCards = maya_plugin_settings::Cards(allOff, catalog);
-    assert(std::count_if(toolCards.begin(), toolCards.end(), [](const auto &c) { return c.kind == "Tool" && !c.enabled; }) == 31);
+    assert(std::none_of(toolCards.begin(), toolCards.end(), [](const auto &c) { return c.kind == "Tool"; }));
+    auto githubOff = maya_plugin_settings::SetAllowed(prefs, "maya.github", false);
+    auto hfOff = maya_plugin_settings::SetAllowed(prefs, "maya.huggingface", false);
+    assert(!maya_plugin_settings::PublicToolEnabled(githubOff, "github_readme"));
+    assert(maya_plugin_settings::PublicToolEnabled(githubOff, "huggingface_model_search"));
+    assert(!maya_plugin_settings::PublicToolEnabled(hfOff, "huggingface_model_search"));
+    assert(maya_plugin_settings::PublicToolEnabled(hfOff, "github_readme"));
     assert(!maya_plugin_settings::PublicToolEnabled(maya_plugin_settings::SetAllowed(prefs, "maya.public-catalog", false), "github_readme"));
     assert(!maya_plugin_settings::PublicToolEnabled(prefs, "github_unknown"));
     maya_agent_catalog::Registry registry;

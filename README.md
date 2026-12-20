@@ -2,7 +2,11 @@
 
 > **Independent project.** Maya Win-Manager is not affiliated with or endorsed by [Project Maya](https://github.com/mw00/project-maya). It uses the upstream Maya Engine and provides a separate native Windows management application.
 
-**Branch:** Dev | **Version:** 0.0.10 Rev 12 | **Maintainer:** DanielMarius
+**Branch:** Dev | **Version:** 0.0.10 Rev 15 | **Maintainer:** DanielMarius
+
+The optional `MayaPluginCatalog` repository sits beside `WinManager`. It supplies independently updated skill instructions, descriptions and reviewed HTTP MCP connector manifests. Built-in tool implementations remain in the Manager. Plugins/Skills groups Web, GitHub and Hugging Face controls. See the catalog README for the manifest format.
+
+Companion and Android are experimental. Companion Settings offers optional Instant setup for a local CPU-only Qwen3 4B model, with a separate main-model thinking level and a **Continue on main** handoff. Setup downloads approximately 2.6 GB and verifies pinned hashes. On a Program Files installation, the model lives in the current user's local application data. Instant mode does not use Maya's GPU or replace its model. Latency depends on the CPU and prompt.
 
 This branch is the active development line. Revisions may change frequently and are tested before promotion.
 

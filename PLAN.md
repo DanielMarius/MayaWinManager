@@ -4,6 +4,8 @@
 
 The current scope, acceptance checks and deployment boundaries are in [the 0.0.10 plan](docs/plan-0.0.10.md). Maya Engine and existing workloads must remain untouched during isolated validation.
 
+Rev 15 adds grouped plugin controls, a separate local catalog, model switching and an experimental Instant companion. Beta 0.1.0 is prepared from the validated development line. Main remains unchanged until acceptance.
+
 ## v0.0.8-dev Rev 80 — Graceful stop — 2026-12-17
 
 - [x] Restore the original ablation default after the live context test. DeepSeek skips saving ablated slots.

@@ -45,7 +45,7 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
     Json result{{"runtime", "maya-agent"}, {"workspace", ""}, {"tool_approval", "ask"},
                 {"reasoning", "model"}, {"mcp", false}, {"web_search", true}, {"desktop", false}, {"searxng_url", ""},
                 {"mcp_servers", Json::array()}, {"disabled_plugins", Json::array()}, {"mail_archive", false}, {"mobile_approval", false},
-                {"companion", {{"enabled", false}, {"floating", false}, {"name", "Maya"}, {"style", "balanced"},
+                  {"companion", {{"enabled", false}, {"floating", false}, {"instant", false}, {"thinking", "low"}, {"name", "Maya"}, {"style", "balanced"},
                                {"persona", "geralt"}, {"speak", true}, {"schedule_minutes", 0},
                                {"placement", {{"device", ""}, {"x", 0}, {"y", 0}}},
                                {"schedule_prompt", "Summarize the current chat in a short checklist."}}},
@@ -108,8 +108,11 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
                     if (value >= -32768 && value <= 32768) result["companion"]["placement"][key] = value;
                 }
         }
-        for (const auto *key : {"enabled", "floating", "speak"})
+        for (const auto *key : {"enabled", "floating", "speak", "instant"})
             if (c.contains(key) && c[key].is_boolean()) result["companion"][key] = c[key];
+        if (c.contains("thinking") && c["thinking"].is_string() &&
+            (c["thinking"] == "low" || c["thinking"] == "medium" || c["thinking"] == "high"))
+            result["companion"]["thinking"] = c["thinking"];
         if (c.contains("schedule_minutes") && c["schedule_minutes"].is_number_integer())
         {
             const auto minutes = c["schedule_minutes"].get<int64_t>();

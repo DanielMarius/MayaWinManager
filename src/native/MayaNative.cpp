@@ -24,6 +24,7 @@
 #include "local_data.h"
 #include "monitor_report.h"
 #include "http.h"
+#include "companion_instant.h"
 #include "chat_stream_delta.h"
 #include "maya_agent.h"
 #include "maya_agent_catalog.h"
@@ -710,7 +711,7 @@ HFONT g_sidebarIconFont{}, g_sidebarIconCompactFont{};
 HBRUSH g_bgBrush{}, g_sideBrush{}, g_cardBrush{}, g_fieldBrush{};
 std::wstring g_monitorCellText;
 constexpr const wchar_t *SidebarNavLabels[NativeSidebarCount] = {L"Chat", L"Monitor", L"Models", L"Settings", L"Usage",
-    L"Chat defaults", L"Connect your tools", L"About and updates", L"Data", L"Broker", L"Plugins and skills", L"Companion", L"Mobile"};
+    L"Chat defaults", L"Connect your tools", L"About and updates", L"Data", L"Broker", L"Plugins/Skills", L"Companion (Experimental)", L"Mobile (Experimental)"};
 constexpr const wchar_t *SidebarNavGlyphs[NativeSidebarCount] = {L"\xE8BD", L"\xE770", L"\xE8AB", L"\xE713", L"\xE8C7",
     L"\xE734", L"\xE71B", L"\xE768", L"\xE946", L"\xE7C3", L"\xE74C", L"\xE99A", L"\xE8EA"};
 void DrawThemedCombo(HWND h, HDC dc)
@@ -1070,6 +1071,9 @@ std::shared_ptr<HarnessApprovalPromptState> g_pendingHarnessApproval;
 std::shared_ptr<HarnessQuestionPromptState> g_pendingHarnessQuestions;
 std::vector<StreamPart> g_streamParts;
 std::atomic<HINTERNET> g_streamHandle{nullptr};
+maya_companion_instant::Server g_instantCompanion;
+std::atomic_bool g_instantChat = false;
+fs::path InstantCompanionRuntime();
 std::atomic<HINTERNET> g_agentToolHandle{nullptr};
 MayaAgentWebBatchHandles g_agentWebBatchHandles{};
 std::mutex g_agentMcpCallMutex;
@@ -3213,8 +3217,14 @@ std::vector<fs::path> MayaAgentSkillRoots(const fs::path &managerRoot, const fs:
                                          const std::wstring &userData)
 {
     std::vector<fs::path> roots;
-    if (!managerRoot.empty()) roots.push_back(managerRoot / L"skills");
-    if (!mayaRoot.empty()) roots.push_back(mayaRoot / L"WinManager" / L"skills");
+    const auto catalog = managerRoot.parent_path() / L"MayaPluginCatalog" / L"skills";
+    std::error_code ec;
+    if (!managerRoot.empty() && fs::is_directory(catalog, ec)) roots.push_back(catalog);
+    else
+    {
+        if (!managerRoot.empty()) roots.push_back(managerRoot / L"skills");
+        if (!mayaRoot.empty()) roots.push_back(mayaRoot / L"WinManager" / L"skills");
+    }
     if (!userData.empty()) roots.push_back(fs::path(userData) / L"MayaXS" / L"WinManager" / L"skills");
     return roots;
 }
@@ -7444,6 +7454,12 @@ LRESULT CALLBACK InputSubclassProc(HWND input, UINT message, WPARAM w, LPARAM l,
     }
     return result;
 }
+void RequestModelSwitchToFile(const std::string &file);
+RECT NativeModelSwitchRect(RECT card)
+{
+    return {card.right - 102, card.bottom - 34, card.right - 12, card.bottom - 8};
+}
+
 LRESULT CALLBACK ModelListSubclassProc(HWND list, UINT message, WPARAM w, LPARAM l, UINT_PTR id, DWORD_PTR)
 {
     if (message == WM_NCDESTROY)
@@ -7455,6 +7471,30 @@ LRESULT CALLBACK ModelListSubclassProc(HWND list, UINT message, WPARAM w, LPARAM
     {
         SendMessageW(GetParent(list), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(list), LBN_DBLCLK), (LPARAM)list);
         return 0;
+    }
+    if (message == WM_LBUTTONUP && list == g_models)
+    {
+        const auto hit = SendMessageW(list, LB_ITEMFROMPOINT, 0, l);
+        const int row = LOWORD(hit);
+        RECT card{};
+        const POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        if (!HIWORD(hit) && SendMessageW(list, LB_GETITEMRECT, row, (LPARAM)&card) != LB_ERR &&
+            g_modelData.is_object() && g_modelData.contains("models") && g_modelData["models"].is_array() &&
+            row < (int)g_modelData["models"].size())
+        {
+            InflateRect(&card, -4, -3);
+            const auto action = NativeModelSwitchRect(card);
+            const auto &model = g_modelData["models"][row];
+            if (PtInRect(&action, point) && model.is_object() &&
+                ModelSwitchEnabled(model, ModelSwitchBlockedByWork(), g_modelSwitchRequestInFlight || g_switchRestartWatching))
+            {
+                const auto file = model.value("file", std::string());
+                SendMessageW(list, LB_SETCURSEL, row, 0);
+                g_modelSel = row;
+                RequestModelSwitchToFile(file);
+                return 0;
+            }
+        }
     }
     if (message == WM_MOUSEWHEEL || (message == WM_KEYDOWN && (w == VK_NEXT || w == VK_PRIOR)))
     {
@@ -8818,13 +8858,15 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
         return;
     auto &chat = g_chats[g_chat];
     const bool mayaAgentRuntime = ChatRuntimeUsesAgent(chat.runtime);
-    const Json health = NativeChatVisionHealth(g_chat);
+    const bool instant = chat.companion && g_harnessPrefs.value("companion", Json::object()).value("instant", false);
+    Json health = NativeChatVisionHealth(g_chat);
+    if (instant) { health["model"] = "maya-companion"; health["images"] = false; health["videos"] = false; }
     if (mayaAgentRuntime && (!resumeJob.empty() || regenerate || g_editMessage >= 0))
     {
         SetText(g_status, L"Maya Agent cannot resume, edit, or regenerate this turn yet. Send a new message in this chat.");
         return;
     }
-    if (mayaAgentRuntime && (!g_online || HarnessChatModelFromHealth(health).empty()))
+    if (mayaAgentRuntime && !instant && (!g_online || HarnessChatModelFromHealth(health).empty()))
     {
         SetText(g_status, L"Maya Agent needs Maya running with a selected model. Start Maya through Win-Manager and try again.");
         return;
@@ -8990,7 +9032,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
     const bool agentToolsAllowed = harnessSettings.value("tool_approval", std::string("ask")) != "deny";
     const auto requiredBuiltInTool = mayaAgentRuntime ? MayaAgentRequiredBuiltInToolForPrompt(msgs) : std::string();
     if (!requiredBuiltInTool.empty() &&
-        (!agentToolsAllowed || !harnessSettings.value("web_search", false)))
+        (!agentToolsAllowed || !harnessSettings.value("web_search", false) ||
+         !maya_plugin_settings::Allowed(harnessSettings, "maya.web-research")))
     {
         const auto failure = !agentToolsAllowed
             ? "This request needs Maya Agent's " + requiredBuiltInTool + " tool, but Chat Defaults currently deny all tools. No unverified answer was generated."
@@ -9032,6 +9075,12 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
         const auto activeModel = health.value("model", std::string());
         AddNativeChatDefaultThinkBudget(body, health, g_samplingPrefs, activeModel,
                                         U(ChatThinking(chat)), chat.thinkingPicked, chat.thinkingFor);
+        if (instant)
+        {
+            body["messages"] = maya_companion_instant::TrimMessages(body["messages"]);
+            body.erase("strata_resume"); body.erase("strata_mcp"); body.erase("reasoning_effort");
+            body["model"] = "maya-companion"; body["max_tokens"] = 512;
+        }
         if (mayaAgentRuntime && !MayaAgentPromptForbidsTools(MayaAgentLastUserPrompt(msgs)))
         {
             const bool toolsAllowed = harnessSettings.value("tool_approval", std::string("ask")) != "deny";
@@ -9135,12 +9184,13 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
         for (auto &message : serverHistory) message.attachmentData.clear();
         serverSystem = chat.system;
     }
-    std::thread([body = std::move(body), agentToolCatalog = std::move(agentToolCatalog), profile, resumeJob, deferredAttachments, mayaAgentRuntime,
+    g_instantChat = instant;
+    std::thread([body = std::move(body), agentToolCatalog = std::move(agentToolCatalog), profile, resumeJob, deferredAttachments, mayaAgentRuntime, instant,
                  harnessSettings, agentSkills, mayaRoot, brokerMcpEnabled, chatImageRoot, chatImageId,
                  history = std::move(serverHistory), system = std::move(serverSystem), health = std::move(serverHealth)]() mutable {
         try
         {
-            Configuration configuration(mayaRoot, profile);
+            Configuration configuration = instant ? g_instantCompanion.Ensure(InstantCompanionRuntime(), g_cancelled) : Configuration(mayaRoot, profile);
             const auto brokerPort = configuration.port;
             MayaHttp a(std::move(configuration));
             if (deferredAttachments)
@@ -9256,7 +9306,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                             {
                                 const auto id = j["id"].get<std::string>();
                                 std::string cancelId;
-                                NativeChatPublishJobId(g_jobIdMutex, g_jobId, id, g_streamAwaitingJobId);
+                                if (!instant) NativeChatPublishJobId(g_jobIdMutex, g_jobId, id, g_streamAwaitingJobId);
                                 {
                                     std::lock_guard<std::mutex> lock(g_jobIdMutex);
                                     if (NativeChatCancelReady(g_cancelled.load(), g_cancelSent.load(), !g_jobId.empty()) &&
@@ -9729,7 +9779,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
             if (!NativeChatArmStream(g_jobIdMutex, g_cancelled, g_streamAwaitingJobId))
                 throw std::runtime_error("Chat request was cancelled before the stream began.");
             bool announced = !resumeJob.empty();
-            a.Stream(body, g_streamHandle, [&announced, profile](const Json &j) {
+            a.Stream(body, g_streamHandle, [&announced, profile, instant](const Json &j) {
                 std::wstring r, t;
                 Json stats = Json::object();
                 if (j.contains("usage"))
@@ -9740,7 +9790,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                 {
                     const auto id = j["id"].get<std::string>();
                     std::string cancelId;
-                    NativeChatPublishJobId(g_jobIdMutex, g_jobId, id, g_streamAwaitingJobId);
+                    if (!instant) NativeChatPublishJobId(g_jobIdMutex, g_jobId, id, g_streamAwaitingJobId);
                     {
                         std::lock_guard<std::mutex> lock(g_jobIdMutex);
                         if (NativeChatCancelReady(g_cancelled.load(), g_cancelSent.load(), !g_jobId.empty()) &&
@@ -9791,9 +9841,10 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
 }
 bool SendCompanionPrompt(const std::wstring &prompt, bool newTask)
 {
+    const bool instant = g_harnessPrefs.value("companion", Json::object()).value("instant", false);
     if (prompt.empty() || g_busy != J_NONE || g_modelSettingsRequestInFlight != J_NONE ||
-        g_editMessage >= 0 || !g_attachments.empty() || !g_online ||
-        g_health.value("status", std::string()) != "ok") return false;
+        g_editMessage >= 0 || !g_attachments.empty() || (!instant && (!g_online ||
+        g_health.value("status", std::string()) != "ok"))) return false;
     const auto previous = g_chat >= 0 && g_chat < (int)g_chats.size() ? g_chats[g_chat].id : std::wstring();
     auto target = std::find_if(g_chats.begin(), g_chats.end(),
         [](const Chat &chat) { return chat.companion && (g_companionChatId.empty() || chat.id == g_companionChatId); });
@@ -9806,7 +9857,7 @@ bool SendCompanionPrompt(const std::wstring &prompt, bool newTask)
         if (g_chats.size() == count) return false;
         g_chats[g_chat].runtime = "maya-agent";
         g_chats[g_chat].companion = true;
-        g_chats[g_chat].thinking = "low";
+        g_chats[g_chat].thinking = g_harnessPrefs.value("companion", Json::object()).value("thinking", std::string("low"));
         g_chats[g_chat].thinkingPicked = true;
         g_chats[g_chat].title = L"Maya Companion";
         g_chats[g_chat].titleManual = true;
@@ -9823,6 +9874,28 @@ bool SendCompanionPrompt(const std::wstring &prompt, bool newTask)
     ApplyChatThinking();
     if (g_page == CHAT) RenderChat();
     return sent;
+}
+
+void ContinueCompanionOnMain()
+{
+    if (g_busy != J_NONE || !g_online || g_health.value("status", std::string()) != "ok")
+    { SetText(g_status, L"Main model is unavailable or busy."); return; }
+    const auto source = std::find_if(g_chats.begin(), g_chats.end(), [](const Chat &c) {
+        return c.companion && (g_companionChatId.empty() || c.id == g_companionChatId);
+    });
+    if (source == g_chats.end()) { SetText(g_status, L"Start a companion conversation first."); return; }
+    std::wstring prompt = L"Continue this companion conversation using the main model.\n\n";
+    const auto &messages = source->messages;
+    for (size_t i = messages.size() > 6 ? messages.size() - 6 : 0; i < messages.size(); ++i)
+        if (messages[i].role == "user" || messages[i].role == "assistant")
+            prompt += (messages[i].role == "user" ? L"User: " : L"Companion: ") +
+                      W(messages[i].text.substr(0, 3000)) + L"\n";
+    const auto count = g_chats.size();
+    NewChat(true);
+    if (g_chats.size() == count) return;
+    g_chats[g_chat].runtime = "maya-agent";
+    ShowPage(CHAT);
+    SendChat(false, {}, prompt);
 }
 void TrySendStartupQuestion()
 {
@@ -10021,6 +10094,12 @@ void StopChat()
 {
     g_cancelled = true;
     CancelMayaAgentToolRequest();
+    if (g_instantChat.load())
+    {
+        MayaHttp(Configuration(maya_companion_instant::Port, L"maya-companion")).Cancel(g_streamHandle);
+        SetText(g_status, L"Stopping the local companion request…");
+        return;
+    }
     const auto stopState = NativeChatCaptureStopSnapshot(g_jobIdMutex, g_jobId, g_streamAwaitingJobId,
                                                          g_jobProfile, g_jobProfileCaptured);
     const auto cancelProfile = NativeChatCancellationProfile(stopState.requestProfileCaptured,
@@ -10280,6 +10359,104 @@ void ToggleMobileBridge();
 void ShowMobilePairing();
 void ShowMobilePairingQr();
 Json HandleMobileRequest(const Json &);
+constexpr UINT NativeInstantInstallDone = WM_APP + 40;
+HANDLE g_instantInstallerJob = nullptr;
+fs::path InstantCompanionRuntime()
+{
+    const auto writable = maya_broker::BrokerWritableDataRoot(g_managerRoot);
+    if (writable == g_managerRoot.lexically_normal()) return writable / L"runtime" / L"companion-instant";
+    if (!fs::path(g_userData).is_absolute()) throw std::runtime_error("The user data folder is unavailable.");
+    return fs::path(g_userData) / L"MayaXS" / L"WinManager" / L"runtime" / L"companion-instant";
+}
+void StartInstantCompanionInstall()
+{
+    if (g_instantInstallerJob) return;
+    const auto script = g_managerRoot / L"tools" / L"install-instant-companion.ps1";
+    if (!fs::is_regular_file(script))
+    { SetText(g_status, L"Instant setup script is missing from this installation."); return; }
+    if (MessageBoxW(g_hwnd, L"Download the verified Qwen 4B model and CPU runtime (about 2.6 GB) into Win-Manager runtime?",
+                    L"Set up Instant companion", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    wchar_t system[MAX_PATH]{};
+    if (!GetSystemDirectoryW(system, MAX_PATH)) return;
+    const auto powershell = fs::path(system) / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe";
+    fs::path runtime;
+    try { runtime = InstantCompanionRuntime(); }
+    catch (const std::exception &) { SetText(g_status, L"Could not determine the companion data folder."); return; }
+    std::wstring command = L"\"" + powershell.wstring() + L"\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
+        script.wstring() + L"\" -RuntimeRoot \"" + runtime.wstring() + L"\"";
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    STARTUPINFOW startup{}; startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)) ||
+        !CreateProcessW(powershell.c_str(), command.data(), nullptr, nullptr, FALSE,
+                        CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, g_managerRoot.c_str(), &startup, &process))
+    {
+        if (job) CloseHandle(job);
+        SetText(g_status, L"Could not start Instant setup."); return;
+    }
+    if (!AssignProcessToJobObject(job, process.hProcess) || ResumeThread(process.hThread) == (DWORD)-1)
+    {
+        TerminateProcess(process.hProcess, 1); WaitForSingleObject(process.hProcess, 3000);
+        CloseHandle(process.hThread); CloseHandle(process.hProcess); CloseHandle(job);
+        SetText(g_status, L"Could not contain Instant setup."); return;
+    }
+    CloseHandle(process.hThread); g_instantInstallerJob = job;
+    SetText(g_status, L"Downloading and verifying the Instant companion…");
+    const HWND owner = g_hwnd;
+    std::thread([handle = process.hProcess, owner] {
+        WaitForSingleObject(handle, INFINITE);
+        DWORD code = 1; GetExitCodeProcess(handle, &code); CloseHandle(handle);
+        PostMessageW(owner, NativeInstantInstallDone, code, 0);
+    }).detach();
+}
+
+void ToggleCatalogConnector(const std::string &catalogId, HWND owner)
+{
+    const std::string prefix = "maya.catalog.";
+    if (catalogId.rfind(prefix, 0) != 0 || g_busy != J_NONE) return;
+    const auto slug = catalogId.substr(prefix.size());
+    if (slug.empty() || slug.size() > 8 || slug.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos) return;
+    const auto path = g_managerRoot.parent_path() / L"MayaPluginCatalog" / L"plugins" / W(slug) / L"plugin.json";
+    try
+    {
+        std::error_code ec;
+        if (fs::file_size(path, ec) > 65536 || ec) return;
+        std::ifstream input(path);
+        const auto doc = Json::parse(input, nullptr, false);
+        if (!doc.is_object() || !doc.contains("id") || !doc["id"].is_string() || doc["id"] != catalogId ||
+            !doc.contains("kind") || !doc["kind"].is_string() || doc["kind"] != "mcp" ||
+            !doc.contains("url") || !doc["url"].is_string()) return;
+        const auto url = doc["url"].get<std::string>();
+        if (!maya_agent_mcp_config::ValidStreamableHttpUrl(url)) return;
+        const auto id = "cat-" + slug;
+        auto servers = g_harnessPrefs.value("mcp_servers", Json::array());
+        if (!servers.is_array()) return;
+        for (size_t i = 0; i < servers.size(); ++i)
+            if (servers[i].is_object() && servers[i].contains("id") && servers[i]["id"].is_string() && servers[i]["id"] == id)
+            {
+                if (servers[i].value("url", std::string()) != url && !servers[i].value("enabled", false))
+                {
+                    MessageBoxW(owner, L"This catalog endpoint changed. The saved connector was not enabled. Review and re-import its configuration under a new ID.",
+                                L"Catalog connector changed", MB_OK | MB_ICONWARNING);
+                    return;
+                }
+                ToggleMayaAgentMcpServer(i, owner); return;
+            }
+        Json safe;
+        if (!maya_agent_mcp_config::ValidateServerObject(Json{{"url", url}}, id, safe)) return;
+        if (MessageBoxW(owner, (L"Add and enable this catalog connector?\n\n" + W(url) +
+            L"\n\nEach tool call requires approval. This endpoint receives tool inputs.").c_str(),
+            L"Enable catalog connector", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+        if (servers.size() >= maya_agent_mcp_config::MaxServers) return;
+        safe["enabled"] = true;
+        servers.push_back(std::move(safe));
+        SaveMayaAgentMcpServerSettings(servers);
+    }
+    catch (const std::exception &) { SetText(g_status, L"Could not read the catalog connector."); }
+}
+
 #include "agent_plugin_ui.h"
 
 void SetPageControls()
@@ -13248,6 +13425,54 @@ void DrawNeonPanel(HDC dc, RECT r, COLORREF edge = C_CYAN, int radius = 16)
     DeleteObject(pen);
 }
 
+// Compact native symbols for the plugin catalog. The two provider marks retain
+// their recognizable silhouettes and colors at the card's small size.
+void DrawPluginCardIcon(HDC dc, RECT r, const std::string &id)
+{
+    const int x = r.left, y = r.top;
+    HBRUSH bg = CreateSolidBrush(C_CARD3);
+    HPEN outline = CreatePen(PS_SOLID, 1, C_CARD_EDGE);
+    auto oldBrush = SelectObject(dc, bg); auto oldPen = SelectObject(dc, outline);
+    RoundRect(dc, x, y, x + 34, y + 34, 10, 10);
+    SelectObject(dc, oldBrush); SelectObject(dc, oldPen);
+    DeleteObject(bg); DeleteObject(outline);
+    if (id == "maya.github" || id == "maya.huggingface")
+    {
+        Gdiplus::Graphics g(dc);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        if (id == "maya.github")
+        {
+            Gdiplus::SolidBrush white(Gdiplus::Color(255, 242, 246, 255));
+            Gdiplus::Point ears[] = {{x+7,y+15},{x+8,y+6},{x+15,y+10},{x+20,y+10},{x+26,y+6},{x+27,y+16}};
+            g.FillPolygon(&white, ears, 6);
+            g.FillEllipse(&white, x+7, y+10, 21, 17);
+            g.FillEllipse(&white, x+12, y+22, 10, 8);
+            Gdiplus::SolidBrush dark(Gdiplus::Color(255, 25, 30, 48));
+            g.FillEllipse(&dark, x+10, y+17, 15, 8);
+        }
+        else
+        {
+            Gdiplus::SolidBrush yellow(Gdiplus::Color(255, 255, 202, 64));
+            g.FillEllipse(&yellow, x+7, y+5, 21, 22);
+            g.FillEllipse(&yellow, x+3, y+19, 9, 10);
+            g.FillEllipse(&yellow, x+24, y+19, 9, 10);
+            Gdiplus::SolidBrush dark(Gdiplus::Color(255, 76, 44, 27));
+            g.FillEllipse(&dark, x+12, y+12, 3, 4); g.FillEllipse(&dark, x+20, y+12, 3, 4);
+            Gdiplus::Pen smile(Gdiplus::Color(255, 76, 44, 27), 1.6f);
+            g.DrawArc(&smile, x+12, y+15, 11, 8, 0, 180);
+        }
+        return;
+    }
+    const wchar_t *glyph = id == "maya.web-research" ? L"\xE774" :
+        id == "maya.workspace" ? L"\xE8B7" : id == "maya.vision" ? L"\xE7B3" :
+        id == "maya.desktop" ? L"\xE7F4" : id == "maya.mail-archive" ? L"\xE715" :
+        id == "maya.broker-media" ? L"\xE8B9" : L"\xE82D";
+    SetBkMode(dc, TRANSPARENT); SetTextColor(dc, C_CYAN_TEXT);
+    auto font = SelectObject(dc, g_sidebarIconFont);
+    DrawTextW(dc, glyph, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(dc, font);
+}
+
 void DrawResponsiveNeonPanel(HDC dc, RECT r, COLORREF edge = C_CYAN, int radius = 16)
 {
     DrawNeonPanel(dc, NativeResponsivePaintRect(r), edge, radius);
@@ -13449,6 +13674,9 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
         badgeColor = actionEnabled ? C_CYAN_TEXT : thisModelDownloading ? C_GREEN_TEXT : C_MUTED;
     }
     else if (running) badgeColor = C_GREEN_TEXT;
+    else if (!catalog && model)
+        actionEnabled = ModelSwitchEnabled(*model, ModelSwitchBlockedByWork(),
+                                          g_modelSwitchRequestInFlight || g_switchRestartWatching);
     RECT badge = catalog ? CatalogDownloadActionRect(card)
                          : RECT{card.right - 94, card.top + 9, card.right - 12, card.top + 30};
     HBRUSH badgeBrush = CreateSolidBrush(C_CARD2);
@@ -13483,7 +13711,8 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
         SetTextColor(dc, C_SOFT);
         DrawTextW(dc, providerText.c_str(), -1, &provider, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
-    RECT origin{textLeft, card.top + (catalog ? 82 : 68), card.right - 12, card.top + (catalog ? 98 : 84)};
+    RECT origin{textLeft, card.top + (catalog ? 82 : 68),
+                card.right - (!catalog && actionEnabled ? 110 : 12), card.top + (catalog ? 98 : 84)};
     SetTextColor(dc, C_SOFT);
     std::string sourceLine = source.empty() ? "Maya-supported download" : source;
     if (catalog && !date.empty()) sourceLine += " · " + date;
@@ -13499,10 +13728,22 @@ void DrawModelListCard(const DRAWITEMSTRUCT &item, bool catalog)
     }
     else if (!catalog && card.bottom - card.top >= 94)
     {
-        RECT added{textLeft, card.top + 88, card.right - 12, card.bottom - 7};
+        RECT added{textLeft, card.top + 88, card.right - (actionEnabled ? 110 : 12), card.bottom - 7};
         SetTextColor(dc, C_MUTED);
         const auto addedText = W(date.empty() || date == "not set" ? "Setup date not recorded" : "Set up " + date);
         DrawTextW(dc, addedText.c_str(), -1, &added, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+    if (!catalog && actionEnabled)
+    {
+        RECT action = NativeModelSwitchRect(card);
+        HBRUSH fill = CreateSolidBrush(C_CARD3);
+        HPEN edge = CreatePen(PS_SOLID, 1, C_CYAN);
+        auto b = SelectObject(dc, fill); auto p = SelectObject(dc, edge);
+        RoundRect(dc, action.left, action.top, action.right, action.bottom, 10, 10);
+        SelectObject(dc, b); SelectObject(dc, p);
+        DeleteObject(fill); DeleteObject(edge);
+        SetTextColor(dc, C_CYAN_TEXT);
+        DrawTextW(dc, L"Switch", -1, &action, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     if (item.itemState & ODS_FOCUS) DrawFocusRect(dc, &card);
 }
@@ -15872,6 +16113,15 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         SetEvent(request->done);
         return 0;
     }
+    if (m == NativeInstantInstallDone)
+    {
+        if (g_instantInstallerJob) { CloseHandle(g_instantInstallerJob); g_instantInstallerJob = nullptr; }
+        SetText(g_status, w == 0 ? L"Instant companion installed and verified. Enable Instant mode and save."
+                                : L"Instant setup failed. Run tools\\install-instant-companion.ps1 for details.");
+        if (g_page == COMPANION) SetText(maya_plugin_ui::companionStatus, w == 0 ?
+            L"Instant model and runtime verified. Enable Instant mode and save." : L"Setup failed. Check the installer script and network.");
+        return 0;
+    }
     if (m == NativeCompanionOpenMessage)
     {
         ShowWindow(h, IsIconic(h) ? SW_RESTORE : SW_SHOW);
@@ -15916,6 +16166,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (!g_voiceCompanion) MessageBoxW(maya_companion::window, L"Could not start microphone recording.", L"Maya companion", MB_OK | MB_ICONWARNING);
         return 0;
     }
+    if (m == NativeCompanionOpenMessage + 6) { ContinueCompanionOnMain(); return 0; }
     if (m == NativeCompanionOpenMessage + 4)
     {
         ShowWindow(h, IsIconic(h) ? SW_RESTORE : SW_SHOW);
@@ -16643,7 +16894,10 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 {
                     if (maya_plugin_ui::page * maya_plugin_ui::PageSize + i >= maya_plugin_ui::cards.size()) break;
                     const int cx = contentX + (i % cols) * (cw + gap), cy = bodyY + 84 + (i / cols) * 138;
-                    DrawResponsiveNeonPanel(dc, {cx, cy, cx + cw, cy + 126}, C_CYAN, 16);
+                    const auto &plugin = maya_plugin_ui::cards[maya_plugin_ui::page * maya_plugin_ui::PageSize + i];
+                    DrawResponsiveNeonPanel(dc, {cx, cy, cx + cw, cy + 126},
+                        plugin.enabled ? C_GREEN : C_WARN, 16);
+                    DrawPluginCardIcon(dc, NativeResponsivePaintRect({cx+12, cy+7, cx+46, cy+41}), plugin.id);
                 }
             }
         }
@@ -21867,6 +22121,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             g_settingsData = d->value;
             break;
         case J_CHAT: {
+            g_instantChat = false;
             FlushStream();
             EnableBusy(false);
             UpdateAgentActivity();
@@ -22334,6 +22589,9 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         maya_companion::neuralSpeaker.Shutdown();
         KillTimer(h, NativeCompanionVoiceTimerId);
         g_mobileBridge.Stop(); // Only the opt-in helper owned by this Manager.
+        g_cancelled = true;
+        g_instantCompanion.Stop(); // Only the CPU server started by this Manager.
+        if (g_instantInstallerJob) { CloseHandle(g_instantInstallerJob); g_instantInstallerJob = nullptr; }
         g_voiceRecorder.Shutdown();
         KillTimer(h, 1);
         KillTimer(h, 2);

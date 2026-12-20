@@ -164,7 +164,9 @@ struct Configuration {
     std::wstring host=L"127.0.0.1",model=L"Maya";
     std::wstring apiKey;
     bool apiKeyOverride=false;
+    bool resumable=true;
     unsigned short port=8082;
+    Configuration(unsigned short localPort, std::wstring localModel) : model(std::move(localModel)), port(localPort) {}
     explicit Configuration(const std::filesystem::path& root,const std::filesystem::path& profile=L"maya-ds4.json",
                            bool readCredentialOverride=true,
                            const std::filesystem::path& privateRuntimeDirectory={}) {
