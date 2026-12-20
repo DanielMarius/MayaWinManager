@@ -2,12 +2,27 @@
 
 ## 0.1.0 - Beta candidate
 
-- Group Web, GitHub and Hugging Face controls in Plugins/Skills, with recognizable icons and status borders.
-- Discover independently maintained plugins and skills from the local catalog.
-- Switch installed models through the confirmed Maya restart workflow.
+- Group Web, GitHub and Hugging Face controls with recognizable icons and status toggles.
+- Discover skills and optional connectors from the independent local catalog.
+- Switch installed models through the confirmed Maya restart workflow. Show model details and engine actions in readable, scrollable cards.
 - Add experimental CPU-only Instant Companion, thinking settings and handoff to the main model. Mark Companion and Android experimental.
-- Keep Switch visible during background refreshes.
 
+## 0.0.10 Rev 20 - Model detail readability
+
+- Wrap model details within the window, use the interface font and keep list measurement consistent.
+
+## 0.0.10 Rev 19 - Model detail text
+
+- Preserve line breaks in Overview, Engine and Storage reports in the Windows model panel.
+
+## 0.0.10 Rev 18 - Model card spacing
+
+- Separate model settings summaries from card actions at the native display scale.
+
+## 0.0.10 Rev 17 - Model card actions
+
+- Add model settings summaries and direct Switch, Details, Engine settings, Storage, Delete, Monitor and Load/Unload actions where applicable.
+- Scroll installed model cards beneath the fixed header and support keyboard selection of card actions.
 
 ## 0.0.10 Rev 16 - Model action visibility
 
