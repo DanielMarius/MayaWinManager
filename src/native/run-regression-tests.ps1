@@ -40,10 +40,27 @@ $profileJson = '{"host":"127.0.0.1","model_name":"fixture","port":8082,"api_key"
 
 $webviewSdk = Join-Path $runRoot 'webview2'
 & (Join-Path $PSScriptRoot 'webview2_sdk.ps1') -Destination $webviewSdk
+$mobileTlsSdk = Join-Path $runRoot 'mobile-tls'
+& (Join-Path $repoRoot 'src\mobile\mobile_tls_sdk.ps1') -Destination $mobileTlsSdk
 $commandPath = Join-Path $runRoot 'run-regressions.cmd'
 $stdout = Join-Path $runRoot 'stdout.log'
 $stderr = Join-Path $runRoot 'stderr.log'
 $libraries = 'winhttp.lib advapi32.lib crypt32.lib ole32.lib oleaut32.lib shell32.lib ws2_32.lib bcrypt.lib wbemuuid.lib iphlpapi.lib comctl32.lib urlmon.lib shlwapi.lib user32.lib gdi32.lib'
+# Exercise the same Java TLS code used on Android when a JDK is available.
+$java = Get-Command java.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+$javac = Get-Command javac.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+$javaCompile = ''
+$javaArgs = ''
+if ($java -and $javac) {
+    $javaClasses = Join-Path $runRoot 'java-tls'
+    New-Item -ItemType Directory -Path $javaClasses | Out-Null
+    $javaCompile = '"' + $javac.Source + '" -encoding UTF-8 -d "' + $javaClasses + '" "' + (Join-Path $repoRoot 'src\android\app\src\main\java\org\danielmarius\maya\PinnedHttps.java') + '" "' + (Join-Path $repoRoot 'src\android\tests\PinnedHttpsTest.java') + '"'
+    $javaCompile += [Environment]::NewLine + 'if errorlevel 1 exit /b 1'
+    $javaArgs = ' "' + $java.Source + '" "' + $javaClasses + '"'
+} else {
+    Write-Output 'Java TLS client fixture skipped because java.exe or javac.exe is unavailable.'
+}
+
 $command = @"
 @echo off
 setlocal
@@ -108,12 +125,22 @@ if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\maya_agent_catalog_tests.exe"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_roundtrip_tests.cpp /Fe"$objectRoot\maya_agent_roundtrip_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\maya_agent_roundtrip_tests.exe" "$fixtureRoot"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\agent_workspace_tests.cpp /Fe"$objectRoot\agent_workspace_tests.exe" /link $libraries
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\agent_workspace_tests.exe" "$workspaceFixtureRoot"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\companion_voice_tests.cpp /Fe"$objectRoot\companion_voice_tests.exe" /link $libraries winmm.lib
+if errorlevel 1 exit /b 1
+"$objectRoot\companion_voice_tests.exe"
+if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_skills_tests.cpp /Fe"$objectRoot\maya_agent_skills_tests.exe" /link $libraries
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
@@ -124,6 +151,25 @@ cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\maya_agent_web_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_voice_fixture.cpp /Fe"$objectRoot\maya_voice_fixture.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\agent_plugin_voice_tests.cpp /Fe"$objectRoot\agent_plugin_voice_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\agent_plugin_voice_tests.exe" "$repoRoot\skills" "$objectRoot\maya_voice_fixture.exe" "$workspaceFixtureRoot"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:"$mobileTlsSdk\BouncyCastle.Cryptography.dll" /resource:"$mobileTlsSdk\BouncyCastle.Cryptography.dll",MayaMobile.BouncyCastle.dll /resource:src\mobile\BouncyCastle-LICENSE.md,MayaMobile.BouncyCastle.LICENSE /out:"$objectRoot\MayaMobileBridge.fixture.exe" src\mobile\MayaMobileBridge.cs src\mobile\MayaMobileTls.cs
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /platform:x64 /reference:System.Web.Extensions.dll /out:"$objectRoot\MayaMobileBridgeTests.exe" src\mobile\MayaMobileBridgeTests.cs
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+$javaCompile
+"$objectRoot\MayaMobileBridgeTests.exe" "$objectRoot\MayaMobileBridge.fixture.exe"$javaArgs
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\monitor_window_geometry_tests.cpp /Fe"$objectRoot\monitor_window_geometry_tests.exe" /link user32.lib gdi32.lib
@@ -152,25 +198,43 @@ if ($process.ExitCode -ne 0) {
     throw "Win-Manager native regression fixtures failed with exit code $($process.ExitCode). Output: $runRoot"
 }
 if ($DesktopFixture) {
-    # UI Automation needs an interactive desktop. Run outside the hidden compiler shell.
+    # Never switch the user's desktop. The runner owns and bounds its private job.
     $exe = Join-Path $objectRoot 'maya_agent_desktop_tests.exe'
+    $runner = Join-Path $objectRoot 'private_desktop_test_runner.exe'
     $compile = Join-Path $runRoot 'compile-desktop-fixture.cmd'
+    $resource = @()
+    $portraits = @('geralt','spike','kakashi','levi','gojou','tifa','nier','motoko','mel','zelda')
+    for ($i=0; $i -lt $portraits.Count; $i++) {
+        $image = (Join-Path $repoRoot ('src\assets\companions\' + $portraits[$i] + '.png')).Replace('\','/')
+        $resource += ('{0} RCDATA "{1}"' -f (301+$i), $image)
+    }
+    [IO.File]::WriteAllLines((Join-Path $runRoot 'companion-window.rc'), $resource, [Text.Encoding]::ASCII)
     $compileCommand = @"
 @echo off
 call "$VcVars64Path" >nul
 if errorlevel 1 exit /b 1
 cd /d "$repoRoot"
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_desktop_tests.cpp /Fe"$exe" /link $libraries
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /Fo"$objectRoot\private_desktop_test_runner.obj" src\native\private_desktop_test_runner.cpp /Fe"$runner" /link user32.lib
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\approval-dialog.obj" src\native\maya_mobile_approval_dialog_tests.cpp /Fe"$objectRoot\approval-dialog.exe" /link user32.lib comctl32.lib
+rc /nologo /fo "$objectRoot\companion-window.res" "$runRoot\companion-window.rc"
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\companion-window.obj" src\native\maya_companion_window_tests.cpp /Fe"$objectRoot\companion-window.exe" /link "$objectRoot\companion-window.res" user32.lib gdi32.lib gdiplus.lib ole32.lib shlwapi.lib shell32.lib
+if errorlevel 1 exit /b 1
 exit /b %errorlevel%
 "@
     [IO.File]::WriteAllText($compile, $compileCommand, [Text.Encoding]::ASCII)
     $compiler = Start-Process $env:ComSpec -ArgumentList @('/d','/c',('"' + $compile + '"')) -WindowStyle Hidden -Wait -PassThru
     if ($compiler.ExitCode -ne 0) { throw 'Desktop fixture compilation failed.' }
-    $fixture = Start-Process $exe -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput (Join-Path $runRoot 'desktop-out.log') -RedirectStandardError (Join-Path $runRoot 'desktop-err.log')
-    Get-Content -LiteralPath (Join-Path $runRoot 'desktop-out.log')
-    if ($fixture.ExitCode -ne 0) {
-        Get-Content -LiteralPath (Join-Path $runRoot 'desktop-err.log')
-        throw 'Desktop fixture failed. An interactive desktop is required.'
+    foreach ($fixtureExe in @($exe, (Join-Path $objectRoot 'approval-dialog.exe'), (Join-Path $objectRoot 'companion-window.exe'))) {
+        $fixture = Start-Process $runner -ArgumentList ('"' + $fixtureExe + '"') -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput (Join-Path $runRoot ('desktop-' + [IO.Path]::GetFileNameWithoutExtension($fixtureExe) + '-out.log')) -RedirectStandardError (Join-Path $runRoot ('desktop-' + [IO.Path]::GetFileNameWithoutExtension($fixtureExe) + '-err.log'))
+        Get-Content -LiteralPath (Join-Path $runRoot ('desktop-' + [IO.Path]::GetFileNameWithoutExtension($fixtureExe) + '-out.log'))
+        if ($fixture.ExitCode -ne 0) {
+            Get-Content -LiteralPath (Join-Path $runRoot ('desktop-' + [IO.Path]::GetFileNameWithoutExtension($fixtureExe) + '-err.log'))
+            throw 'Private desktop fixture failed.'
+        }
     }
 }
-Write-Output "Win-Manager native regression fixtures passed (14). Output: $runRoot"
+Write-Output "Win-Manager native regression fixtures passed (18). Output: $runRoot"

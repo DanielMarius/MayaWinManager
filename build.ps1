@@ -87,10 +87,14 @@ if ($ciUnsignedBuild) {
         throw 'A local code-signing certificate with a private key is required for every launchable build.'
     }
     if (!$signTool) { throw 'A local signing certificate exists, but SignTool is unavailable.' }
-    $trustedRoot = Get-ChildItem Cert:\CurrentUser\Root | Where-Object Thumbprint -eq $signingCertificate.Thumbprint
-    $trustedPublisher = Get-ChildItem Cert:\CurrentUser\TrustedPublisher | Where-Object Thumbprint -eq $signingCertificate.Thumbprint
-    if (!$trustedRoot -or !$trustedPublisher) {
-        throw 'The local signing certificate must be trusted in CurrentUser Root and TrustedPublisher before building.'
+    foreach ($storeName in @('Root', 'TrustedPublisher')) {
+        $store = [Security.Cryptography.X509Certificates.X509Store]::new($storeName, 'CurrentUser')
+        try {
+            $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadOnly)
+            $trusted = $store.Certificates.Find([Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint,
+                $signingCertificate.Thumbprint, $false).Count -gt 0
+            if (!$trusted) { throw "The local signing certificate must be trusted in CurrentUser $storeName before building." }
+        } finally { $store.Close() }
     }
 }
 $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6)
@@ -101,6 +105,8 @@ New-Item -ItemType Directory -Path $build | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $build 'obj-app'),(Join-Path $build 'obj-worker'),(Join-Path $build 'obj-icon') | Out-Null
 $webviewSdk = Join-Path $build 'webview2'
 & (Join-Path $source 'native\webview2_sdk.ps1') -Destination $webviewSdk
+$mobileTlsSdk = Join-Path $build 'mobile-tls'
+& (Join-Path $source 'mobile\mobile_tls_sdk.ps1') -Destination $mobileTlsSdk
 
 $manifest = @"
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -156,6 +162,16 @@ $nativeRc = @"
 106 ICON "$($build.Replace('\','/'))/Hy4.ico"
 107 ICON "$($build.Replace('\','/'))/InclusionAI.ico"
 108 ICON "$($build.Replace('\','/'))/ThinkingMachines.ico"
+301 RCDATA "$($source.Replace('\','/'))/assets/companions/geralt.png"
+302 RCDATA "$($source.Replace('\','/'))/assets/companions/spike.png"
+303 RCDATA "$($source.Replace('\','/'))/assets/companions/kakashi.png"
+304 RCDATA "$($source.Replace('\','/'))/assets/companions/levi.png"
+305 RCDATA "$($source.Replace('\','/'))/assets/companions/gojou.png"
+306 RCDATA "$($source.Replace('\','/'))/assets/companions/tifa.png"
+307 RCDATA "$($source.Replace('\','/'))/assets/companions/nier.png"
+308 RCDATA "$($source.Replace('\','/'))/assets/companions/motoko.png"
+309 RCDATA "$($source.Replace('\','/'))/assets/companions/mel.png"
+310 RCDATA "$($source.Replace('\','/'))/assets/companions/zelda.png"
 1 24 "$($manifestPath.Replace('\','/'))"
 $versionBlock
 "@
@@ -196,9 +212,11 @@ rc /nologo /fo "$build\MayaNative.res" "$nativeRcPath"
 if errorlevel 1 exit /b 1
 rc /nologo /fo "$build\MayaManagerWorker.res" "$workerRcPath"
 if errorlevel 1 exit /b 1
-cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /bigobj /W3 /DUNICODE /D_UNICODE /DNOMINMAX /I"$webviewSdk\include" /Fo"$build\obj-app\\" "$source\native\MayaNative.cpp" /Fe"$build\MayaNative.exe" /link "$build\MayaNative.res" /MANIFEST:NO /SUBSYSTEM:WINDOWS "$webviewSdk\x64\WebView2LoaderStatic.lib" /DELAYLOAD:gdiplus.dll delayimp.lib user32.lib gdi32.lib gdiplus.lib comctl32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib winhttp.lib ws2_32.lib iphlpapi.lib wbemuuid.lib crypt32.lib bcrypt.lib comdlg32.lib dwmapi.lib urlmon.lib shlwapi.lib uxtheme.lib imm32.lib oleacc.lib mfplay.lib mfplat.lib mfuuid.lib version.lib wintrust.lib
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /bigobj /W3 /DUNICODE /D_UNICODE /DNOMINMAX /I"$webviewSdk\include" /Fo"$build\obj-app\\" "$source\native\MayaNative.cpp" "$source\third_party\qrcodegen\qrcodegen.cpp" /Fe"$build\MayaNative.exe" /link "$build\MayaNative.res" /MANIFEST:NO /SUBSYSTEM:WINDOWS "$webviewSdk\x64\WebView2LoaderStatic.lib" /DELAYLOAD:gdiplus.dll delayimp.lib user32.lib gdi32.lib gdiplus.lib comctl32.lib shell32.lib ole32.lib oleaut32.lib advapi32.lib winhttp.lib ws2_32.lib iphlpapi.lib wbemuuid.lib crypt32.lib bcrypt.lib comdlg32.lib dwmapi.lib urlmon.lib shlwapi.lib uxtheme.lib imm32.lib oleacc.lib mfplay.lib mfplat.lib mfuuid.lib version.lib wintrust.lib
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Fo"$build\obj-worker\\" "$source\worker.cpp" "$source\runtime.cpp" /Fe"$build\MayaManagerWorker.exe" /link "$build\MayaManagerWorker.res" user32.lib shell32.lib ole32.lib oleaut32.lib wbemuuid.lib iphlpapi.lib winhttp.lib advapi32.lib urlmon.lib crypt32.lib wintrust.lib
+if errorlevel 1 exit /b 1
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:"$mobileTlsSdk\BouncyCastle.Cryptography.dll" /resource:"$mobileTlsSdk\BouncyCastle.Cryptography.dll",MayaMobile.BouncyCastle.dll /resource:"$source\mobile\BouncyCastle-LICENSE.md",MayaMobile.BouncyCastle.LICENSE /win32res:"$build\MayaManagerWorker.res" /out:"$build\MayaMobileBridge.exe" "$source\mobile\MayaMobileBridge.cs" "$source\mobile\MayaMobileTls.cs"
 if errorlevel 1 exit /b 1
 dumpbin /headers "$build\MayaNative.exe" | findstr /c:"8664 machine (x64)" >nul
 if errorlevel 1 (echo MayaNative.exe is not x64.& exit /b 1)
@@ -221,7 +239,7 @@ Get-Content -LiteralPath $stdout
 Get-Content -LiteralPath $stderr
 if ($process.ExitCode -ne 0) { throw "Native build failed. Scratch files retained at $build" }
 
-foreach ($name in @('MayaNative.exe', 'MayaManagerWorker.exe')) {
+foreach ($name in @('MayaNative.exe', 'MayaManagerWorker.exe', 'MayaMobileBridge.exe')) {
     $candidate = Join-Path $build $name
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate)
     if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or
@@ -230,7 +248,7 @@ foreach ($name in @('MayaNative.exe', 'MayaManagerWorker.exe')) {
     }
 }
 
-$outputs = @('MayaNative.exe','MayaManagerWorker.exe')
+$outputs = @('MayaNative.exe','MayaManagerWorker.exe','MayaMobileBridge.exe')
 
 foreach ($name in $outputs) {
     $candidate = Join-Path $build $name

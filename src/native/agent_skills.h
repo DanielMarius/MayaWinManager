@@ -17,7 +17,7 @@ namespace maya_agent_skills
 {
 namespace fs = std::filesystem;
 
-constexpr std::size_t MaxCatalogSkills = 32;
+constexpr std::size_t MaxCatalogSkills = 128;
 constexpr std::size_t MaxSkillDocumentBytes = 128 * 1024;
 constexpr std::size_t MaxSkillFrontmatterBytes = 8 * 1024;
 constexpr std::size_t MaxSkillDescriptionBytes = 1024;
@@ -500,7 +500,7 @@ inline void AppendCatalogPolicy(Json &messages, const std::vector<Skill> &skills
     int count = 0;
     for (const auto &skill : skills)
     {
-        if (!skill.enabled || count >= 24) continue;
+        if (!skill.enabled || count >= 40) continue;
         if (!count++) policy << "Maya Agent Skills enabled by the user (descriptions only; load full instructions with skill_view and read bounded references with skill_reference when relevant):\n";
         policy << "- " << skill.name << ": " << skill.description << "\n";
     }

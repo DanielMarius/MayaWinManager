@@ -2,9 +2,13 @@
 
 > **Independent project.** Maya Win-Manager is not affiliated with or endorsed by [Project Maya](https://github.com/mw00/project-maya). It uses the upstream Maya Engine and provides a separate native Windows management application.
 
-**Branch:** Beta · **Version:** 0.1.0 · **Maintainer:** DanielMarius
+**Branch:** Beta | **Version:** 0.1.0 | **Maintainer:** DanielMarius
 
-This branch holds the Beta release candidate. No Beta package has been published under the new scheme. Development continues on dev toward the planned 0.1.10 Beta.
+The optional `MayaPluginCatalog` repository sits beside `WinManager`. It supplies independently updated skill instructions, descriptions and reviewed HTTP MCP connector manifests. Built-in tool implementations remain in the Manager. Plugins/Skills groups Web, GitHub and Hugging Face controls. See the catalog README for the manifest format.
+
+Companion and Android are experimental. Companion Settings offers optional Instant setup for a local CPU-only Qwen3 4B model, with a separate main-model thinking level and a **Continue on main** handoff. Setup downloads approximately 2.6 GB and verifies pinned hashes. On a Program Files installation, the model lives in the current user's local application data. Instant mode does not use Maya's GPU or replace its model. Latency depends on the CPU and prompt.
+
+This branch contains the 0.1.0 beta candidate. Development continues on the dev branch.
 
 [GitHub releases](https://github.com/DanielMarius/MayaWinManager/releases) · [Project wiki](https://github.com/DanielMarius/MayaWinManager/wiki) · [Changelog](CHANGELOG.md) · [Requirements](REQUIREMENTS.md)
 
@@ -20,18 +24,35 @@ Win-Manager is a native C++17 Windows x64 application for installing and managin
 | Monitor | Inspect live throughput, prefill, context, GPU and memory data, expert placement and recent requests. The Broker card shows its status when enabled. |
 | Models | Browse installed profiles and the Maya catalog. Open a card for details, download a supported model and switch to its profile when ready. Switching can interrupt inference. |
 | Settings | Save the Maya endpoint and Windows behavior. Engine options may require a controlled restart. The Settings menu also opens the pages below. |
+| Plugins and skills | Inspect discovered skills, native tools and configured MCP connectors. Open a card's settings to view details and enable or disable it. Connectors require their own configuration and approval. |
+| Companion | Choose a persona, response style and speech, show or hide the floating companion, and optionally schedule an idle task. Right-click the tray icon to wake a hidden companion. |
+| Mobile | Choose Android or iOS. Android offers a temporary pairing QR and release-channel links. iOS is planned. |
 | Usage | Review token usage and estimated savings. Edit model prices or restore built-in prices. |
-| Chat defaults | Set reasoning, context, sampling and tool approvals. Open the Agent catalog to inspect tools, skills and connectors. |
+| Chat defaults | Set reasoning, context, sampling and tool approvals. Configure local Whisper paths here. Open the Agent catalog to inspect tools, skills and connectors. |
 | Connect your tools | Copy the API endpoint, manage the optional key override and configure trusted MCP servers. The override is stored in Windows Credential Manager. |
 | Data | Review and manage local conversation data. Model weights are managed separately. |
 | Broker | Run preflight, select Maya + Broker, manage compatible media assets and Hugging Face accounts, and open the artifact gallery. |
 | About and updates | Read project credits and release notes, check Maya and Manager updates, and choose a Manager release channel. |
 
-Maya Agent is integrated into the Manager. It includes web search and fetch, weather, private browser controls, workspace tools, optional Windows controls, MCP connectors and portable skill instructions. The Chat catalog will gain more tools and skills during Dev, then in approved Beta and Main releases. Availability and permissions vary by version. See [Agent, tools and skills](docs/wiki/Agent-tools-and-skills.md) and [Broker and gallery](docs/wiki/Broker-and-gallery.md).
+Maya Agent is integrated into the Manager. It includes web search and fetch, weather, private browser controls, workspace tools, optional Windows controls, public GitHub and Hugging Face tools, exported mail search, MCP connectors and portable skill instructions. Enable a capability in Settings → Plugins and skills. Mail access also needs a selected workspace containing EML files and asks for each call. Live mail accounts require a separately configured MCP connector. The Chat catalog will gain more tools and skills during Dev, then in approved Beta and Main releases. Availability and permissions vary by version. See [Agent, tools and skills](docs/wiki/Agent-tools-and-skills.md) and [Broker and gallery](docs/wiki/Broker-and-gallery.md).
+
+### Voice and Android
+
+Install [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and a compatible Whisper model separately. In Chat defaults, select `whisper-cli.exe` and the model file, then save. The microphone button records locally and inserts a draft for review. The CPU path keeps GPU resources available for Maya. A local validation used the Windows x64 b5907 build and the multilingual base model. Runtime files and models are excluded from Git.
+
+For spoken companion replies, optionally run `powershell -File .\tools\install-companion-voice.ps1` from the repository root, then restart Win-Manager. The script verifies pinned downloads and installs the English Kokoro voice under `runtime\voice\kokoro-v1`. Windows speech is used if the optional runtime is unavailable. In Settings → Companion, open the companion chat and select Voice for hands-free turns. Listening resumes after playback. Drag the character to save its position on that monitor.
+
+Build the Android app with Android SDK 35, JDK 17 or newer and Gradle 8.14.2. From the repository root run `pwsh -File src/android/build-app.ps1 -Variant Debug`. The script places output in a new directory under `builds/` and verifies the APK signature. For a release, supply the keystore path, alias and passwords through the four `MAYA_ANDROID_*` environment variables described in [the Android build notes](docs/agent-0.0.10-research.md#android-packaging), then run the same command with `-Variant Release`. Keep signing material outside Git. Updates to an installed Android app require the same signing identity.
+
+Enable Android pairing in Mobile, show the pairing QR and scan it in Maya Mobile. Manual pairing with the PC address, port, fingerprint and one-time code is also available. The bridge is off by default. Restart pairing to revoke the current token or issue a new code. Keep both devices on a trusted LAN. To allow a paired phone to review pending agent tool calls, separately enable the mobile approval option in Mobile and save. Each call still requires a one-time decision. Android dictation sends audio over the pinned TLS connection to the PC's configured Whisper installation. A separate headless test package passed Keystore and bridge checks on a physical A51. The production UI and audio pipeline passed isolated emulator checks. Live microphone capture on the phone remains to be checked.
+
+The Android client supports chat, thoughts, reasoning selection, images, live interruption and follow-up messages, dictation, skill toggles and a read-only model, monitor and usage overview. Long messages can be opened in pages. Plugin status is visible on the phone; tool permissions stay on the PC. Click the optional floating companion to expand its chat, type or dictate a message, or open full Chat. Close it or right-click to hide it. A bounded Windows microphone probe also reached the local Whisper process. Windows installation, Broker lifecycle and system settings remain on the PC. See [design and validation notes](docs/agent-0.0.10-research.md).
+
+The Companion page provides ten portrait cards. Enable the companion and show it on the desktop, then use the controls beneath it for chat, voice and settings. The close button or right-click menu hides it to the system tray. Right-click its tray icon to wake it. Optional scheduled tasks run only while the Manager is open and the PC is idle. See [companion and pairing details](docs/companions-0.0.10.md) for voice, animation and artwork limitations.
 
 ## Install and build
 
-GitHub Actions publishes unsigned x64 ZIP and installer packages for version tags. The Manager requires trusted local Authenticode signatures for its executables, so an unsigned download cannot run successfully as shipped. Read the signing policy below before installing. The installer defaults to Program Files\Maya\MayaWinManager and may require UAC. The Maya Engine is installed separately using the Manager's preflight and upstream setup.
+GitHub Actions publishes unsigned x64 ZIP and installer packages for version tags. The Manager requires trusted local Authenticode signatures for its executables, so an unsigned download cannot run successfully as shipped. Read the signing policy below before installing. The published 0.0.9 and 1.0.9 ZIPs omit the starter skills. The installers include them, and future ZIPs will include them. For those ZIPs, copy the skills folder from the matching source tag beside MayaNative.exe. The installer defaults to Program Files\Maya\MayaWinManager and may require UAC. The Maya Engine is installed separately using the Manager's preflight and upstream setup.
 
 For a local build, install Visual Studio 2022 C++ x64 tools and the Windows SDK, place the source under the Maya root and prepare your local code-signing certificate. Run **.\build.ps1 -CandidateOnly -KeepBuildScratch** to build a signed candidate without replacing a running Manager. Build Broker with **.\Broker\build.ps1 -CandidateOnly** when needed. See [Installation and building](docs/wiki/Installation-and-building.md) for details. The source-tree executables are legacy local builds. Build the current source or use a verified release package.
 

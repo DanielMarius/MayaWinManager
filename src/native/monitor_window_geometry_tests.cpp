@@ -5,6 +5,12 @@
 
 int main()
 {
+    for (int i = 0; i < NativeSidebarCount; ++i)
+    {
+        assert(NativeSidebarIndexFromControlId(NativeSidebarControlId(i)) == i);
+        assert(NativeSidebarControlId(i) != 111 && NativeSidebarControlId(i) != 112);
+    }
+    assert(NativeSidebarIndexFromControlId(111) == -1 && NativeSidebarIndexFromControlId(112) == -1);
     assert(!NativeWindowPlacementChanged({20, 30, 220, 130}, 20, 30, 200, 100));
     assert(NativeWindowPlacementChanged({20, 30, 220, 130}, 21, 30, 200, 100));
     assert(NativeWindowPlacementChanged({20, 30, 220, 130}, 20, 31, 200, 100));
@@ -80,17 +86,17 @@ int main()
            monitorThreeFit.right == 5200 && monitorThreeFit.bottom == 768);
 
     const auto regularSidebar = NativeSidebarNavLayoutFor(645, true);
-    assert(regularSidebar.itemHeight == 36 && regularSidebar.itemStep == 38 &&
-           regularSidebar.itemCount == 10 &&
-           132 + 9 * regularSidebar.itemStep + regularSidebar.itemHeight <= regularSidebar.modelCardTop - 8);
+    assert(regularSidebar.itemHeight == 27 && regularSidebar.itemStep == 29 &&
+           regularSidebar.itemCount == 13 &&
+           132 + 12 * regularSidebar.itemStep + regularSidebar.itemHeight <= regularSidebar.modelCardTop - 8);
     const auto smallSidebar = NativeSidebarNavLayoutFor(432, true);
-    assert(smallSidebar.itemHeight == 15 && smallSidebar.itemStep == 17 &&
-           smallSidebar.itemCount == 10 &&
-           132 + 9 * smallSidebar.itemStep + smallSidebar.itemHeight <= smallSidebar.modelCardTop - 8);
-    const auto collapsedSidebar = NativeSidebarNavLayoutFor(432, false);
-    assert(collapsedSidebar.itemHeight == 14 && collapsedSidebar.itemStep == 16 &&
-           collapsedSidebar.itemCount == 10 &&
-           132 + 9 * collapsedSidebar.itemStep + collapsedSidebar.itemHeight <= collapsedSidebar.modelCardTop - 8);
+    assert(smallSidebar.itemHeight == 11 && smallSidebar.itemStep == 13 &&
+           smallSidebar.itemCount == 13 &&
+           132 + 12 * smallSidebar.itemStep + smallSidebar.itemHeight <= smallSidebar.modelCardTop - 8);
+    const auto collapsedSidebar = NativeSidebarNavLayoutFor(432, false, false);
+    assert(collapsedSidebar.itemHeight == 25 && collapsedSidebar.itemStep == 27 &&
+           collapsedSidebar.itemCount == 6 &&
+           132 + 5 * collapsedSidebar.itemStep + collapsedSidebar.itemHeight <= collapsedSidebar.modelCardTop - 8);
     const auto compactSettingsMenu = NativeSidebarNavLayoutFor(432, true, false);
     assert(compactSettingsMenu.itemCount == 6 &&
            132 + 5 * compactSettingsMenu.itemStep + compactSettingsMenu.itemHeight <= compactSettingsMenu.modelCardTop - 8);
@@ -99,8 +105,11 @@ int main()
     assert(NativeSidebarMenuVisibilityChanged(false, true) &&
            NativeSidebarMenuVisibilityChanged(true, false) &&
            !NativeSidebarMenuVisibilityChanged(true, true));
-    assert(NativeSidebarNavIndexAt(7, true) == 8 && NativeSidebarNavIndexAt(8, true) == 9 &&
-           NativeSidebarNavIndexAt(9, true) == 7);
+    assert(NativeSidebarNavIndexAt(6, true) == 6 && NativeSidebarNavIndexAt(7, true) == 10 &&
+           NativeSidebarNavIndexAt(8, true) == 11 && NativeSidebarNavIndexAt(9, true) == 12 &&
+           NativeSidebarNavIndexAt(10, true) == 8 && NativeSidebarNavIndexAt(11, true) == 9 &&
+           NativeSidebarNavIndexAt(12, true) == 7);
     assert(NativeSidebarNavIndexIsSettingsChild(4) && NativeSidebarNavIndexIsSettingsChild(8) &&
+           NativeSidebarNavIndexIsSettingsChild(10) && NativeSidebarNavIndexIsSettingsChild(11) &&
            !NativeSidebarNavIndexIsSettingsChild(7) && !NativeSidebarNavIndexIsSettingsChild(9));
 }

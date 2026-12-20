@@ -837,7 +837,8 @@ inline void MayaBootstrapCopyManagerPackage(const std::filesystem::path &source,
     if (MayaBootstrapLower(std::filesystem::absolute(source).lexically_normal().wstring()) ==
         MayaBootstrapLower(std::filesystem::absolute(destination).lexically_normal().wstring())) return;
     if (!MayaAuthenticodeValid(source / L"MayaNative.exe") ||
-        !MayaAuthenticodeValid(source / L"MayaManagerWorker.exe"))
+        !MayaAuthenticodeValid(source / L"MayaManagerWorker.exe") ||
+        !MayaAuthenticodeValid(source / L"MayaMobileBridge.exe"))
         throw std::runtime_error("The Win-Manager package is unsigned or untrusted; it was not copied or started.");
     if (MayaBootstrapPathUnderProgramFiles(destination))
         throw std::runtime_error("Win-Manager cannot copy protected program files. Install Maya Win-Manager into the selected Program Files\\Maya folder with its installer first.");
@@ -845,7 +846,7 @@ inline void MayaBootstrapCopyManagerPackage(const std::filesystem::path &source,
         throw std::runtime_error("The selected Maya folder already contains a Win-Manager installation; choose a fresh Maya folder instead of overwriting it.");
 
     std::filesystem::create_directories(destination);
-    for (const auto *name : {L"MayaNative.exe", L"MayaManagerWorker.exe", L"VERSION", L"LICENSE",
+    for (const auto *name : {L"MayaNative.exe", L"MayaManagerWorker.exe", L"MayaMobileBridge.exe", L"VERSION", L"LICENSE",
                              L"README.md", L"CHANGELOG.md", L"REQUIREMENTS.md"})
     {
         const auto file = source / name;

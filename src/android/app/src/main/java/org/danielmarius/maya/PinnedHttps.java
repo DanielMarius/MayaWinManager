@@ -1,0 +1,75 @@
+package org.danielmarius.maya;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.util.Locale;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
+
+// Shared by the Android client and the isolated bridge integration test.
+final class PinnedHttps {
+    private PinnedHttps() {}
+
+    static String request(String host, int port, String pin, String token, String payload, int readTimeout) throws Exception {
+        if (pin == null || !pin.matches("[0-9A-F]{64}")) throw new Exception("Pairing details are missing.");
+        if (host == null || !host.matches("[0-9.]+") || port < 1 || port > 65535)
+            throw new Exception("Invalid bridge address.");
+        final String expected = pin;
+        X509TrustManager trust = new X509TrustManager() {
+            public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+            public void checkClientTrusted(X509Certificate[] chain, String auth) throws CertificateException {
+                throw new CertificateException("Client certificates are unsupported.");
+            }
+            public void checkServerTrusted(X509Certificate[] chain, String auth) throws CertificateException {
+                try {
+                    if (chain == null || chain.length != 1) throw new Exception("Unexpected certificate chain.");
+                    chain[0].checkValidity();
+                    chain[0].verify(chain[0].getPublicKey());
+                    byte[] digest = MessageDigest.getInstance("SHA-256").digest(chain[0].getEncoded());
+                    StringBuilder hex = new StringBuilder();
+                    for (byte b : digest) hex.append(String.format(Locale.US, "%02X", b & 255));
+                    if (!MessageDigest.isEqual(hex.toString().getBytes(StandardCharsets.US_ASCII),
+                            expected.getBytes(StandardCharsets.US_ASCII))) throw new Exception("Certificate fingerprint changed.");
+                } catch (Exception e) { throw new CertificateException(e); }
+            }
+        };
+        SSLContext ssl = SSLContext.getInstance("TLSv1.2");
+        ssl.init(null, new TrustManager[]{trust}, new SecureRandom());
+        HttpsURLConnection connection = (HttpsURLConnection) new URL("https://" + host + ":" + port + "/api").openConnection();
+        connection.setSSLSocketFactory(ssl.getSocketFactory());
+        // The user verified the exact certificate fingerprint above.
+        connection.setHostnameVerifier((hostname, session) -> hostname.equals(host));
+        connection.setInstanceFollowRedirects(false);
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(readTimeout);
+        connection.setRequestMethod("POST");
+        connection.setDoOutput(true);
+        connection.setRequestProperty("Content-Type", "application/json");
+        if (token != null && !token.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + token);
+        byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
+        connection.setFixedLengthStreamingMode(bytes.length);
+        try {
+            try (OutputStream out = connection.getOutputStream()) { out.write(bytes); }
+            int status = connection.getResponseCode();
+            if (status != 200) throw new Exception("Bridge returned HTTP " + status + ". Check pairing and the Manager.");
+            try (InputStream in = connection.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer)) != -1) {
+                    if (out.size() + count > 1024 * 1024) throw new Exception("Response exceeds the size limit.");
+                    out.write(buffer, 0, count);
+                }
+                return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            }
+        } finally { connection.disconnect(); }
+    }
+}

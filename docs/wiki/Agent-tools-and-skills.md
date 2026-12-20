@@ -15,3 +15,10 @@ Use the MCP configuration controls to import a trusted stdio or Streamable HTTP 
 Import a local SKILL.md folder in the Agent catalog and enable the skill. The importer reads bounded instruction and reference text. It does not execute imported scripts. The repository includes starter skills for research, browser use, vision and Broker media.
 
 The catalog and skills will grow through Dev and Beta releases before promotion to Main. Availability depends on the version and enabled tools.
+# Maya Vision
+
+In Plugins and skills, use the Maya Vision card to allow or block image and video attachments in Maya Agent. The selected Maya model must also support the attachment type. This switch does not change Maya Engine or Maya-only chat.
+
+# Public catalog tools
+
+The GitHub and Hugging Face plugin provides 31 read-only tools. Each tool has its own switch in Plugins and skills. Both the plugin and the tool must be enabled for Maya Agent to receive that tool. Settings shows the tool's purpose. Tool permissions for other plugins remain unchanged.

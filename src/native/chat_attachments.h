@@ -404,6 +404,7 @@ inline std::string MayaAttachmentSizeError(MayaAttachmentKind kind, uint64_t byt
         return "This Maya Manager does not support audio attachments.";
     if (kind == MayaAttachmentKind::VIDEO)
     {
+        if (health.value("agent_vision_disabled", false)) return "Vision is disabled for Maya Agent in Plugins and skills.";
         if (!health.value("videos", false))
             return health.value("images", false) ? "This Maya model reads pictures, not videos."
                                                   : "Videos are not enabled for the current Maya model.";
@@ -414,6 +415,7 @@ inline std::string MayaAttachmentSizeError(MayaAttachmentKind kind, uint64_t byt
         return bytes > 64ULL * 1024 * 1024 ? "File is over 64 MB." : std::string();
     if (kind == MayaAttachmentKind::IMAGE)
     {
+        if (health.value("agent_vision_disabled", false)) return "Vision is disabled for Maya Agent in Plugins and skills.";
         if (!health.value("images", false)) return "Images are off for the current Maya model.";
         if (bytes > 20000000ULL) return "Picture is over 20 MB.";
         return {};

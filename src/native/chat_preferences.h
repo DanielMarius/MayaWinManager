@@ -44,7 +44,12 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
 {
     Json result{{"runtime", "maya-agent"}, {"workspace", ""}, {"tool_approval", "ask"},
                 {"reasoning", "model"}, {"mcp", false}, {"web_search", true}, {"desktop", false}, {"searxng_url", ""},
-                {"mcp_servers", Json::array()}};
+                {"mcp_servers", Json::array()}, {"disabled_plugins", Json::array()}, {"mail_archive", false}, {"mobile_approval", false},
+                  {"companion", {{"enabled", false}, {"floating", false}, {"instant", false}, {"thinking", "low"}, {"name", "Maya"}, {"style", "balanced"},
+                               {"persona", "geralt"}, {"speak", true}, {"schedule_minutes", 0},
+                               {"placement", {{"device", ""}, {"x", 0}, {"y", 0}}},
+                               {"schedule_prompt", "Summarize the current chat in a short checklist."}}},
+                {"voice", {{"exe", ""}, {"model", ""}}}};
     if (!settings.is_object()) return result;
     if (settings.contains("runtime") && settings["runtime"].is_string())
     {
@@ -66,7 +71,7 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
         if (reasoning == "low" || reasoning == "high" || reasoning == "max")
             result["reasoning"] = reasoning;
     }
-    for (const auto *key : {"mcp", "web_search", "desktop"})
+    for (const auto *key : {"mcp", "web_search", "desktop", "mail_archive", "mobile_approval"})
         if (settings.contains(key) && settings[key].is_boolean()) result[key] = settings[key];
     if (settings.contains("searxng_url") && settings["searxng_url"].is_string())
     {
@@ -77,12 +82,77 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
     }
     result["mcp_servers"] = maya_agent_mcp_config::NormalizeServerSettings(
         settings.contains("mcp_servers") ? settings["mcp_servers"] : Json::array());
+    if (settings.contains("disabled_plugins") && settings["disabled_plugins"].is_array())
+    {
+        for (const auto &id : settings["disabled_plugins"])
+            if (id.is_string() && id.get_ref<const std::string &>().size() <= 64 &&
+                result["disabled_plugins"].size() < 128)
+                result["disabled_plugins"].push_back(id);
+    }
+    if (settings.contains("companion") && settings["companion"].is_object())
+    {
+        const auto &c = settings["companion"];
+        if (c.contains("placement") && c["placement"].is_object())
+        {
+            const auto &p = c["placement"];
+            if (p.contains("device") && p["device"].is_string())
+            {
+                const auto device = p["device"].get<std::string>();
+                if (device.size() <= 64 && device.find('\0') == std::string::npos)
+                    result["companion"]["placement"]["device"] = device;
+            }
+            for (const auto *key : {"x", "y"})
+                if (p.contains(key) && p[key].is_number_integer())
+                {
+                    const auto value = p[key].get<int64_t>();
+                    if (value >= -32768 && value <= 32768) result["companion"]["placement"][key] = value;
+                }
+        }
+        for (const auto *key : {"enabled", "floating", "speak", "instant"})
+            if (c.contains(key) && c[key].is_boolean()) result["companion"][key] = c[key];
+        if (c.contains("thinking") && c["thinking"].is_string() &&
+            (c["thinking"] == "low" || c["thinking"] == "medium" || c["thinking"] == "high"))
+            result["companion"]["thinking"] = c["thinking"];
+        if (c.contains("schedule_minutes") && c["schedule_minutes"].is_number_integer())
+        {
+            const auto minutes = c["schedule_minutes"].get<int64_t>();
+            if (minutes == 60 || minutes == 240 || minutes == 1440)
+                result["companion"]["schedule_minutes"] = minutes;
+        }
+        if (c.contains("schedule_prompt") && c["schedule_prompt"].is_string())
+        {
+            const auto &prompt = c["schedule_prompt"].get_ref<const std::string &>();
+            if (!prompt.empty() && prompt.size() <= 1000 &&
+                prompt.find_first_of("\r\n\0", 0, 3) == std::string::npos)
+                result["companion"]["schedule_prompt"] = prompt;
+        }
+        if (c.contains("persona") && c["persona"].is_string())
+        {
+            const auto id = c["persona"].get<std::string>();
+            for (const auto *valid : {"geralt", "spike", "kakashi", "levi", "gojou", "tifa", "nier", "motoko", "mel", "zelda"})
+                if (id == valid) result["companion"]["persona"] = id;
+        }
+        if (c.contains("name") && c["name"].is_string() && !c["name"].get_ref<const std::string &>().empty() &&
+            c["name"].get_ref<const std::string &>().size() <= 48 &&
+            c["name"].get_ref<const std::string &>().find_first_of("\r\n\0", 0, 3) == std::string::npos)
+            result["companion"]["name"] = c["name"];
+        if (c.contains("style") && c["style"].is_string() &&
+            (c["style"] == "balanced" || c["style"] == "concise" || c["style"] == "coach"))
+            result["companion"]["style"] = c["style"];
+    }
+    if (settings.contains("voice") && settings["voice"].is_object())
+        for (const auto *key : {"exe", "model"})
+            if (settings["voice"].contains(key) && settings["voice"][key].is_string())
+            {
+                const auto &path = settings["voice"][key].get_ref<const std::string &>();
+                if (path.size() <= 32767 && path.find('\0') == std::string::npos) result["voice"][key] = path;
+            }
     if (settings.contains("agent_skills") && settings["agent_skills"].is_array())
     {
         Json selected = Json::array();
         for (const auto &item : settings["agent_skills"])
         {
-            if (!item.is_string() || selected.size() >= 32) continue;
+            if (!item.is_string() || selected.size() >= 128) continue;
             const auto name = item.get<std::string>();
             if (name.empty() || name.size() > 64 || name.front() == '-' || name.back() == '-' ||
                 name.find("--") != std::string::npos || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") != std::string::npos ||
@@ -93,6 +163,16 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
         result["agent_skills"] = std::move(selected);
     }
     return result;
+}
+
+// Preserve settings owned by other pages when saving the Chat defaults controls.
+inline Json MergeHarnessChatControls(Json current, const Json &controls)
+{
+    if (!current.is_object()) current = Json::object();
+    for (const auto *key : {"runtime", "workspace", "searxng_url", "reasoning", "tool_approval",
+                            "mcp", "web_search", "desktop"})
+        if (controls.contains(key)) current[key] = controls[key];
+    return NormalizeHarnessChatSettings(current);
 }
 
 inline Json ChatHarnessSettings(const Json &prefs)

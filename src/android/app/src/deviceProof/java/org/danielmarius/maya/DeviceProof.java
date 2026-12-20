@@ -1,0 +1,164 @@
+package org.danielmarius.maya;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Button;
+import android.widget.EditText;
+import org.json.JSONObject;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.lang.reflect.Field;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+// Test-only instrumentation in a separate application ID. No production entry point.
+public final class DeviceProof extends Instrumentation {
+    private int controlPort;
+    private String audioFixture;
+    private volatile String selected = "";
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        controlPort = Integer.parseInt(args.getString("controlPort", "0"));
+        audioFixture = args.getString("audioFixture", "");
+        start();
+    }
+    private static void check(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
+    private static JSONObject op(String operation) throws Exception { return new JSONObject().put("op", operation); }
+    private static Object field(Object target, String name) throws Exception {
+        Field f = target.getClass().getDeclaredField(name); f.setAccessible(true); return f.get(target);
+    }
+    private void waitFor(Check test, String message) throws Exception {
+        long end = android.os.SystemClock.elapsedRealtime() + 20000;
+        while (android.os.SystemClock.elapsedRealtime() < end) {
+            waitForIdleSync();
+            if (test.ok()) return;
+            Thread.sleep(200);
+        }
+        throw new AssertionError(message);
+    }
+    private void openPairing(Activity activity) throws Exception {
+        runOnMainSync(() -> {
+            try {
+                java.lang.reflect.Method method = MainActivity.class.getDeclaredMethod("pairing");
+                method.setAccessible(true); method.invoke(activity);
+            } catch (Exception e) { throw new RuntimeException(e); }
+        });
+    }
+    private void fillPairing(String... values) throws Exception {
+        waitFor(() -> {
+            AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+            if (root == null) return false;
+            java.util.ArrayList<AccessibilityNodeInfo> fields = new java.util.ArrayList<>();
+            collectFields(root, fields);
+            if (fields.size() != values.length) return false;
+            for (int i = 0; i < values.length; i++) {
+                Bundle args = new Bundle();
+                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, values[i]);
+                if (!fields.get(i).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false;
+            }
+            for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("Pair"))
+                if (node.isClickable() && node.isEnabled()) return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            return false;
+        }, "Pairing dialog could not be filled.");
+    }
+    private void collectFields(AccessibilityNodeInfo node, java.util.ArrayList<AccessibilityNodeInfo> fields) {
+        if ("android.widget.EditText".contentEquals(node.getClassName())) fields.add(node);
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) collectFields(child, fields);
+        }
+    }
+    interface Check { boolean ok() throws Exception; }
+    @Override public void onStart() {
+        Bundle result = new Bundle();
+        try {
+            check(controlPort > 0, "Missing test control port.");
+            JSONObject details;
+            try (Socket socket = new Socket("127.0.0.1", controlPort)) {
+                socket.setSoTimeout(10000);
+                details = new JSONObject(new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8)).readLine());
+            }
+            Intent intent = new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Activity activity = startActivitySync(intent);
+            openPairing(activity);
+            fillPairing("127.0.0.1", "28766", details.getString("fingerprint"), details.getString("code"));
+            waitFor(() -> {
+                Connection saved = new Connection(getTargetContext()); saved.load();
+                return !saved.token.isEmpty();
+            }, "Pairing dialog did not save the authenticated connection.");
+            Connection restored = new Connection(getTargetContext()); restored.load();
+            check(!restored.token.isEmpty(), "Android Keystore restore failed.");
+            openPairing(activity);
+            fillPairing("127.0.0.1", "28766", details.getString("fingerprint"), "incorrect");
+            waitFor(() -> "android.widget.TextView".equals(((android.widget.TextView)field(activity, "status")).getClass().getName()) &&
+                ((android.widget.TextView)field(activity, "status")).getText().toString().contains("403"),
+                "Failed replacement pairing did not report the error.");
+            Connection afterFailure = new Connection(getTargetContext()); afterFailure.load();
+            check(restored.token.equals(afterFailure.token), "Failed pairing replaced the existing credentials.");
+            check(restored.request(op("list")).getJSONArray("chats").length() > 0, "Chat list failed.");
+            JSONObject history = restored.request(op("history").put("id", "fixture"));
+            JSONObject message = history.getJSONArray("messages").getJSONObject(1);
+            check(message.getLong("text_size") > 48000, "Long fixture message missing.");
+            JSONObject page = restored.request(op("text_page").put("id", "fixture").put("index", 1)
+                .put("text_size", message.getLong("text_size")).put("reasoning_size", message.getLong("reasoning_size"))
+                .put("text_offset", 0).put("reasoning_offset", 0));
+            long first = page.getLong("text_offset");
+            JSONObject more = restored.request(op("text_page").put("id", "fixture").put("index", 1)
+                .put("text_size", message.getLong("text_size")).put("reasoning_size", message.getLong("reasoning_size"))
+                .put("text_offset", first).put("reasoning_offset", page.getLong("reasoning_offset"))
+                .put("revision", page.getString("revision")));
+            check(more.getLong("text_offset") > first, "Text pagination did not advance.");
+            byte[] wav = android.util.Base64.decode(audioFixture, android.util.Base64.DEFAULT);
+            check(wav.length > 8000 && wav[0] == 'R' && wav[1] == 'I', "Missing synthetic WAV fixture.");
+            JSONObject transcript = restored.request(op("transcribe").put("audio", audioFixture));
+            check("Fixture transcription".equals(transcript.optString("text")), "Audio bridge failed.");
+            waitFor(() -> !((String)field(activity, "selected")).isEmpty(), "Chat did not load in the Android UI.");
+            // Exercise AudioRecord with the emulator's silent virtual input. Host input stays disabled.
+            getUiAutomation().grantRuntimePermission(getTargetContext().getPackageName(), Manifest.permission.RECORD_AUDIO);
+            runOnMainSync(() -> {
+                try { ((Button)field(activity, "mic")).performClick(); }
+                catch (Exception e) { throw new RuntimeException(e); }
+            });
+            waitFor(() -> ((AtomicBoolean)field(activity, "recording")).get(), "Android microphone did not start.");
+            Thread.sleep(1500);
+            runOnMainSync(() -> {
+                try { ((Button)field(activity, "mic")).performClick(); }
+                catch (Exception e) { throw new RuntimeException(e); }
+            });
+            waitFor(() -> ((EditText)field(activity, "input")).getText().toString().contains("Fixture transcription"),
+                "Android microphone did not deliver audio to the transcription bridge.");
+            runOnMainSync(() -> {
+                try {
+                    ((EditText)field(activity, "input")).setText("Device proof message");
+                    ((Button)field(activity, "send")).performClick();
+                } catch (Exception e) { throw new RuntimeException(e); }
+            });
+            waitFor(() -> ((EditText)field(activity, "input")).length() == 0, "Android send did not finish.");
+            check(restored.request(op("history").put("id", "fixture")).getString("proof").equals("sent"), "Send did not reach the bridge.");
+            runOnMainSync(() -> {
+                try {
+                    java.lang.reflect.Method method = MainActivity.class.getDeclaredMethod("fullMessage", String.class, int.class, long.class, long.class);
+                    method.setAccessible(true); method.invoke(activity, "fixture", 1, message.getLong("text_size"), message.getLong("reasoning_size"));
+                } catch (Exception e) { throw new RuntimeException(e); }
+            });
+            waitFor(() -> {
+                AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+                if (root == null) return false;
+                for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("Next"))
+                    if (node.isEnabled() && node.isClickable()) return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                return false;
+            }, "Full message navigation did not work.");
+            runOnMainSync(activity::finish);
+            result.putString("proof", "PASS: Android pairing UI, Keystore, pinned TLS, chat UI, text pages, AudioRecord, synthetic audio bridge");
+            finish(Activity.RESULT_OK, result);
+        } catch (Throwable e) {
+            result.putString("proof", "FAIL: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            finish(Activity.RESULT_CANCELED, result);
+        }
+    }
+}

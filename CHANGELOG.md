@@ -1,12 +1,130 @@
 # Maya Win-Manager changelog
 
-## Beta staging — 0.1.0
+## 0.1.0 - Beta candidate
 
-- Unreleased staging branch. No Beta package is published yet. Promote the approved 0.1.10 candidate when ready.
+- Group Web, GitHub and Hugging Face controls in Plugins/Skills, with recognizable icons and status borders.
+- Discover independently maintained plugins and skills from the local catalog.
+- Switch installed models through the confirmed Maya restart workflow.
+- Add experimental CPU-only Instant Companion, thinking settings and handoff to the main model. Mark Companion and Android experimental.
+- Keep Switch visible during background refreshes.
 
-## Beta staging — 0.1.0
 
-- Unreleased staging branch. No Beta package is published yet. Promote the approved 0.1.10 candidate when ready.
+## 0.0.10 Rev 16 - Model action visibility
+
+- Keep the Switch action visible on eligible model cards during background refreshes. The action still respects the existing busy and restart guards.
+
+## 0.0.10 Rev 15 - Grouped catalog and Instant companion
+
+- Group web, GitHub and Hugging Face tools into independently controlled cards. Show green enabled and yellow disabled borders with native icons.
+- Discover descriptions, skills and optional approved HTTP MCP connectors from the separate MayaPluginCatalog repository.
+- Add Switch to installed model cards using the existing confirmation and restart workflow.
+- Add optional CPU-only Instant companion setup using Qwen3 4B, companion thinking settings and a handoff to the main model. The setup verifies pinned downloads.
+- Mark Companion and Android as experimental. Preserve the existing Maya runtime while validating the Manager.
+
+## 0.0.10 Rev 14 - Companion conversation and rendering
+
+- Add optional local Kokoro neural speech with distinct voices, sentence-streamed playback, a Windows voice fallback and a hash-verified installer.
+- Add opt-in, turn-based voice conversation with silence detection, local Whisper transcription and automatic listening after playback. New companion chats use low reasoning effort and conversational prompts.
+- Keep the desktop character anchored while its joints move. Show controls on hover and animate the activity badge.
+- Give the companion a dedicated chat with styled speaker headings and preserve its scroll position while reading. Fix hidden transcript redraws that could paint over other pages.
+- Document Windows GPU memory accounting and the available ChatGPT crash evidence. Live microphone, perceived voice quality and full visual acceptance still require a human listening check.
+
+## 0.0.10 Rev 13 - Companion chat and voice feedback
+
+- Keep the mini chat inside the companion's monitor when opening or reopening it.
+- Show a live microphone level meter in mini chat and report the observed Agent stage in the companion window.
+
+## 0.0.10 Rev 12 - Desktop companions and secure mobile pairing
+
+- Add a visual picker for ten desktop companions, with transparent portraits, gentle movement, a working indicator and a tray wake menu. Speech uses installed Windows voices.
+- Add opt-in idle companion tasks and show observed Agent stages and elapsed time in Chat. Keep Whisper configuration in Chat defaults.
+- Add Android QR pairing with strict endpoint validation and pinned TLS, Mobile navigation and release links. The iOS page is a placeholder.
+- Verify the native regressions, the native-to-Android QR round trip, the Android debug build and the signed Windows candidate. Maya v1.2.32 was checked with two answer lanes.
+
+## 0.0.10 Rev 11 - Companion personas and mobile navigation
+
+- Add ten selectable desktop personas with transparent portraits, movement, activity indicators, speech and a tray menu. The mini chat retains its draft when hidden.
+- Add opt-in scheduled companion prompts while the Manager is open and the PC is idle. Tasks use normal Agent permissions.
+- Add a Mobile page with Android pairing by short-lived QR code, channel links and an iOS placeholder. Android still authenticates the pinned TLS connection.
+- Move local Whisper configuration to Chat defaults. Show live Agent activity while requests run.
+
+## 0.0.10 Rev 10 - Android pairing and packaging
+
+- Keep the previous pairing until a replacement is authenticated and saved. Keep errors visible through status refreshes and resume dictation after permission is granted.
+- Show GPU and system memory readings from the actual Maya telemetry fields on Android. Avoid attributing aggregate readings to individual GPUs when several are present.
+- Add the Maya launcher icon and a signature-verifying Android build script. Release builds require an explicit signing keystore.
+- Exercise the production pairing UI, failed re-pairing, Keystore, chat, paging, virtual AudioRecord and a synthetic audio bridge in an isolated emulator. Physical phone microphone testing remains pending.
+
+## 0.0.10 Rev 9 - Local microphone check
+
+- Add a bounded native recorder probe. Windows microphone capture produced live level events and reached the configured Whisper process. The probe retains no audio or transcript.
+
+## 0.0.10 Rev 9 - Physical pairing verification
+
+- Add a headless, test-only Android instrumentation check for Keystore persistence, pinned TLS, authentication, chat paging, sending and the audio bridge.
+- Verify it on the A51 against the Windows bridge and a test chat fixture. The production app's visual setup and live microphone remain unverified.
+
+## 0.0.10 Rev 8 - Immediate companion switches
+
+- Apply and save both directions of the companion switches immediately. Re-enabling the companion now restores its floating window without requiring Save.
+- Verify a live Agent chat with web search, page fetch and weather tools. The Android 0.0.10 APK was installed on the A51; physical pairing and microphone testing remain pending.
+- Verify the native transcription pipe with official Whisper.cpp b5907 and its base model using a public speech recording. The local runtime stays outside Git.
+
+## 0.0.10 Rev 7 - Navigation and companion reliability
+
+- Separate sidebar control IDs from Start and Stop. Verify the originating control before navigating.
+- Expand the floating companion into a chat with a draft, send, microphone, full-chat and close controls. Closing it saves the draft and turns off floating mode.
+- Record Maya API and engine process exits and reachability changes in a local diagnostics log accessible from Monitor.
+- Update Maya through Win-Manager while preserving the three local engine UI changes. Maya v1.2.30 is running after the update.
+
+## 0.0.10 Rev 6 - Android chat and tool controls
+
+- Add individual switches for all 31 public GitHub and Hugging Face tools. Disabled tools are not offered to Maya Agent.
+- Page long messages and thoughts over the paired connection without truncating them. Detect changes while loading additional pages.
+- Add an isolated Android device test for Keystore persistence, pinned TLS, chat input, message paging and the voice bridge. Verify the test bridge's process ownership and TLS package hash.
+- Verify public catalog tools, web search, page fetch, weather and image search against live services. Keep the Maya Engine and active workflows untouched during these tests.
+
+## 0.0.10 Rev 5 - Streamed tool round trip
+
+- Add an isolated HTTP/SSE regression that reconstructs a streamed workspace tool call, executes it against a fixture, and verifies the result reaches the next model request.
+- Check forced tool selection, matching call IDs, final streaming and path traversal rejection without contacting Maya Engine.
+- Share Android TLS pinning with a Java integration test against the actual isolated bridge, including incorrect pins and unauthenticated requests.
+- Add a Maya Vision catalog switch for Agent attachments without changing engine capabilities or Maya-only chat.
+
+## 0.0.10 Rev 4 - Mobile interruption and follow-up
+
+- Add Interrupt & send on Android. Stop the observed reply, wait for that turn to finish and send the follow-up with its attachment.
+- Reject stale turn IDs and protect desktop drafts. Keep the mobile draft if the operation cannot complete.
+
+## 0.0.10 Rev 3 - Companion and mobile skills
+
+- Add an optional floating companion with live status, drag positioning, click to open Chat and right-click to hide.
+- Preserve companion, voice and mobile preferences when saving Chat defaults.
+- Show the plugin and skill catalog on paired Android devices. Allow existing skills to be toggled while the Manager is idle.
+
+## 0.0.10 Rev 2 — Paired tool reviews
+
+- Add an optional mobile review of pending tool requests. The paired device shows the complete arguments and can allow once or deny. Enable this separately in Companion settings.
+
+## 0.0.10 Rev 1 — Isolated agent validation
+
+- Add a repeatable Windows UI Automation test on a private desktop, keeping the user's desktop untouched. The test owns and bounds its child processes.
+- Verify private browser navigation, screenshots, clicks and typing against public pages.
+
+## 0.0.10 Rev 0 — Dev
+
+- Add a Settings catalog for built-in plugins, configured MCP connectors and 36 new portable skills. Enable capabilities individually and inspect their permissions and instructions.
+- Add 31 read-only GitHub and Hugging Face catalog tools, with fixed HTTPS hosts, validated arguments and bounded results.
+- Add opt-in, individually approved search and reading of exported EML mail in the selected workspace.
+- Add an optional named chat companion with response styles and explicit quick actions.
+- Add local Whisper dictation with a live microphone level display. Configure a separate whisper-cli executable and model in Companion settings.
+- Add an opt-in encrypted Android pairing bridge and native Android client. Pair with the displayed certificate fingerprint and one-time code to browse history and thoughts, change chat reasoning, inspect models, monitor and usage, send messages, interrupt a reply, share images and dictate using the PC's Whisper installation.
+- Bundle the pinned Bouncy Castle TLS library in the signed mobile bridge and include its license.
+- Add isolated native, voice pipe and TLS pairing tests. Physical microphone, Android device and live-model validation remain separate checks.
+
+## 0.0.9 Rev 1 — Dev
+
+- Include starter Agent skills in future portable ZIPs and verify their presence in CI. The published 0.0.9 and 1.0.9 ZIPs omit them. The installers include them.
 
 ## 0.0.9 Rev 0 — Dev
 

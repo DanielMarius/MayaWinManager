@@ -12,8 +12,8 @@ Assert-MayaWinManagerReleaseLane -Version $version -Channel $channel -RefName $e
     -RefType $env:GITHUB_REF_TYPE -RepoRoot $repoRoot
 
 $rootFiles = @(
-    'MayaNative.exe', 'MayaManagerWorker.exe', 'VERSION', 'CHANNEL', 'REVISION', 'LICENSE',
-    'README.md', 'CHANGELOG.md', 'REQUIREMENTS.md'
+    'MayaNative.exe', 'MayaManagerWorker.exe', 'MayaMobileBridge.exe', 'VERSION', 'CHANNEL', 'REVISION', 'LICENSE',
+    'README.md', 'CHANGELOG.md', 'REQUIREMENTS.md', 'tools/install-instant-companion.ps1', 'tools/test-instant-companion.ps1'
 )
 $packageEntries = [System.Collections.Generic.List[object]]::new()
 foreach ($relative in $rootFiles) {
@@ -22,7 +22,7 @@ foreach ($relative in $rootFiles) {
     $packageEntries.Add([pscustomobject]@{ Source = $path; Name = $relative.Replace('\', '/') })
 }
 
-foreach ($name in @('MayaNative.exe', 'MayaManagerWorker.exe')) {
+foreach ($name in @('MayaNative.exe', 'MayaManagerWorker.exe', 'MayaMobileBridge.exe')) {
     $path = Join-Path $repoRoot $name
     $signature = Get-AuthenticodeSignature -LiteralPath $path
     if ($signature.Status -ne 'Valid') { throw "$name does not have a valid Authenticode signature: $($signature.Status)" }
@@ -52,6 +52,7 @@ foreach ($relative in $trackedSource) {
     $packageEntries.Add([pscustomobject]@{ Source = $path; Name = $relative.Replace('\', '/') })
 }
 
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $archiveName = "MayaWinManager-$version-win-x64.zip"
@@ -74,7 +75,7 @@ $verify = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
 try {
     $names = @($verify.Entries | ForEach-Object { $_.FullName })
     if ($names.Count -ne $packageEntries.Count) { throw 'Release archive entry count does not match the package manifest.' }
-    foreach ($required in @('MayaNative.exe', 'MayaManagerWorker.exe', 'VERSION', 'CHANNEL', 'LICENSE', 'README.md', 'CHANGELOG.md', 'REQUIREMENTS.md', 'src/third_party/nlohmann/json.hpp', 'src/third_party/webview2/LICENSE.txt', 'src/third_party/webview2/NOTICE.txt', 'src/native/webview2_sdk.ps1', 'src/native/maya_agent_webview.h', 'src/native/maya_agent.h', 'src/native/maya_agent_web.h', 'src/native/maya_agent_mcp.h', 'src/native/agent_skills.h', 'skills/README.md', 'skills/web-research/SKILL.md', 'skills/browser-mcp/SKILL.md', 'skills/maya-vision/SKILL.md', 'skills/broker-media/SKILL.md', 'Broker/src/main.cpp', 'Broker/build.ps1', 'Broker/build-media.ps1')) {
+    foreach ($required in @('MayaNative.exe', 'MayaManagerWorker.exe', 'MayaMobileBridge.exe', 'VERSION', 'CHANNEL', 'LICENSE', 'README.md', 'CHANGELOG.md', 'REQUIREMENTS.md', 'src/mobile/MayaMobileBridge.cs', 'src/android/settings.gradle', 'src/native/maya_mobile.h', 'src/third_party/nlohmann/json.hpp', 'src/third_party/webview2/LICENSE.txt', 'src/third_party/webview2/NOTICE.txt', 'src/native/webview2_sdk.ps1', 'src/native/maya_agent_webview.h', 'src/native/maya_agent.h', 'src/native/maya_agent_web.h', 'src/native/maya_agent_mcp.h', 'src/native/agent_skills.h', 'skills/README.md', 'skills/web-research/SKILL.md', 'skills/browser-mcp/SKILL.md', 'skills/maya-vision/SKILL.md', 'skills/broker-media/SKILL.md', 'Broker/src/main.cpp', 'Broker/build.ps1', 'Broker/build-media.ps1')) {
         if ($names -notcontains $required) { throw "Release archive is missing required content: $required" }
     }
     if ($names | Where-Object { $_ -match '^Broker/(runtime|assets|bin|models|gallery|slots|logs)/|(^|/)(HF\.txt|config\.local\.json|mcp-config[^/]*\.json)$' }) {
