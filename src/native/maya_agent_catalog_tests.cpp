@@ -326,7 +326,7 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
     MayaAgentAppendBuiltInToolCompletedPolicy(completedToolPolicy, "weather_forecast");
     const auto completedPolicyText = completedToolPolicy.front()["content"].get<std::string>();
     MayaAgentAppendBuiltInToolCompletedPolicy(completedToolPolicy, "weather_forecast");
-    assert(completedPolicyText.find("Do not call weather_forecast again") != std::string::npos &&
+    assert(completedPolicyText.find("Call weather_forecast for other requested places") != std::string::npos &&
            completedToolPolicy.front()["content"] == completedPolicyText);
     MayaAgentAppendBuiltInToolCompletedPolicy(completedToolPolicy, "workspace_read");
     assert(completedToolPolicy.front()["content"].get<std::string>().find("cite relative file paths") != std::string::npos);

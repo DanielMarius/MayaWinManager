@@ -324,6 +324,41 @@ int main(int argc, char **argv)
     const Json forecastMessages = Json::array({Json{{"role", "user"},
         {"content", "Tell me the forecast for today and tomorrow in Oradea, Romania."}}});
     assert(MayaAgentShouldForceWeatherForecast(forecastMessages));
+    const Json OradeaForecast = Json::array({Json{{"role", "user"},
+        {"content", "tell me the forecast in Oradea for the next 3 days"}}});
+    const auto OradeaArgs = MayaAgentRequiredBuiltInToolArguments(OradeaForecast, "weather_forecast");
+    assert(OradeaArgs["location"] == "oradea" && OradeaArgs["days"] == 3);
+    assert(MayaAgentCanRenderWeatherDirect(OradeaForecast));
+    assert(MayaAgentWeatherRequestKey(Json{{"location", " Oradea "}, {"days", 3}}) ==
+           MayaAgentWeatherRequestKey(Json{{"location", "oradea"}, {"days", 3}}));
+    assert(MayaAgentWeatherRequestKey(Json{{"location", "Oradea"}}) !=
+           MayaAgentWeatherRequestKey(Json{{"location", "Cluj"}, {"days", 2}}));
+    assert(MayaAgentWeatherRequestKey(Json{{"location", "Oradea"}}) !=
+           MayaAgentWeatherRequestKey(Json{{"location", "Oradea"}, {"days", 3}}));
+    Json weatherPolicy = Json::array();
+    MayaAgentAppendBuiltInToolCompletedPolicy(weatherPolicy, "weather_forecast");
+    assert(weatherPolicy[0]["content"].get<std::string>().find("other requested places") != std::string::npos);
+    assert(!MayaAgentCanRenderWeatherDirect(Json::array({Json{{"role", "user"},
+        {"content", "Tell me the forecast in Oradea for the next 3 days and compare it with last week"}}})));
+    const auto directWeather = MayaAgentWeatherAnswerFromToolResult(
+        "Forecast for Oradea, Romania (Europe/Bucharest local dates):\n"
+        "2026-12-21: Overcast; high 14.4 C, low 8.5 C\n"
+        "Forecast estimates, not observations. Data from Open-Meteo: https://open-meteo.com/");
+    assert(directWeather.find("2026-12-21") != std::string::npos &&
+           directWeather.find("high 14.4 C, low 8.5 C") != std::string::npos &&
+           directWeather.find("https://open-meteo.com/") != std::string::npos);
+    assert(MayaAgentWeatherAnswerFromToolResult("Weather lookup failed.").empty());
+    assert(MayaAgentWeatherLocationFromPrompt("tell me the forecast for today and tomorrow in oradea, romania") == "oradea, romania");
+    assert(MayaAgentWeatherLocationFromPrompt("weather in the hague today") == "the hague");
+    assert(!MayaAgentWebToolArgumentsValid("weather_forecast", Json{{"location", "the"}, {"days", 3}}));
+    assert(!MayaAgentWebToolArgumentsValid("weather_forecast", Json{{"location", "today"}, {"days", 3}}));
+    assert(!MayaAgentWebToolArgumentsValid("weather_forecast", Json{{"location", "each city"}, {"days", 3}}));
+    assert(!MayaAgentWebToolArgumentsValid("weather_forecast", Json{{"location", "both cities"}, {"days", 3}}));
+    const Json OradeaPlace{{"name", "Oradea"}, {"country", "Romania"}, {"country_code", "RO"}};
+    assert(MayaAgentWeatherPlaceMatches("oradea, Romania", OradeaPlace));
+    assert(MayaAgentWeatherPlaceMatches("Oradea, RO", OradeaPlace));
+    assert(!MayaAgentWeatherPlaceMatches("Oradea, Hungary", OradeaPlace));
+    assert(!MayaAgentWeatherPlaceMatches("the", Json{{"name", "The Bronx"}}));
     assert(!MayaAgentShouldForceWeatherForecast(Json::array({Json{{"role", "user"},
         {"content", "Search online for the Maya release."}}})));
     const Json currentNewsMessages = Json::array({Json{{"role", "user"},

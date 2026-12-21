@@ -9322,6 +9322,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                 const bool exactOneSearch = MayaAgentPromptRequestsExactlyOneSearch(body["messages"]);
                 std::size_t webSearchQueries = 0, webPageReads = 0;
                 std::set<std::string> readPageUrls;
+                std::set<std::string> completedWeatherRequests;
                 std::unique_ptr<maya_agent_browser::Session> browserSession;
                 std::unique_ptr<maya_agent_desktop::Session> desktopSession;
                 if (agentToolsEnabled)
@@ -9546,6 +9547,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (webTool && !maya_agent_public_catalog::IsTool(call.name) && !maya_agent_browser::IsTool(call.name) && !MayaAgentWebToolArgumentsValid(call.name, arguments, &validationFailure))
                             result = "Tool arguments rejected: " + validationFailure;
+                        else if (call.name == "weather_forecast" && completedWeatherRequests.count(MayaAgentWeatherRequestKey(arguments)))
+                            result = "This forecast was already retrieved. Use the existing result or request a different place or duration.";
                         else if (desktopTool && !maya_agent_desktop::ArgumentsValid(call.name, arguments, &validationFailure))
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (workspaceTool && maya_agent_mail_archive::IsTool(call.name) &&
@@ -9675,6 +9678,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                             : promptEndpoint;
                                         result = MayaAgentExecuteWebTool(call.name, arguments, g_agentToolHandle, g_cancelled,
                                             searxngEndpoint, !promptEndpoint.empty(), &g_agentWebBatchHandles);
+                                        if (call.name == "weather_forecast")
+                                            completedWeatherRequests.insert(MayaAgentWeatherRequestKey(arguments));
                                         succeeded = true;
                                     }
                                     else if (desktopTool)
@@ -9782,6 +9787,26 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                      {"round", static_cast<int>(round)}, {"chars", result.size()}, {"ms", elapsed}}});
                         }
                     }
+                    // A plain forecast already contains the complete answer. Avoid a
+                    // second expensive prefill while retaining the tool record in chat.
+                    if (round == 0 && requiredToolPreDispatched && roundTools.size() == 1 &&
+                        MayaAgentCanRenderWeatherDirect(body["messages"]))
+                    {
+                        const auto &tool = roundTools.front();
+                        if (tool.value("ok", false) && tool.value("name", std::string()) == "weather_forecast")
+                        {
+                            const auto answer = MayaAgentWeatherAnswerFromToolResult(tool.value("result", std::string()));
+                            if (!answer.empty())
+                            {
+                                {
+                                    std::lock_guard<std::mutex> lock(g_streamMutex);
+                                    g_streamParts.push_back({StreamPart::TEXT, W(answer), {}});
+                                }
+                                PostDone(J_CHAT, {{"ok", true}});
+                                return;
+                            }
+                        }
+                    }
                     for (auto &message : AssistantApiMessages(turnText, roundTools, false, false, turnReasoning, false))
                         body["messages"].push_back(std::move(message));
                     MayaAgentReleaseForcedToolChoice(body);
@@ -9831,7 +9856,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                             if (name != "weather_forecast" && name != "image_search" && name != "web_fetch" &&
                                 name != "browser_open" && !workspaceTool) continue;
                             MayaAgentAppendBuiltInToolCompletedPolicy(body["messages"], name);
-                            if (name == "weather_forecast" || name == "image_search") enabledAgentTools.erase(name);
+                            if (name == "image_search") enabledAgentTools.erase(name);
                         }
                         visibleAgentTools = MayaAgentAvailableVisibleToolNames(exposedAgentTools, enabledAgentTools);
                         body["tools"] = MayaAgentFilterToolSchemas(agentToolCatalog.ApiSchemas(), visibleAgentTools);

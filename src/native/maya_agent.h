@@ -534,58 +534,105 @@ inline std::string MayaAgentSearchQueryFromMessages(const Json &messages)
     return {};
 }
 
+inline bool MayaAgentWeatherLocationUsable(std::string location)
+{
+    location = MayaAgentTrimToolArgumentText(std::move(location));
+    if (location.size() < 2 || location.size() > 128 || location.find('\0') != std::string::npos) return false;
+    std::transform(location.begin(), location.end(), location.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    for (const char *word : {"the", "in", "at", "for", "today", "tomorrow", "tonight", "next", "here", "there",
+                             "weather", "forecast", "my location", "this week", "each city", "both cities", "the city", "the cities", "each location", "both locations", "the location"})
+        if (location == word) return false;
+    for (const char *prefix : {"the next ", "next ", "today ", "tomorrow ", "tonight "})
+        if (location.rfind(prefix, 0) == 0) return false;
+    return !std::isdigit(static_cast<unsigned char>(location.front()));
+}
+
+inline std::string MayaAgentWeatherRequestKey(const Json &arguments)
+{
+    auto location = MayaAgentTrimToolArgumentText(arguments.value("location", std::string()));
+    std::transform(location.begin(), location.end(), location.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    return location + "|" + std::to_string(arguments.value("days", 2));
+}
+
 inline std::string MayaAgentWeatherLocationFromPrompt(const std::string &prompt)
 {
     static constexpr const char *places[] = {" in ", " at ", " around ", " near ", " for "};
-    std::size_t start = std::string::npos;
-    std::size_t after = 0;
-    for (const char *place : places)
-    {
-        const auto at = prompt.rfind(place);
-        if (at != std::string::npos && (start == std::string::npos || at > start))
-        {
-            start = at;
-            after = at + std::char_traits<char>::length(place);
-        }
-    }
-    std::string location;
-    if (start != std::string::npos)
-        location = prompt.substr(after);
-    else
-    {
-        static constexpr const char *weatherWords[] = {"weather ", "forecast ", "vremea ", "meteo ", "prognoz"};
-        for (const char *word : weatherWords)
-        {
-            const auto at = prompt.rfind(word);
-            if (at != std::string::npos)
-            {
-                location = prompt.substr(at + std::char_traits<char>::length(word));
-                break;
-            }
-        }
-    }
-    if (location.empty()) return {};
-
     static constexpr const char *timeWords[] = {
+        " for the next ", " for next ", " for today", " for tomorrow", " for the week", " for a week",
         " and tomorrow", " and today", " and tonight", " and maine", " and azi",
         " tomorrow", " today", " tonight", " maine", " azi", " diseara", " this week",
         " next week", " next ", " from ", " starting ", " during ", " on "
     };
-    std::size_t end = location.size();
-    for (const char *word : timeWords)
-    {
-        const auto at = location.find(word);
-        if (at != std::string::npos) end = std::min(end, at);
-    }
-    location = MayaAgentTrimToolArgumentText(location.substr(0, end));
-    for (const char *prefix : {"the ", "in ", "at ", "for "})
-        if (location.rfind(prefix, 0) == 0)
+    const auto candidate = [&](std::size_t after) {
+        auto location = prompt.substr(after);
+        std::size_t end = location.size();
+        for (const char *word : timeWords)
         {
-            location.erase(0, std::char_traits<char>::length(prefix));
-            break;
+            const auto at = location.find(word);
+            if (at != std::string::npos) end = std::min(end, at);
         }
-    if (location.size() > 128) location.resize(128);
-    return MayaAgentTrimToolArgumentText(std::move(location));
+        // A trailing duration such as "for 3 days" belongs to the request, not the place.
+        for (auto at = location.find(" for "); at != std::string::npos; at = location.find(" for ", at + 5))
+            if (at + 5 < location.size() && std::isdigit(static_cast<unsigned char>(location[at + 5])))
+                end = std::min(end, at);
+        location = MayaAgentTrimToolArgumentText(location.substr(0, end));
+        return MayaAgentWeatherLocationUsable(location) ? location : std::string();
+    };
+    std::vector<std::pair<std::size_t, std::size_t>> positions;
+    for (const char *place : places)
+    {
+        const auto at = prompt.rfind(place);
+        if (at != std::string::npos) positions.emplace_back(at, at + std::char_traits<char>::length(place));
+    }
+    std::sort(positions.rbegin(), positions.rend());
+    for (const auto &position : positions)
+    {
+        auto location = candidate(position.second);
+        if (!location.empty()) return location;
+    }
+    for (const char *word : {"weather ", "forecast ", "vremea ", "meteo ", "prognoz"})
+    {
+        const auto at = prompt.rfind(word);
+        if (at != std::string::npos) return candidate(at + std::char_traits<char>::length(word));
+    }
+    return {};
+}
+
+// Simple forecasts can be shown directly from the tool's verified data. Requests
+// with additional instructions still go through the model for synthesis.
+inline bool MayaAgentCanRenderWeatherDirect(const Json &messages)
+{
+    auto prompt = MayaAgentTrimToolArgumentText(MayaAgentLastUserPrompt(messages));
+    static constexpr const char *prefixes[] = {
+        "tell me the forecast in ", "tell me the weather in ", "what is the weather in ",
+        "what's the weather in ", "weather in ", "forecast in ", "forecast for ", "weather for "
+    };
+    const char *prefix = nullptr;
+    for (const char *candidate : prefixes)
+        if (prompt.rfind(candidate, 0) == 0) { prefix = candidate; break; }
+    if (!prefix) return false;
+    auto place = prompt.substr(std::char_traits<char>::length(prefix));
+    bool hasPeriod = false;
+    for (const char *suffix : {" for today and tomorrow", " today and tomorrow"})
+        if (const auto length = std::char_traits<char>::length(suffix);
+            place.size() >= length && place.compare(place.size() - length, length, suffix) == 0)
+        { place.resize(place.size() - length); hasPeriod = true; break; }
+    for (int days = 2; days <= 7; ++days)
+    {
+        const auto suffix = " for the next " + std::to_string(days) + " days";
+        if (place.size() >= suffix.size() && place.compare(place.size() - suffix.size(), suffix.size(), suffix) == 0)
+        { place.resize(place.size() - suffix.size()); hasPeriod = true; break; }
+    }
+    if (!hasPeriod) return false;
+    place = MayaAgentTrimToolArgumentText(std::move(place));
+    if (!MayaAgentWeatherLocationUsable(place)) return false;
+    for (const char *extra : {" and ", " or ", " with ", " then ", " also ", ";", "\n", "\r"})
+        if (place.find(extra) != std::string::npos) return false;
+    return place == MayaAgentWeatherLocationFromPrompt(prompt);
 }
 
 // Recognize an explicit list of parallel search subjects without splitting ordinary questions.
@@ -1036,7 +1083,7 @@ inline void MayaAgentAppendBuiltInToolCompletedPolicy(Json &messages, const std:
     if (toolName == "weather_forecast")
     {
         marker = "Maya Agent forecast completed; use the returned forecast.";
-        policy = marker + " Do not call weather_forecast again this turn. Answer from its dates, units, and returned values; cite Open-Meteo and describe them as estimates.";
+        policy = marker + " Answer from its dates, units, and returned values; cite Open-Meteo and describe them as estimates. Call weather_forecast for other requested places or dates, and avoid repeating the same lookup.";
     }
     else if (toolName == "image_search")
     {

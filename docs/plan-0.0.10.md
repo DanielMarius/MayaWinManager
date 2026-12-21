@@ -116,3 +116,9 @@ The separate `deviceProof` package passed headless on the A51 against the Window
 ## Revision 9 local microphone verification
 
 The native recorder opened the Windows default microphone for two seconds and emitted 39 level events. The configured Whisper process returned text successfully. The probe reports only counts and errors and retains no recording or transcript. A spoken accuracy check and the Android microphone UI still require a user-operated test. No Maya Engine or Manager lifecycle action was taken.
+
+## Revisions 22–25: Qwen and weather verification
+
+- Validate weather locations and prevent the geocoder from selecting unrelated places.
+- Show simple verified forecasts directly with attribution. Keep weather available for other locations and prevent duplicate successful lookups.
+- Verify native fixtures, live web search and fetch, and a live Manager forecast. Measure Qwen cold and reused prefill with the selected Q8 model. Preserve model precision and document drafting limits.

@@ -4,6 +4,7 @@
 #include <ws2tcpip.h>
 #include <shlwapi.h>
 #include "http.h"
+#include "maya_agent.h"
 #include "secure_text.h"
 #include "maya_agent_search.h"
 #include "maya_agent_mcp_stdio.h"
@@ -1948,16 +1949,60 @@ inline std::string MayaAgentFormatWeatherForecast(const Json &place, const Json 
     return MayaAgentBoundWebResult(out.str());
 }
 
+inline std::string MayaAgentWeatherAnswerFromToolResult(const std::string &result)
+{
+    std::istringstream input(result);
+    std::string line, answer;
+    if (!std::getline(input, line) || line.rfind("Forecast for ", 0) != 0 || line.empty() || line.back() != ':') return {};
+    line.pop_back();
+    answer = "**" + line + "**\n\n";
+    std::size_t days = 0;
+    while (std::getline(input, line))
+    {
+        if (line.size() > 12 && line[4] == '-' && line[7] == '-' && line[10] == ':')
+        {
+            answer += "- **" + line.substr(0, 10) + "** — " + line.substr(12) + "\n";
+            ++days;
+        }
+        else if (!line.empty()) answer += "\n" + line;
+    }
+    return days ? answer : std::string();
+}
+
+inline bool MayaAgentWeatherPlaceMatches(const std::string &location, const Json &place)
+{
+    const auto normalize = [](std::string value) {
+        value = MayaAgentTrimToolArgumentText(std::move(value));
+        std::transform(value.begin(), value.end(), value.begin(), MayaAgentAsciiLower);
+        return value;
+    };
+    const auto comma = location.find(',');
+    const auto city = normalize(location.substr(0, comma));
+    if (city.empty() || city != normalize(MayaAgentWebString(place, "name"))) return false;
+    if (comma == std::string::npos) return true;
+    const auto country = normalize(location.substr(comma + 1));
+    return !country.empty() && (country == normalize(MayaAgentWebString(place, "country")) ||
+                                country == normalize(MayaAgentWebString(place, "country_code")));
+}
+
 inline std::string MayaAgentOpenMeteoForecast(const std::string &location, int days,
                                               std::atomic<HINTERNET> &active, const std::atomic_bool &cancelled)
 {
+    if (!MayaAgentWeatherLocationUsable(location))
+        throw std::runtime_error("Weather needs a city or place name, optionally followed by its country.");
+    const auto city = MayaAgentTrimToolArgumentText(location.substr(0, location.find(',')));
     const auto geocoded = MayaAgentOpenMeteoGet(L"geocoding-api.open-meteo.com",
-        "/v1/search?name=" + maya_agent_search::EncodeQuery(location) + "&count=1&language=en&format=json",
+        "/v1/search?name=" + maya_agent_search::EncodeQuery(city) + "&count=5&language=en&format=json",
         active, cancelled);
     const auto results = geocoded.find("results");
     if (results == geocoded.end() || !results->is_array() || results->empty())
         throw std::runtime_error("Open-Meteo could not find that place. Try a city and country, such as Oradea, Romania.");
-    const auto &place = results->front();
+    const auto match = std::find_if(results->begin(), results->end(), [&](const Json &place) {
+        return place.is_object() && MayaAgentWeatherPlaceMatches(location, place);
+    });
+    if (match == results->end())
+        throw std::runtime_error("Open-Meteo did not return an exact place match. Specify the city and country.");
+    const auto &place = *match;
     if (!place.is_object() || !place.contains("latitude") || !place["latitude"].is_number() ||
         !place.contains("longitude") || !place["longitude"].is_number())
         throw std::runtime_error("Open-Meteo returned an invalid location match.");
@@ -2091,8 +2136,8 @@ inline bool MayaAgentWebToolArgumentsValid(const std::string &name, const Json &
             (arguments.size() == 2 && !arguments.contains("days")))
             return fail("weather_forecast requires a location and accepts only optional days.");
         const auto &location = arguments["location"].get_ref<const std::string &>();
-        if (location.size() < 2 || location.size() > 128 || location.find('\0') != std::string::npos)
-            return fail("weather_forecast location must be 2–128 characters.");
+        if (!MayaAgentWeatherLocationUsable(location))
+            return fail("weather_forecast requires a place name, optionally followed by its country.");
         if (arguments.contains("days"))
         {
             const auto &value = arguments["days"];

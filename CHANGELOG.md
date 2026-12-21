@@ -1,5 +1,21 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 25 - Weather placeholder validation
+
+- Reject generic weather locations such as "each city" before requesting geocoding.
+
+## 0.0.10 Rev 24 - Multiple weather lookups
+
+- Keep weather available for additional cities and durations in the same turn. Reject repeated identical successful lookups and use their existing results.
+
+## 0.0.10 Rev 23 - Fast forecast answers
+
+- Render straightforward, verified Open-Meteo forecasts directly to avoid an extra model pass. Preserve the tool record and source attribution. More complex requests still use model synthesis.
+
+## 0.0.10 Rev 22 - Weather location validation
+
+- Parse the requested city independently of the forecast duration. Reject incomplete locations and require an exact Open-Meteo place match, including the country when supplied.
+
 ## 0.0.10 Rev 21 - Individual plugin tools
 
 - Add individual Web, GitHub and Hugging Face tool switches inside their plugin cards.
