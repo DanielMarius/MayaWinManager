@@ -29,7 +29,10 @@ int main(int argc, char **argv)
     Write(root / "image.png", std::string("\x89PNG\0binary", 11));
 
     const auto schemas = maya_agent_workspace::ToolSchemas();
-    assert(schemas.is_array() && schemas.size() == 6);
+    assert(schemas.is_array() && schemas.size() == 10);
+    assert(maya_agent_workspace::ExecuteTool("workspace_info", Json::object(), root.string())
+               .find("Selected workspace:") != std::string::npos);
+    assert(!maya_agent_workspace::ToolArgumentsValid("workspace_info", Json{{"path", "other"}}));
     const auto listing = maya_agent_workspace::ExecuteTool("workspace_list", Json::object(), root.string());
     assert(listing.find("README.md") != std::string::npos);
     assert(listing.find("src/") != std::string::npos);
@@ -72,6 +75,15 @@ int main(int argc, char **argv)
     assert(edited.find("Verified backup:") != std::string::npos);
     assert(maya_agent_workspace::ExecuteTool("workspace_read", Json{{"path", "src/new.cpp"}}, root.string())
            .find("value = 2") != std::string::npos);
+    Write(root / "app.log", "first\napi_key=NeverSendThisValue\nlast\n");
+    const auto tail = maya_agent_workspace::ExecuteTool("workspace_tail", Json{{"path", "app.log"}, {"lines", 2}}, root.string());
+    assert(tail.find("last") != std::string::npos && tail.find("NeverSendThisValue") == std::string::npos);
+    assert(!maya_agent_workspace::ToolArgumentsValid("workspace_tail", Json{{"path", "../app.log"}}));
+    assert(!maya_agent_workspace::ToolArgumentsValid("workspace_git", Json{{"action", "push"}, {"remote", "--all"}}));
+    assert(maya_agent_workspace::ToolArgumentsValid("workspace_shell", Json{{"command", "Write-Output fixture"}}));
+    assert(!maya_agent_workspace::ToolArgumentsValid("workspace_shell", Json{{"command", "test"}, {"cwd", "../outside"}}));
+    assert(maya_agent_workspace::ExecuteTool("workspace_shell", Json{{"command", "Write-Output fixture-shell"}}, root.string())
+        .find("fixture-shell") != std::string::npos);
     // Fast commands can exit between the first pipe check and the process wait.
     for (int attempt = 0; attempt < 3; ++attempt)
     {

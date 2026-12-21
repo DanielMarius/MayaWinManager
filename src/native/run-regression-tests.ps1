@@ -137,6 +137,12 @@ if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\agent_workspace_tests.exe" "$workspaceFixtureRoot"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\agent_expanded_tests.cpp /Fe"$objectRoot\agent_expanded_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\agent_expanded_tests.exe" "$runRoot\expanded-fixture"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\companion_voice_tests.cpp /Fe"$objectRoot\companion_voice_tests.exe" /link $libraries winmm.lib
 if errorlevel 1 exit /b 1
 "$objectRoot\companion_voice_tests.exe"

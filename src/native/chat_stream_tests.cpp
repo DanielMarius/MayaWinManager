@@ -762,6 +762,19 @@ int main(int argc, char **argv)
     assert(existingHarnessRequest["runtime"] == "maya-agent" &&
            existingHarnessRequest["workspace"] == "C:/Maya/Current");
     assert(ChatHarnessSettingsForRequest(currentHarnessDefaults, "maya")["runtime"] == "maya");
+    const Json composerSettings{{"composer_override", true}, {"workspace", "C:/work"},
+                                {"access_mode", "full"}, {"desktop", true}};
+    const auto chatOverride = ChatHarnessSettingsForRequest(currentHarnessDefaults, "maya-agent", composerSettings);
+    assert(chatOverride["workspace"] == "C:/work" && chatOverride["access_mode"] == "full" &&
+           chatOverride["desktop"] == true);
+    assert(ChatHarnessSettingsForRequest(currentHarnessDefaults, "maya-agent")["access_mode"] == "normal");
+    assert(NativeComposerWorkspaceRowHeight(640, true) > 0 &&
+           NativeComposerWorkspaceRowHeight(768, true) == 0 &&
+           NativeComposerWorkspaceRowHeight(640, false) == 0);
+    assert(!NativeComposerUsesInlineLayout(NativeComposerInputMinHeight, 640, false,
+                                           NativeComposerInputMinHeight, true));
+    assert(NativeComposerUsesInlineLayout(NativeComposerInputMinHeight, 768, false,
+                                          NativeComposerInputMinHeight, true));
     const auto followRequest = HarnessSessionFollowOpen("follow-fixture", "chat-fixture");
     assert(followRequest["type"] == "open" && followRequest["streamId"] == "follow-fixture" &&
            followRequest["endpoint"] == "session/follow" &&

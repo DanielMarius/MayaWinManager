@@ -21,6 +21,7 @@ enum class Kind
     catalog,
     workspace,
     desktop,
+    local,
     skill,
     broker,
     externalMcp
@@ -34,9 +35,22 @@ inline bool Deferred(Kind kind) noexcept
 inline bool RequiresPerCallApproval(Kind kind, const std::string &name = {}) noexcept
 {
     return kind == Kind::broker || kind == Kind::externalMcp || kind == Kind::desktop ||
+           (kind == Kind::local && name != "local_clock" && name != "calendar_list") ||
+           (kind == Kind::catalog && name.rfind("adguard_", 0) == 0) ||
+           (kind == Kind::catalog && (name == "huggingface_inference" || name == "huggingface_accounts" ||
+            name == "huggingface_repositories" || name == "huggingface_file_read" ||
+            name == "huggingface_model_card" || name == "huggingface_file_download" ||
+            name == "huggingface_repo_create" || name == "huggingface_file_upload" || name == "huggingface_space_action")) ||
            (kind == Kind::web && (name == "browser_click" || name == "browser_type")) ||
-             (kind == Kind::workspace && (name == "workspace_edit" || name == "workspace_create" || name == "workspace_run" ||
+             (kind == Kind::workspace && (name == "workspace_edit" || name == "workspace_create" || name == "workspace_run" || name == "workspace_shell" ||
+                                           (name == "workspace_git" /* status is also reviewed in normal mode */) ||
                                            name.rfind("mail_archive_", 0) == 0));
+}
+
+inline bool RequiresApprovalForAccess(Kind kind, const std::string &name, const std::string &access) noexcept
+{
+    if (access == "full") return false;
+    return RequiresPerCallApproval(kind, name);
 }
 
 enum class PluginKind
@@ -84,11 +98,11 @@ inline const std::vector<PluginCatalogEntry> &PluginCatalog()
          {"web_search", "weather_forecast", "web_fetch", "browser_open", "image_search", "browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot"},
          {"public web query", "city or place sent to Open-Meteo", "public HTTPS page text", "approved browser clicks and typing"}, true, false},
         {"maya.workspace", "Selected workspace tools", PluginKind::nativeTool,
-         "List, search and read selected workspace files. Edit files and run development commands with approval.",
+         "List, search and read selected workspace files. Edit files, run development commands and PowerShell with approval.",
          "Maya Win-Manager source", "0.0.8-dev", "Compiled into the Manager executable; no external payload.",
          "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
          "Windows x64", {"user-selected workspace folder"},
-         {"workspace_list", "workspace_search", "workspace_read", "workspace_edit", "workspace_create", "workspace_run"},
+         {"workspace_info", "workspace_list", "workspace_search", "workspace_read", "workspace_tail", "workspace_edit", "workspace_create", "workspace_run", "workspace_git", "workspace_shell"},
          {"workspace read access and individually approved edits and development commands"}, false, true},
         {"maya.mail-archive", "Mail archive",
          PluginKind::nativeTool, "Read and search exported EML messages in the selected workspace with approval.",
@@ -115,8 +129,22 @@ inline const std::vector<PluginCatalogEntry> &PluginCatalog()
          "Maya Win-Manager source", "0.0.8-dev", "Compiled into the Manager executable.",
          "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
          "Windows x64", {"Windows UI Automation", "explicit opt-in"},
-         {"desktop_windows", "desktop_inspect", "desktop_invoke", "desktop_set_text"},
+         {"desktop_apps", "desktop_open_app", "desktop_windows", "desktop_inspect", "desktop_invoke", "desktop_set_text", "desktop_screenshot"},
          {"approved access to application titles and controls", "approved control actions"}, false, true},
+        {"maya.local-assistant", "Memory, calendar and notifications", PluginKind::nativeTool,
+         "Save non-secret preferences, schedule local reminders and show Windows notifications.",
+         "Maya Win-Manager source", "0.0.10", "Compiled into the Manager executable.",
+         "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
+         "Windows x64", {"Windows notification area and user data directory"},
+         {"local_clock", "memory_get", "memory_set", "notify_user", "reminder_create", "reminder_cancel", "calendar_create", "calendar_list"},
+         {"local encrypted preferences and calendar", "Windows notifications"}, false, true},
+        {"maya.adguard", "AdGuard Home", PluginKind::nativeTool,
+         "Inspect DNS statistics and query logs, manage filter subscriptions and add custom rules to the configured AdGuard Home server.",
+         "Maya Win-Manager source", "0.0.10", "Compiled into the Manager executable.",
+         "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
+         "Windows x64", {"configured private IPv4 AdGuard Home address"},
+         {"adguard_status", "adguard_stats", "adguard_query_log", "adguard_rule_add", "adguard_filter_add", "adguard_filter_set_enabled"},
+         {"private LAN DNS statistics and approved filtering changes"}, false, true},
         {"maya.agent-skills", "Portable Agent Skills", PluginKind::skill,
          "Load selected SKILL.md instructions into Maya Agent context; imported scripts are not run.",
          "Repository skills/ or user-selected folder", "Agent Skills SKILL.md",

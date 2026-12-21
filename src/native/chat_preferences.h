@@ -43,7 +43,9 @@ inline std::wstring ChatSavedProfile(const Json &prefs)
 inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
 {
     Json result{{"runtime", "maya-agent"}, {"workspace", ""}, {"tool_approval", "ask"},
-                {"reasoning", "model"}, {"mcp", false}, {"web_search", true}, {"desktop", false}, {"searxng_url", ""},
+                {"access_mode", "normal"}, {"composer_override", false},
+                {"reasoning", "model"}, {"mcp", false}, {"web_search", true}, {"desktop", false},
+                {"local_tools", false}, {"adguard", false}, {"adguard_url", ""}, {"searxng_url", ""},
                 {"mcp_servers", Json::array()}, {"disabled_plugins", Json::array()}, {"mail_archive", false}, {"mobile_approval", false},
                   {"companion", {{"enabled", false}, {"floating", false}, {"instant", false}, {"thinking", "low"}, {"name", "Maya"}, {"style", "balanced"},
                                {"persona", "geralt"}, {"speak", true}, {"schedule_minutes", 0},
@@ -62,16 +64,26 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
         if (workspace.size() <= 32767 && workspace.find('\0') == std::string::npos)
             result["workspace"] = workspace;
     }
+    if (settings.contains("adguard_url") && settings["adguard_url"].is_string())
+    {
+        const auto &url = settings["adguard_url"].get_ref<const std::string &>();
+        if (url.size() <= 96 && url.find_first_of("\r\n\0", 0, 3) == std::string::npos)
+            result["adguard_url"] = url;
+    }
     if (settings.contains("tool_approval") && settings["tool_approval"].is_string() &&
         settings["tool_approval"] == "deny")
         result["tool_approval"] = "deny";
+    if (settings.contains("access_mode") && settings["access_mode"].is_string() &&
+        settings["access_mode"] == "full") result["access_mode"] = "full";
+    if (settings.contains("composer_override") && settings["composer_override"].is_boolean())
+        result["composer_override"] = settings["composer_override"];
     if (settings.contains("reasoning") && settings["reasoning"].is_string())
     {
         const auto reasoning = settings["reasoning"].get<std::string>();
         if (reasoning == "low" || reasoning == "high" || reasoning == "max")
             result["reasoning"] = reasoning;
     }
-    for (const auto *key : {"mcp", "web_search", "desktop", "mail_archive", "mobile_approval"})
+    for (const auto *key : {"mcp", "web_search", "desktop", "mail_archive", "mobile_approval", "local_tools", "adguard"})
         if (settings.contains(key) && settings[key].is_boolean()) result[key] = settings[key];
     if (settings.contains("searxng_url") && settings["searxng_url"].is_string())
     {
@@ -182,10 +194,18 @@ inline Json ChatHarnessSettings(const Json &prefs)
     return NormalizeHarnessChatSettings(prefs.contains(key) ? prefs[key] : Json::object());
 }
 
-inline Json ChatHarnessSettingsForRequest(const Json &defaults, const std::string &chatRuntime)
+inline Json ChatHarnessSettingsForRequest(const Json &defaults, const std::string &chatRuntime,
+                                          const Json &chatSettings = Json::object())
 {
     auto settings = NormalizeHarnessChatSettings(defaults);
     settings["runtime"] = chatRuntime == "harness" || chatRuntime == "maya-agent" ? "maya-agent" : "maya";
+    if (chatSettings.is_object() && chatSettings.contains("composer_override") &&
+        chatSettings["composer_override"].is_boolean() && chatSettings["composer_override"].get<bool>())
+    {
+        const auto selected = NormalizeHarnessChatSettings(chatSettings);
+        for (const auto *key : {"workspace", "access_mode", "desktop"}) settings[key] = selected[key];
+        settings["composer_override"] = true;
+    }
     return settings;
 }
 

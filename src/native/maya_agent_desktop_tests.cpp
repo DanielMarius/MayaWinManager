@@ -55,6 +55,21 @@ struct Child {
 int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && std::wstring(argv[1]) == L"--fixture") return Fixture();
     try {
+        if (argc == 2 && std::wstring(argv[1]) == L"--catalog")
+        {
+            // Read-only shell enumeration. Never launch an installed application in this test.
+            maya_agent_desktop::Session session;
+            const auto apps = session.Execute("desktop_apps", Json{{"query", "Notepad"}});
+            if (!apps.contains("applications") || !apps["applications"].is_array())
+                throw std::runtime_error("Windows application catalog returned an invalid result.");
+            bool rejected = false;
+            try { (void)session.Execute("desktop_open_app", Json{{"app", "unlisted token"}}); }
+            catch (const std::runtime_error &) { rejected = true; }
+            if (!rejected) throw std::runtime_error("An unlisted application token was accepted.");
+            std::cout << "Read-only Windows application catalog passed: "
+                      << apps["applications"].size() << " Notepad matches; unlisted token rejected.\n";
+            return 0;
+        }
         wchar_t exe[32768]{}; if (!GetModuleFileNameW(nullptr, exe, 32768)) throw std::runtime_error("No executable path.");
         std::wstring command = L"\"" + std::wstring(exe) + L"\" --fixture";
         STARTUPINFOW startup{}; startup.cb = sizeof(startup); Child child;

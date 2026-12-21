@@ -155,6 +155,8 @@ inline fs::path ResolveWorkspacePath(const fs::path &root, const std::string &re
         const DWORD attributes = GetFileAttributesW(current.c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
             throw std::runtime_error("Workspace path is missing or crosses a reparse point.");
+        if (IsSensitiveName(part) || ((attributes & FILE_ATTRIBUTE_DIRECTORY) && IsSkippedDirectory(part)))
+            throw std::runtime_error("This workspace path is protected.");
     }
     std::error_code ec;
     const auto target = fs::canonical(current, ec);
@@ -185,6 +187,9 @@ inline Json ToolSchemas()
     const Json pathProperty{{"type", "string"}, {"maxLength", MaxRelativePathBytes},
                             {"description", "Optional path relative to the selected workspace."}};
     Json listProperties = Json::object();
+    addSchema("workspace_info",
+        "Identify the selected local project folder and check that it is available. Use this when asked which workspace is active.",
+        Json::object(), Json::array());
     listProperties["path"] = pathProperty;
     addSchema("workspace_list",
         "Use first to inspect or review a user-selected local project and discover its files. Lists safe readable entries directly inside the selected workspace or a relative subfolder; generated folders, credential-like files, hidden control directories, and reparse points are omitted.",
@@ -203,6 +208,9 @@ inline Json ToolSchemas()
     addSchema("workspace_read",
         "Use to inspect a specific source, configuration, or documentation file in the user-selected local project. Read is bounded and stays inside the selected folder; credential-like lines are redacted and binary, oversized, or reparse-point files are rejected.",
         std::move(readProperties), Json::array({"path"}));
+    addSchema("workspace_tail", "Read the last lines of a workspace log or text file. Large files are read from the end. Credential-like lines are redacted.",
+        Json{{"path", {{"type", "string"}, {"maxLength", MaxRelativePathBytes}}},
+             {"lines", {{"type", "integer"}, {"minimum", 1}, {"maximum", 200}}}}, Json::array({"path"}));
     Json editProperties = Json::object();
     editProperties["path"] = Json{{"type", "string"}, {"minLength", 1}, {"maxLength", MaxRelativePathBytes}};
     editProperties["old_text"] = Json{{"type", "string"}, {"minLength", 1}, {"maxLength", MaxReadBytes}};
@@ -223,6 +231,19 @@ inline Json ToolSchemas()
     addSchema("workspace_run",
         "Run a development command in the selected workspace after explicit user approval. Provide a program name and separate arguments. The process runs hidden, without a shell, with a 60-second limit. Use it for builds and tests.",
         std::move(runProperties), Json::array({"program", "args"}));
+    addSchema("workspace_shell",
+        "Run a PowerShell command on Windows in the selected workspace. This can access the wider system and network. Review the complete command before approval. Runs hidden with a 60-second limit.",
+        Json{{"command", {{"type", "string"}, {"minLength", 1}, {"maxLength", 16000}}},
+             {"cwd", {{"type", "string"}, {"maxLength", MaxRelativePathBytes}}}}, Json::array({"command"}));
+    addSchema("workspace_git", "Inspect Git status, commit selected files, push an explicit remote and branch, or create a GitHub pull request using the configured GitHub token. Writes require approval.",
+        Json{{"action", {{"type", "string"}, {"enum", Json::array({"status", "commit", "push", "pull_request"})}}},
+             {"paths", {{"type", "array"}, {"items", {{"type", "string"}}}, {"maxItems", 32}}},
+             {"message", {{"type", "string"}, {"maxLength", 1000}}},
+             {"remote", {{"type", "string"}, {"maxLength", 80}}},
+             {"branch", {{"type", "string"}, {"maxLength", 160}}},
+             {"repository", {{"type", "string"}, {"maxLength", 160}}},
+             {"base", {{"type", "string"}, {"maxLength", 160}}},
+             {"body", {{"type", "string"}, {"maxLength", 8000}}}}, Json::array({"action"}));
     return schemas;
 }
 
@@ -235,12 +256,60 @@ inline bool ToolArgumentsValid(const std::string &name, const Json &arguments, s
         if (!arguments["path"].is_string()) return false;
         return SafeRelativePath(arguments["path"].get<std::string>(), allowEmpty);
     };
+    if (name == "workspace_info") return arguments.empty() ? true : fail("workspace_info takes no arguments.");
+    if (name == "workspace_git")
+    {
+        if (!arguments.contains("action") || !arguments["action"].is_string()) return fail("Git action is required.");
+        const auto action = arguments["action"].get<std::string>();
+        const auto text = [&](const char *key, size_t max) {
+            return arguments.contains(key) && arguments[key].is_string() &&
+                !arguments[key].get_ref<const std::string &>().empty() &&
+                arguments[key].get_ref<const std::string &>().size() <= max &&
+                arguments[key].get_ref<const std::string &>().find('\0') == std::string::npos;
+        };
+        const auto ref = [&](const char *key) {
+            if (!text(key, 160)) return false;
+            const auto v = arguments[key].get<std::string>();
+            return v.front() != '-' && v.find("..") == std::string::npos &&
+                v.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-") == std::string::npos;
+        };
+        if (action == "status") return arguments.size() == 1;
+        if (action == "push") return arguments.size() == 3 && ref("remote") && ref("branch");
+        if (action == "pull_request") return arguments.size() == 6 && ref("base") && ref("branch") &&
+            text("repository", 160) && text("message", 1000) && text("body", 8000);
+        if (action == "commit" && arguments.size() == 3 && text("message", 1000) &&
+            arguments.contains("paths") && arguments["paths"].is_array() &&
+            !arguments["paths"].empty() && arguments["paths"].size() <= 32)
+        {
+            for (const auto &path : arguments["paths"])
+                if (!path.is_string() || !SafeRelativePath(path.get<std::string>(), false) ||
+                    IsSensitiveName(fs::path(Wide(path.get<std::string>())))) return false;
+            return true;
+        }
+        return fail("Git action requires explicit valid paths, remote/branch, or pull-request fields.");
+    }
     if (name == "workspace_list")
         return arguments.size() <= 1 && validPath(true) ? true : fail("workspace_list accepts only an optional relative path.");
     if (name == "workspace_read")
         return arguments.size() == 1 && arguments.contains("path") && arguments["path"].is_string() &&
             SafeRelativePath(arguments["path"].get<std::string>(), false)
             ? true : fail("workspace_read requires one safe relative file path.");
+    if (name == "workspace_tail")
+        return (arguments.size() >= 1 && arguments.size() <= 2 && arguments.contains("path") && validPath(false) &&
+            (arguments.size() == 1 || (arguments.contains("lines") && arguments["lines"].is_number_integer() &&
+             arguments["lines"] >= 1 && arguments["lines"] <= 200))) || fail("Use a relative path and 1-200 lines.");
+    if (name == "workspace_shell")
+    {
+        if (arguments.size() < 1 || arguments.size() > 2 || !arguments.contains("command") ||
+            !arguments["command"].is_string() || (arguments.size() == 2 && !arguments.contains("cwd")))
+            return fail("Provide a PowerShell command and optional workspace-relative cwd.");
+        const auto &command = arguments["command"].get_ref<const std::string &>();
+        if (command.empty() || command.size() > 16000 || command.find('\0') != std::string::npos ||
+            (arguments.contains("cwd") && (!arguments["cwd"].is_string() ||
+                !SafeRelativePath(arguments["cwd"].get<std::string>(), true))))
+            return fail("Invalid PowerShell command or workspace directory.");
+        return true;
+    }
     if (name == "workspace_run")
     {
         if (arguments.size() < 2 || arguments.size() > 3 || !arguments.contains("program") ||
@@ -414,6 +483,48 @@ inline std::string ReadTextFile(const fs::path &root, const std::string &pathTex
     return "Workspace file: " + RelativeName(root, file) + "\n---\n" + RedactCredentialLines(contents);
 }
 
+inline std::string TailTextFile(const fs::path &root, const std::string &pathText, int lines)
+{
+    const auto file = ResolveWorkspacePath(root, pathText, false);
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec) || ec || !IsTextFile(file) || lines < 1 || lines > 200)
+        throw std::runtime_error("Tail requires a recognized workspace text file and 1-200 lines.");
+    std::ifstream input(file, std::ios::binary | std::ios::ate);
+    if (!input) throw std::runtime_error("Could not open the log.");
+    const auto end = input.tellg();
+    if (end < 0) throw std::runtime_error("Could not read the log size.");
+    const auto count = static_cast<std::streamoff>(std::min<std::streamoff>(end, MaxReadBytes));
+    input.seekg(end - count);
+    std::string contents(static_cast<size_t>(count), '\0');
+    if (count && !input.read(contents.data(), count)) throw std::runtime_error("Could not read the log.");
+    if (contents.find('\0') != std::string::npos) throw std::runtime_error("The log is binary.");
+    // Drop a partial first line when the bounded read starts inside the file.
+    if (end > count) {
+        const auto first = contents.find('\n');
+        contents = first == std::string::npos ? std::string() : contents.substr(first + 1);
+        // A private key block may have begun before the window. Fail closed if its end is present.
+        const auto endKey = LowerAscii(contents).find("-----end ");
+        const auto startKey = LowerAscii(contents).find("-----begin ");
+        if (endKey != std::string::npos && (startKey == std::string::npos || endKey < startKey))
+        {
+            const auto newline = contents.find('\n', endKey);
+            contents.erase(0, newline == std::string::npos ? contents.size() : newline + 1);
+        }
+    }
+    auto safe = RedactCredentialLines(contents);
+    size_t pos = safe.size();
+    if (pos && safe.back() == '\n') --pos;
+    for (int n = 0; n < lines && pos; ++n) {
+        const auto previous = safe.rfind('\n', pos - 1);
+        if (previous == std::string::npos) { pos = 0; break; }
+        pos = previous;
+    }
+    if (pos && safe[pos] == '\n') ++pos;
+    auto tail = safe.substr(pos);
+    if (tail.size() > MaxToolResultBytes - 512) tail = tail.substr(tail.size() - (MaxToolResultBytes - 512));
+    return "Workspace tail: " + pathText + "\n" + tail;
+}
+
 inline std::string SearchFiles(const fs::path &root, const std::string &query, const std::string &pathText)
 {
     const auto start = ResolveWorkspacePath(root, pathText, true);
@@ -580,6 +691,16 @@ inline std::string ChangeTextFile(const fs::path &root, const Json &arguments, b
 
 inline fs::path FindDevelopmentProgram(const std::string &program)
 {
+    if (program == "powershell")
+    {
+        wchar_t system[MAX_PATH]{};
+        const auto size = GetSystemDirectoryW(system, MAX_PATH);
+        if (!size || size >= MAX_PATH) throw std::runtime_error("Windows system directory is unavailable.");
+        const auto exe = fs::path(system) / L"WindowsPowerShell" / L"v1.0" / L"powershell.exe";
+        DWORD type = 0;
+        if (!GetBinaryTypeW(exe.c_str(), &type)) throw std::runtime_error("Windows PowerShell is unavailable.");
+        return exe;
+    }
     const DWORD length = GetEnvironmentVariableW(L"PATH", nullptr, 0);
     if (!length || length > 32767) throw std::runtime_error("The development program PATH is unavailable.");
     std::wstring path(length, L'\0');
@@ -705,15 +826,47 @@ inline std::string ExecuteTool(const std::string &name, const Json &arguments, c
     std::string failure;
     if (!ToolArgumentsValid(name, arguments, &failure)) throw std::runtime_error(failure);
     const auto root = CanonicalWorkspaceRoot(workspace);
+    if (name == "workspace_info") return "Selected workspace: " + Utf8(root.wstring());
+    if (name == "workspace_git")
+    {
+        const auto action = arguments.at("action").get<std::string>();
+        if (action == "pull_request") throw std::runtime_error("Pull requests require the GitHub service handler.");
+        Json cmd{{"program", "git"}, {"args", Json::array()}};
+        auto &args = cmd["args"];
+        if (action == "status") args = Json::array({"status", "--short", "--branch"});
+        else if (action == "commit") {
+            Json stage{{"program", "git"}, {"args", Json::array({"add", "--"})}};
+            for (const auto &path : arguments.at("paths")) {
+                const auto resolved = ResolveWorkspacePath(root, path.get<std::string>(), false);
+                std::error_code ec;
+                if (!fs::is_regular_file(resolved, ec) || ec)
+                    throw std::runtime_error("Git commits require individual existing files.");
+                stage["args"].push_back(path);
+            }
+            const auto staged = RunDevelopmentTool(root, stage, cancelled);
+            if (staged.find("Exit code: 0\n") == std::string::npos) return "Git staging failed:\n" + staged;
+            args = Json::array({"commit", "--only", "-m", arguments.at("message"), "--"});
+            for (const auto &path : arguments.at("paths")) args.push_back(path);
+        } else if (action == "push")
+            args = Json::array({"push", "--", arguments.at("remote"), arguments.at("branch")});
+        const auto result = RunDevelopmentTool(root, cmd, cancelled);
+        return action == "commit" && result.find("Exit code: 0\n") == std::string::npos
+            ? result + "\nSelected files remain staged if the commit failed." : result;
+    }
     if (name == "workspace_list")
         return ListFiles(root, arguments.value("path", std::string()));
     if (name == "workspace_read")
         return ReadTextFile(root, arguments.value("path", std::string()));
+    if (name == "workspace_tail")
+        return TailTextFile(root, arguments.at("path").get<std::string>(), arguments.value("lines", 50));
     if (name == "workspace_search")
         return SearchFiles(root, arguments.value("query", std::string()), arguments.value("path", std::string()));
     if (name == "workspace_edit" || name == "workspace_create")
         return ChangeTextFile(root, arguments, name == "workspace_create");
     if (name == "workspace_run") return RunDevelopmentTool(root, arguments, cancelled);
+    if (name == "workspace_shell")
+        return RunDevelopmentTool(root, Json{{"program", "powershell"}, {"cwd", arguments.value("cwd", std::string())},
+            {"args", Json::array({"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", arguments.at("command")})}}, cancelled);
     throw std::runtime_error("Workspace tool is not registered.");
 }
 

@@ -22,12 +22,20 @@ int main()
     using namespace maya_agent_catalog;
     std::string failure;
     const auto &plugins = PluginCatalog();
-    assert(plugins.size() == 10);
+    assert(plugins.size() == 12);
     assert(FindPluginCatalogEntry("maya.mail-archive"));
     assert(RequiresPerCallApproval(Kind::workspace, "mail_archive_read"));
     assert(FindPluginCatalogEntry("maya.desktop"));
     assert(RequiresPerCallApproval(Kind::desktop));
-    assert(maya_agent_desktop::ToolSchemas().size() == 4);
+    assert(maya_agent_desktop::ToolSchemas().size() == 7);
+    assert(maya_agent_desktop::ArgumentsValid("desktop_apps", Json{{"query", "WhatsApp"}}));
+    assert(!maya_agent_desktop::ArgumentsValid("desktop_apps", Json{{"query", ""}}));
+    assert(!maya_agent_desktop::ArgumentsValid("desktop_open_app", Json{{"app", std::string("a\0b", 3)}}));
+    assert(maya_agent_desktop::ArgumentsValid("desktop_open_app", Json{{"app", "1 | WhatsApp"}}));
+    assert(!RequiresApprovalForAccess(Kind::desktop, "desktop_open_app", "full"));
+    assert(RequiresApprovalForAccess(Kind::desktop, "desktop_open_app", "normal"));
+    assert(!RequiresApprovalForAccess(Kind::workspace, "workspace_edit", "full"));
+    assert(RequiresApprovalForAccess(Kind::workspace, "workspace_edit", "normal"));
     assert(maya_agent_desktop::ArgumentsValid("desktop_windows", Json::object()));
     assert(maya_agent_desktop::ArgumentsValid("desktop_invoke", Json{{"window","1 | Test"},{"index",0},{"label","OK"}}));
     assert(!maya_agent_desktop::ArgumentsValid("desktop_set_text", Json{{"window","1 | Test"},{"index",0},{"label","Password"},{"text","secret"}}));
@@ -103,7 +111,7 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
     const auto *registered = catalog.Find("mcp__drakula__browser_click");
     assert(registered && registered->kind == Kind::externalMcp &&
            registered->server == "drakula" && registered->remoteName == "browser.click");
-    assert(catalog.ApiSchemas().size() == 10);
+    assert(catalog.ApiSchemas().size() == 14);
     assert(MayaAgentToolSearchArgumentsValid(Json{{"query", "browser click"}}));
     assert(MayaAgentToolSearchArgumentsValid(Json{{"query", "browser"}, {"max_results", 8}}));
     assert(!MayaAgentToolSearchArgumentsValid(Json{{"query", "x"}}));
@@ -167,7 +175,7 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
         crowdedBrowserCatalog, "Open this website and inspect the page with the browser.", {}) ==
         "mcp__drakula__browser_click");
     const auto initialSchemas = MayaAgentFilterToolSchemas(catalog.ApiSchemas(), initialTools);
-    assert(initialSchemas.size() == 9);
+    assert(initialSchemas.size() == 13);
     const auto explicitBrowserTools = MayaAgentInitialToolNames(catalog, "mcp__drakula__browser_click");
     assert(explicitBrowserTools.count("mcp__drakula__browser_click"));
     const auto discovered = catalog.SearchTools("browser click", 5, std::set<std::string>{});
@@ -189,7 +197,7 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
     const auto expanded = MayaAgentAvailableVisibleToolNames(
         expandedVisible, std::set<std::string>(catalog.Names().begin(), catalog.Names().end()));
     const auto expandedSchemas = MayaAgentFilterToolSchemas(catalog.ApiSchemas(), expanded);
-    assert(expanded.count("mcp__drakula__browser_click") && expandedSchemas.size() == 10);
+    assert(expanded.count("mcp__drakula__browser_click") && expandedSchemas.size() == 14);
     MayaAgentToolCallAccumulator workspaceCall;
     assert(workspaceCall.Add(NativeChatToolCallDelta{0, "workspace-call", "workspace_read",
         "{\"path\":\"README.md\"}"}));
@@ -216,6 +224,16 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
     assert(!ChatRuntimeUsesAgent("maya"));
     assert(ChatHarnessSettingsForRequest(defaults, "harness").value("runtime", std::string()) == "maya-agent");
     assert(ChatHarnessSettingsForRequest(defaults, "maya").value("runtime", std::string()) == "maya");
+    const Json selected{{"composer_override", true}, {"workspace", "C:/work"},
+                        {"access_mode", "full"}, {"desktop", true}};
+    const auto selectedRequest = ChatHarnessSettingsForRequest(defaults, "maya-agent", selected);
+    assert(selectedRequest["workspace"] == "C:/work" && selectedRequest["access_mode"] == "full" &&
+           selectedRequest["desktop"] == true);
+    assert(ChatHarnessSettingsForRequest(defaults, "maya-agent", Json{{"access_mode", "full"}})["access_mode"] == "normal");
+    const Json launchPrompt = Json::array({Json{{"role", "user"}, {"content", "open WhatsApp on my computer"}}});
+    assert(MayaAgentRequiredBuiltInToolForPrompt(launchPrompt) == "desktop_apps");
+    assert(MayaAgentRequiredBuiltInToolArguments(launchPrompt, "desktop_apps")["query"] == "whatsapp");
+    assert(MayaAgentDesktopAppQuery("open c:/secret.txt on my computer").empty());
     assert(MayaAgentShouldForceWeatherForecast(Json::array({Json{{"role", "user"},
         {"content", "tell me the forecast for today and tomorrow in Oradea"}}})));
     assert(MayaAgentRequiredBuiltInToolForPrompt(Json::array({Json{{"role", "user"},

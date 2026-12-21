@@ -40,6 +40,9 @@
 #include "mobile_pair_qr.h"
 #include "agent_plugin_settings.h"
 #include "maya_agent_public_catalog.h"
+#include "maya_agent_huggingface.h"
+#include "maya_agent_local.h"
+#include "maya_agent_services.h"
 #include "agent_workspace.h"
 #include "maya_agent_mail_archive.h"
 #include "maya_agent_desktop.h"
@@ -243,6 +246,7 @@ constexpr UINT NativeAgentSkillMenuFirstId = 11200, NativeAgentSkillMenuAddId = 
 constexpr UINT NativeAgentMcpMenuFirstId = 11300, NativeAgentMcpMenuImportId = 11324;
 constexpr UINT NativeAgentPluginCatalogFirstId = 11400;
 constexpr UINT NativeChatRuntimeToggleId = 9400;
+constexpr UINT NativeChatWorkspaceId = 9440;
 constexpr UINT NativeUsageTodayId = 9401, NativeUsage7DaysId = 9402, NativeUsage30DaysId = 9403,
                NativeUsageAllTimeId = 9404, NativeUsageResetId = 9405, NativeUsageCardId = 9406;
 constexpr UINT NativeSamplingPresetFirstId = 9410, NativeSamplingPresetLastId = 9412,
@@ -585,7 +589,7 @@ std::unique_ptr<MayaHttp> g_api;
 HWND g_headerLayer{}, g_nav[NativeSidebarCount]{}, g_sidebarToggle{}, g_navTooltip{}, g_buttonTooltip{}, g_savedLine{}, g_profileBox{}, g_start{}, g_stop{}, g_restart{}, g_update{}, g_compactToggle{}, g_status{}, g_detail{}, g_chatList{},
     g_modelSidebar{}, g_supportSidebar{}, g_supportAbout{},
     g_chatSearch{}, g_newChat{}, g_folderMenu{}, g_undoDelete{}, g_turboButton{}, g_transcript{}, g_input{}, g_send{}, g_attach{}, g_attachmentMenu{}, g_reason{}, g_reasonValue{}, g_ablate{}, g_stopAnswer{},
-    g_greeting{}, g_greetingModel{}, g_chatModelMenu{}, g_chatRuntimeToggle{}, g_ideas[4]{},
+    g_greeting{}, g_greetingModel{}, g_chatModelMenu{}, g_chatRuntimeToggle{}, g_chatWorkspace{}, g_ideas[4]{},
     g_editLast{}, g_regenerate{}, g_cancelEdit{}, g_answerOptions{}, g_chatOptions{}, g_contextMeter{}, g_jumpLatest{},
     g_monitorRequests{}, g_monitorRequestsHeading{}, g_models{}, g_catalog{}, g_modelsHeading{}, g_catalogHeading{}, g_catalogDescription{}, g_modelAddButton{}, g_pullProgress{}, g_modelAction{}, g_modelDelete{}, g_modelDownload{}, g_modelCancel{}, g_modelRefresh{}, g_modelLoad{},
     g_modelSettingsButton{}, g_modelSettingsEdit{}, g_modelSettingsPreview{}, g_modelSettingsPreviewButton{}, g_modelSettingsResetButton{},
@@ -4581,16 +4585,23 @@ int NativeComposerDraftTextWidth(bool &hasNewline, int compactTextWidth)
     return success ? std::max(0L, measured.cx) : compactTextWidth + 1;
 }
 
+bool ChatShowsWorkspaceButton()
+{
+    return g_chat >= 0 && g_chat < static_cast<int>(g_chats.size()) &&
+           ChatRuntimeUsesAgent(g_chats[g_chat].runtime);
+}
+
 void LayoutChatComposerDock(const NativeChatColumnLayout &chatColumn, int bodyY, int bodyH,
                            int singleLineHeight)
 {
     const int chatX = chatColumn.left, chatW = chatColumn.width;
+    const bool workspaceButton = ChatShowsWorkspaceButton();
     const auto composerPanel = NativeComposerPanelFor(chatX, chatW, bodyY, bodyH, g_inputHeight,
-                                                       g_composerExpanded, singleLineHeight);
+                                                       g_composerExpanded, singleLineHeight, workspaceButton);
     const int composerX = composerPanel.left, composerW = composerPanel.right - composerPanel.left;
     g_composerPanelRect = {composerPanel.left, composerPanel.top, composerPanel.right, composerPanel.bottom};
     const bool inlineComposer = NativeComposerUsesInlineLayout(g_inputHeight, composerW, g_composerExpanded,
-                                                                singleLineHeight);
+                                                                singleLineHeight, workspaceButton);
     const int panelTopPadding = NativeComposerPanelTopPaddingFor(g_composerExpanded);
     const int composerTop = composerPanel.top + panelTopPadding;
     const int sidePadding = NativeComposerPanelSidePaddingFor(g_composerExpanded);
@@ -4651,12 +4662,15 @@ void LayoutChatComposerDock(const NativeChatColumnLayout &chatColumn, int bodyY,
         const bool hasFiles = !g_attachments.empty();
         const bool showFilesButton = NativeComposerShowsFilesButton(composerW, hasFiles);
         const int filesWidth = showFilesButton ? NativeComposerFilesButtonWidth : 0;
-        const int inputX = composerX + sidePadding + plusWidth + 6 +
-                           (showFilesButton ? 6 + filesWidth : 0) + 6;
+        const int workspaceX = composerX + sidePadding + plusWidth + 6 +
+                               (showFilesButton ? 6 + filesWidth : 0);
+        const int inputX = workspaceX + (workspaceButton ? NativeComposerWorkspaceButtonWidth + 6 : 0);
         const int inputRight = groupStart - 42;
         Place(g_voiceButton, groupStart - 36, rowY, 30, NativeComposerToolbarHeight);
         Place(g_attach, composerX + sidePadding, rowY, plusWidth, NativeComposerToolbarHeight);
         Place(g_attachmentMenu, composerX + sidePadding + plusWidth + 6, rowY, filesWidth, NativeComposerToolbarHeight);
+        Place(g_chatWorkspace, workspaceX, rowY, workspaceButton ? NativeComposerWorkspaceButtonWidth : 0,
+              NativeComposerToolbarHeight);
         SetControlVisible(g_attachmentMenu, showFilesButton);
         Place(g_input, inputX, composerTop, std::max(0, inputRight - inputX), g_inputHeight);
         Place(g_reasonValue, groupStart, rowY, 0, NativeComposerToolbarHeight);
@@ -4671,7 +4685,8 @@ void LayoutChatComposerDock(const NativeChatColumnLayout &chatColumn, int bodyY,
     }
     else
     {
-        Place(g_input, composerX + sidePadding, composerTop,
+        const int workspaceRow = NativeComposerWorkspaceRowHeight(composerW, workspaceButton);
+        Place(g_input, composerX + sidePadding, composerTop + workspaceRow,
               std::max(0, composerW - 2 * sidePadding), g_inputHeight);
         const int plusWidth = NativeComposerButtonWidth;
         const bool hasFiles = !g_attachments.empty();
@@ -4686,12 +4701,15 @@ void LayoutChatComposerDock(const NativeChatColumnLayout &chatColumn, int bodyY,
         Place(g_stopAnswer, sendX, composerY, sendWidth, NativeComposerToolbarHeight);
         const int leftEnd = composerX + sidePadding + plusWidth + 6 +
                             (showFilesButton ? 6 + filesWidth : 0);
+        Place(g_chatWorkspace, workspaceRow ? composerX + sidePadding : leftEnd,
+              workspaceRow ? composerTop : composerY, workspaceButton ? NativeComposerWorkspaceButtonWidth : 0,
+              NativeComposerToolbarHeight);
         const int reasonWidth = MeasureComposerReasoningButtonWidth();
         const bool showAblation = composerW >= 900 && sendX - leftEnd >= reasonWidth + 146 &&
                                   NativeChatAblationAvailable(g_health);
         const int ablationWidth = showAblation ? 108 : 0;
         const int groupWidth = reasonWidth + (showAblation ? 8 + ablationWidth : 0);
-        const int minGroupX = leftEnd + 48;
+        const int minGroupX = leftEnd + (workspaceButton && !workspaceRow ? NativeComposerWorkspaceButtonWidth + 6 : 0) + 42;
         const int groupStart = std::max(minGroupX, sendX - groupWidth - 6);
         Place(g_voiceButton, groupStart - 36, composerY, 30, NativeComposerToolbarHeight);
         Place(g_reasonValue, groupStart, composerY, 0, NativeComposerToolbarHeight);
@@ -4733,7 +4751,7 @@ void UpdateComposerHeight()
     const bool showAblation = composer.width >= 820 && NativeChatAblationAvailable(g_health);
     const int compactTextWidth = NativeComposerInputTextWidth(
         composer.width, NativeComposerShowsFilesButton(composer.width, !g_attachments.empty()),
-        showAblation, MeasureComposerReasoningButtonWidth(), singleLineHeight);
+        showAblation, MeasureComposerReasoningButtonWidth(), singleLineHeight, ChatShowsWorkspaceButton());
     const int draftTextWidth = NativeComposerDraftTextWidth(hasNewline, compactTextWidth);
     const bool expanded = NativeComposerShouldExpand(draftTextWidth, compactTextWidth, hasNewline,
                                                       !g_attachments.empty(), g_composerExpanded);
@@ -4752,11 +4770,11 @@ void UpdateComposerHeight()
     }
 
     const auto oldPanel = NativeComposerPanelFor(chatColumn.left, chatColumn.width, bodyY, bodyHeight,
-                                                  g_inputHeight, g_composerExpanded, singleLineHeight);
+                                                  g_inputHeight, g_composerExpanded, singleLineHeight, ChatShowsWorkspaceButton());
     // Invalidate only the measured next layout. Using the editor's maximum height here
     // repainted most of the chat column for every added row, which looked like a page flash.
     const auto proposedNewPanel = NativeComposerPanelFor(chatColumn.left, chatColumn.width, bodyY, bodyHeight,
-                                                          height, expanded, singleLineHeight);
+                                                          height, expanded, singleLineHeight, ChatShowsWorkspaceButton());
     RECT dirty{
         std::clamp<int>(chatColumn.left - 10, 0, (int)client.right),
         NativeComposerRelayoutDamageTop(bodyY, oldPanel.top, proposedNewPanel.top),
@@ -4780,7 +4798,7 @@ void UpdateComposerHeight()
         }
         AlignComposerInputText();
         const auto finalPanel = NativeComposerPanelFor(chatColumn.left, chatColumn.width, bodyY, bodyHeight,
-                                                        g_inputHeight, g_composerExpanded, singleLineHeight);
+                                                        g_inputHeight, g_composerExpanded, singleLineHeight, ChatShowsWorkspaceButton());
         RECT finalDamage{dirty.left,
                          NativeComposerRelayoutDamageTop(bodyY, oldPanel.top, finalPanel.top),
                          dirty.right, dirty.bottom};
@@ -4802,7 +4820,7 @@ void InvalidateChatReasoningArea()
     const auto composer = NativeComposerBounds(chatColumn.left, chatColumn.width);
     const int singleLineHeight = NativeComposerMinimumHeight(ComposerInputLineHeight());
     const auto panel = NativeComposerPanelFor(chatColumn.left, chatColumn.width, bodyY, bodyHeight,
-                                               g_inputHeight, g_composerExpanded, singleLineHeight);
+                                               g_inputHeight, g_composerExpanded, singleLineHeight, ChatShowsWorkspaceButton());
     const auto efforts = ChatSamplingEfforts(ChatSamplingFamily(g_health.value("model", std::string())));
     const int count = std::min((int)efforts.size(), (int)std::size(g_samplingEffortSegments));
     const auto popover = NativeComposerReasoningPopoverFor(composer.left, composer.width, panel.top,
@@ -5848,6 +5866,19 @@ void UpdateChatActionButtons()
         SetText(g_chatRuntimeToggle, usesAgent ? L"Use Maya only" : L"Use Maya Agent");
         setEnabled(g_chatRuntimeToggle, validChat && g_busy == J_NONE);
     }
+    if (g_chatWorkspace)
+    {
+        const bool validChat = g_chat >= 0 && g_chat < static_cast<int>(g_chats.size());
+        const auto settings = validChat
+            ? ChatHarnessSettingsForRequest(g_harnessPrefs, g_chats[g_chat].runtime, g_chats[g_chat].harnessSettings)
+            : NormalizeHarnessChatSettings(g_harnessPrefs);
+        const bool full = settings.value("access_mode", std::string("normal")) == "full";
+        const bool selected = !settings.value("workspace", std::string()).empty();
+        SetText(g_chatWorkspace, std::wstring(selected ? L"Workspace" : L"Choose workspace") +
+            (selected ? (full ? L" · Full" : L" · Normal") : L""));
+        setEnabled(g_chatWorkspace, validChat && g_busy == J_NONE);
+        setVisible(g_chatWorkspace, g_page == CHAT && validChat && ChatRuntimeUsesAgent(g_chats[g_chat].runtime));
+    }
     if (g_attachmentMenu)
     {
         const bool hasAttachments = !g_attachments.empty();
@@ -6236,7 +6267,7 @@ struct PromptState
     HWND edit{}, list{};
     std::wstring label, value;
     std::vector<std::pair<std::wstring, std::wstring>> choices;
-    bool multiline = false, done = false, accepted = false;
+    bool multiline = false, secret = false, done = false, accepted = false;
 };
 LRESULT CALLBACK PromptProc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
@@ -6286,7 +6317,8 @@ LRESULT CALLBACK PromptProc(HWND h, UINT m, WPARAM w, LPARAM l)
         else
         {
             const DWORD style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER |
-                                (state->multiline ? ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL : ES_AUTOHSCROLL);
+                                (state->multiline ? ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL : ES_AUTOHSCROLL) |
+                                (state->secret ? ES_PASSWORD : 0);
             state->edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", state->value.c_str(), style, 18, 44, 424,
                                           state->multiline ? 112 : 30, h, (HMENU)1, g_inst, nullptr);
             CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 260, 174, 82, 30,
@@ -6337,7 +6369,7 @@ LRESULT CALLBACK PromptProc(HWND h, UINT m, WPARAM w, LPARAM l)
 }
 std::optional<std::wstring> PromptText(HWND owner, const std::wstring &title, const std::wstring &label,
                                        const std::wstring &value, bool multiline,
-                                       std::vector<std::pair<std::wstring, std::wstring>> choices = {})
+                                       std::vector<std::pair<std::wstring, std::wstring>> choices = {}, bool secret = false)
 {
     static bool registered = false;
     if (!registered)
@@ -6356,6 +6388,7 @@ std::optional<std::wstring> PromptText(HWND owner, const std::wstring &title, co
     state.label = label;
     state.value = value;
     state.multiline = multiline;
+    state.secret = secret;
     state.choices = std::move(choices);
     const bool selecting = !state.choices.empty();
     const int width = 478, height = selecting ? 330 : 248;
@@ -9099,15 +9132,21 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
     const auto chatImageRoot = fs::path(g_chatDir);
     const auto chatImageId = chat.id;
     // Chat Defaults are live global controls; chat metadata owns the per-chat runtime and session.
-    const auto harnessSettings = ChatHarnessSettingsForRequest(g_harnessPrefs, chat.runtime);
+    const auto harnessSettings = ChatHarnessSettingsForRequest(g_harnessPrefs, chat.runtime, chat.harnessSettings);
     const bool agentToolsAllowed = harnessSettings.value("tool_approval", std::string("ask")) != "deny";
     const auto requiredBuiltInTool = mayaAgentRuntime ? MayaAgentRequiredBuiltInToolForPrompt(msgs) : std::string();
+    const bool requiresDesktop = requiredBuiltInTool == "desktop_apps";
+    const bool requiredToolEnabled = requiresDesktop
+        ? harnessSettings.value("desktop", false) && maya_plugin_settings::Allowed(harnessSettings, "maya.desktop")
+        : harnessSettings.value("web_search", false) &&
+          maya_plugin_settings::GroupToolEnabled(harnessSettings, "maya.web-research", requiredBuiltInTool);
     if (!requiredBuiltInTool.empty() &&
-        (!agentToolsAllowed || !harnessSettings.value("web_search", false) ||
-         !maya_plugin_settings::GroupToolEnabled(harnessSettings, "maya.web-research", requiredBuiltInTool)))
+        (!agentToolsAllowed || !requiredToolEnabled))
     {
         const auto failure = !agentToolsAllowed
             ? "This request needs Maya Agent's " + requiredBuiltInTool + " tool, but Chat Defaults currently deny all tools. No unverified answer was generated."
+            : requiresDesktop
+            ? "Windows application controls are disabled. Enable Windows computer use in the chat's Workspace menu or Plugins and skills."
             : "This request needs Maya Agent's " + requiredBuiltInTool + " tool, but Web search is disabled in Connect your tools. No unverified answer was generated.";
         PostDone(J_CHAT, {}, failure);
         return;
@@ -9184,6 +9223,16 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                     if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::catalog, "public-catalog", {}, &failure))
                         throw std::runtime_error("Public catalog rejected a schema: " + failure);
                 }
+            if (toolsAllowed && maya_plugin_settings::Allowed(harnessSettings, "maya.public-catalog") &&
+                maya_plugin_settings::Allowed(harnessSettings, "maya.huggingface"))
+                for (const auto &schema : maya_agent_huggingface::ToolSchemas())
+                {
+                    const auto name = schema.at("function").at("name").get<std::string>();
+                    if (!maya_plugin_settings::PublicToolEnabled(harnessSettings, name)) continue;
+                    std::string failure;
+                    if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::catalog, "huggingface", {}, &failure))
+                        throw std::runtime_error("Hugging Face catalog rejected a schema: " + failure);
+                }
             if (toolsAllowed && harnessSettings.value("mail_archive", false) &&
                 !harnessSettings.value("workspace", std::string()).empty() &&
                 maya_plugin_settings::Allowed(harnessSettings, "maya.mail-archive"))
@@ -9209,6 +9258,23 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                     std::string failure;
                     if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::desktop, "windows", {}, &failure))
                         throw std::runtime_error("Maya Agent Windows catalog rejected a built-in schema: " + failure);
+                }
+            if (toolsAllowed && harnessSettings.value("local_tools", false) &&
+                maya_plugin_settings::Allowed(harnessSettings, "maya.local-assistant"))
+                for (const auto &schema : maya_agent_local::ToolSchemas())
+                {
+                    std::string failure;
+                    if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::local, "local", {}, &failure))
+                        throw std::runtime_error("Local tool catalog rejected a schema: " + failure);
+                }
+            if (toolsAllowed && harnessSettings.value("adguard", false) &&
+                maya_plugin_settings::Allowed(harnessSettings, "maya.adguard") &&
+                !harnessSettings.value("adguard_url", std::string()).empty())
+                for (const auto &schema : maya_agent_services::ToolSchemas())
+                {
+                    std::string failure;
+                    if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::catalog, "adguard", {}, &failure))
+                        throw std::runtime_error("AdGuard catalog rejected a schema: " + failure);
                 }
             if (toolsAllowed && !harnessSettings.value("workspace", std::string()).empty() && maya_plugin_settings::Allowed(harnessSettings, "maya.workspace"))
             {
@@ -9303,6 +9369,11 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                     }
                 }
                 if (agentToolsAllowed) MayaAgentAppendSystemPolicy(body["messages"]);
+                if (agentToolsAllowed && harnessSettings.value("local_tools", false) &&
+                    maya_plugin_settings::Allowed(harnessSettings, "maya.local-assistant")) {
+                    try { maya_agent_local::AppendMemoryContext(body["messages"], maya_agent_local::DataDirectory()); }
+                    catch (const std::exception &) { /* A damaged local store must not prevent chat. */ }
+                }
                 if (brokerMcpEnabled && agentToolsAllowed) maya_agent_mcp::AppendBrokerPolicy(body["messages"]);
                 const auto enabledSkills = maya_agent_skills::Enabled(agentSkills);
                 maya_agent_skills::AppendCatalogPolicy(body["messages"], enabledSkills);
@@ -9532,6 +9603,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                                                 registeredTool->kind == maya_agent_catalog::Kind::catalog);
                         const bool workspaceTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::workspace;
                         const bool desktopTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::desktop;
+                        const bool localTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::local;
                         const bool skillTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::skill;
                         const bool brokerTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::broker;
                         const bool externalMcpTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::externalMcp;
@@ -9541,11 +9613,15 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                             result = "Tool use is disabled for this Maya Agent chat.";
                         else if (discoveryTool && !MayaAgentToolSearchArgumentsValid(arguments, &validationFailure))
                             result = "Tool arguments rejected: " + validationFailure;
+                        else if (webTool && maya_agent_services::IsTool(call.name) && !arguments.is_object())
+                            result = "AdGuard arguments must be an object.";
+                        else if (webTool && maya_agent_huggingface::IsTool(call.name) && !arguments.is_object())
+                            result = "Hugging Face arguments must be an object.";
                         else if (webTool && maya_agent_public_catalog::IsTool(call.name) && !maya_agent_public_catalog::ArgumentsValid(call.name, arguments, &validationFailure))
                             result = "Tool arguments rejected: " + validationFailure;
-                        else if (webTool && !maya_agent_public_catalog::IsTool(call.name) && maya_agent_browser::IsTool(call.name) && !maya_agent_browser::ArgumentsValid(call.name, arguments, &validationFailure))
+                        else if (webTool && !maya_agent_services::IsTool(call.name) && !maya_agent_huggingface::IsTool(call.name) && !maya_agent_public_catalog::IsTool(call.name) && maya_agent_browser::IsTool(call.name) && !maya_agent_browser::ArgumentsValid(call.name, arguments, &validationFailure))
                             result = "Tool arguments rejected: " + validationFailure;
-                        else if (webTool && !maya_agent_public_catalog::IsTool(call.name) && !maya_agent_browser::IsTool(call.name) && !MayaAgentWebToolArgumentsValid(call.name, arguments, &validationFailure))
+                        else if (webTool && !maya_agent_services::IsTool(call.name) && !maya_agent_huggingface::IsTool(call.name) && !maya_agent_public_catalog::IsTool(call.name) && !maya_agent_browser::IsTool(call.name) && !MayaAgentWebToolArgumentsValid(call.name, arguments, &validationFailure))
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (call.name == "weather_forecast" && completedWeatherRequests.count(MayaAgentWeatherRequestKey(arguments)))
                             result = "This forecast was already retrieved. Use the existing result or request a different place or duration.";
@@ -9565,13 +9641,14 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (externalMcpTool && (!arguments.is_object() || arguments.dump().size() > 24 * 1024))
                             result = "MCP tool arguments must be a JSON object no larger than 24 KiB.";
-                        else if (!discoveryTool && !webTool && !workspaceTool && !desktopTool && !skillTool && !brokerTool && !externalMcpTool)
+                        else if (!discoveryTool && !webTool && !workspaceTool && !desktopTool && !localTool && !skillTool && !brokerTool && !externalMcpTool)
                             result = "Maya Agent rejected an unregistered tool.";
                         else if (harnessSettings.value("tool_approval", std::string("ask")) == "deny")
                             result = "Tool call denied by the saved Maya Agent policy.";
                         else
                         {
-                            if (registeredTool && maya_agent_catalog::RequiresPerCallApproval(registeredTool->kind, call.name))
+                            if (registeredTool && maya_agent_catalog::RequiresApprovalForAccess(
+                                    registeredTool->kind, call.name, harnessSettings.value("access_mode", std::string("normal"))))
                             {
                                 HarnessRemoteEventFrame approval;
                                 std::string approvalReason = "Maya Agent requests permission to use " + call.name + ".";
@@ -9621,6 +9698,33 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                                     if (agentToolCatalog.Find(name)) exposedAgentTools.insert(name);
                                                 }
                                         result = discovery.dump(2);
+                                        succeeded = true;
+                                    }
+                                    else if (webTool && maya_agent_services::IsTool(call.name))
+                                    {
+                                        result = maya_agent_services::Execute(call.name, arguments,
+                                            harnessSettings.value("adguard_url", std::string()), g_agentToolHandle, g_cancelled);
+                                        succeeded = true;
+                                    }
+                                    else if (webTool && maya_agent_huggingface::IsTool(call.name))
+                                    {
+                                        auto hf = maya_agent_huggingface::Execute(call.name, arguments,
+                                            harnessSettings.value("workspace", std::string()), g_agentToolHandle, g_cancelled);
+                                        result = std::move(hf.text);
+                                        if (!hf.image.empty())
+                                        {
+                                            imageFiles.push_back(StoreAgentToolImage(chatImageRoot, chatImageId, hf.image,
+                                                Json{{"title", "Hugging Face generated image"}}));
+                                            if (health.value("images", false))
+                                            {
+                                                const auto encoded = maya_agent_browser::Base64(
+                                                    reinterpret_cast<const BYTE *>(hf.image.data()), static_cast<DWORD>(hf.image.size()));
+                                                const auto mime = hf.extension == "jpg" ? "jpeg" : hf.extension;
+                                                resultContent.push_back(Json{{"type", "image_url"},
+                                                    {"image_url", {{"url", "data:image/" + mime + ";base64," + encoded}}}});
+                                                resultContent.insert(resultContent.begin(), Json{{"type", "text"}, {"text", result}});
+                                            }
+                                        }
                                         succeeded = true;
                                     }
                                     else if (webTool && maya_agent_public_catalog::IsTool(call.name))
@@ -9684,8 +9788,26 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                     }
                                     else if (desktopTool)
                                     {
-                                        if (!desktopSession) desktopSession = std::make_unique<maya_agent_desktop::Session>();
-                                        result = desktopSession->Execute(call.name, arguments).dump(2);
+                                        if (call.name == "desktop_screenshot")
+                                        {
+                                            const auto bytes = maya_agent_desktop::Screenshot();
+                                            imageFiles.push_back(StoreAgentToolImage(chatImageRoot, chatImageId, bytes,
+                                                Json{{"title", "Windows desktop screenshot"}}));
+                                            result = "Windows desktop screenshot captured across all monitors.";
+                                            if (health.value("images", false))
+                                            {
+                                                const auto encoded = maya_agent_browser::Base64(
+                                                    reinterpret_cast<const BYTE *>(bytes.data()), static_cast<DWORD>(bytes.size()));
+                                                resultContent.push_back(Json{{"type", "image_url"},
+                                                    {"image_url", {{"url", "data:image/png;base64," + encoded}}}});
+                                                resultContent.insert(resultContent.begin(), Json{{"type", "text"}, {"text", result}});
+                                            }
+                                        }
+                                        else
+                                        {
+                                            if (!desktopSession) desktopSession = std::make_unique<maya_agent_desktop::Session>();
+                                            result = desktopSession->Execute(call.name, arguments).dump(2);
+                                        }
                                         succeeded = true;
                                     }
                                     else if (workspaceTool && maya_agent_mail_archive::IsTool(call.name))
@@ -9694,10 +9816,20 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                             harnessSettings.value("workspace", std::string()), &g_cancelled);
                                         succeeded = true;
                                     }
+                                    else if (workspaceTool && call.name == "workspace_git" && arguments.value("action", std::string()) == "pull_request")
+                                    {
+                                        result = maya_agent_services::CreateGitHubPullRequest(arguments, g_agentToolHandle, g_cancelled);
+                                        succeeded = true;
+                                    }
                                     else if (workspaceTool)
                                     {
                                         result = maya_agent_workspace::ExecuteTool(call.name, arguments,
                                             harnessSettings.value("workspace", std::string()), &g_cancelled);
+                                        succeeded = true;
+                                    }
+                                    else if (localTool)
+                                    {
+                                        result = maya_agent_local::Execute(call.name, arguments, g_hwnd, maya_agent_local::DataDirectory());
                                         succeeded = true;
                                     }
                                     else if (skillTool)
@@ -9854,7 +9986,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                             const auto name = tool.value("name", std::string());
                             const bool workspaceTool = name.rfind("workspace_", 0) == 0 || maya_agent_mail_archive::IsTool(name);
                             if (name != "weather_forecast" && name != "image_search" && name != "web_fetch" &&
-                                name != "browser_open" && !workspaceTool) continue;
+                                name != "browser_open" && name != "desktop_apps" && name != "desktop_open_app" &&
+                                !workspaceTool) continue;
                             MayaAgentAppendBuiltInToolCompletedPolicy(body["messages"], name);
                             if (name == "image_search") enabledAgentTools.erase(name);
                         }
@@ -10569,7 +10702,7 @@ void SetPageControls()
     if (g_page != MODELS) g_modelSheetOpen = false;
     if (g_modelSheetOpen) UpdateModelSheetView();
     for (auto h : {g_chatList,    g_chatSearch,    g_newChat,     g_folderMenu,   g_editLast,       g_regenerate,    g_cancelEdit, g_answerOptions, g_chatOptions,
-                   g_contextMeter, g_transcript, g_greeting, g_greetingModel, g_chatModelMenu, g_chatRuntimeToggle, g_ideas[0], g_ideas[1], g_ideas[2], g_ideas[3], g_jumpLatest, g_input, g_send,
+                   g_contextMeter, g_transcript, g_greeting, g_greetingModel, g_chatModelMenu, g_chatRuntimeToggle, g_chatWorkspace, g_ideas[0], g_ideas[1], g_ideas[2], g_ideas[3], g_jumpLatest, g_input, g_send,
                    g_attach, g_voiceButton, g_attachmentMenu, g_reason, g_reasonValue, g_ablate, g_stopAnswer, g_monitorRequests, g_monitorRequestsHeading, g_models, g_catalog, g_modelsHeading, g_catalogHeading, g_catalogDescription, g_modelAddButton, g_pullProgress,
                    g_modelAction, g_modelDelete, g_modelDownload, g_modelCancel, g_modelRefresh, g_modelLoad,
                    g_modelSettingsButton, g_modelSetupCommand, g_modelSettingsEdit, g_modelSettingsPreview, g_modelSettingsPreviewButton,
@@ -10646,7 +10779,7 @@ void SetPageControls()
     {
         SetPageControlVisible(g_voiceButton, SW_SHOW);
         for (auto h : {g_chatList, g_chatSearch, g_newChat, g_folderMenu, g_chatOptions,
-                       g_transcript, g_greeting, g_greetingModel, g_chatModelMenu, g_chatRuntimeToggle,
+                       g_transcript, g_greeting, g_greetingModel, g_chatModelMenu, g_chatRuntimeToggle, g_chatWorkspace,
                        g_ideas[0], g_ideas[1], g_ideas[2], g_ideas[3], g_input, g_send, g_attach,
                        g_reason, g_reasonValue, g_ablate})
             if (h)
@@ -12936,6 +13069,7 @@ void CreateUi()
     g_companionButton = Button(L"● Maya", NativeCompanionButtonId);
     g_chatModelMenu = Button(L"Model menu", NativeChatModelButtonId);
     g_chatRuntimeToggle = Button(L"Use Maya Agent", NativeChatRuntimeToggleId);
+    g_chatWorkspace = Button(L"Choose workspace", NativeChatWorkspaceId);
     g_agentActivity = CreateWindowW(L"STATIC", L"", WS_CHILD | SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX,
                                     0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     if (g_agentActivity) SendMessageW(g_agentActivity, WM_SETFONT, (WPARAM)g_bold, TRUE);
@@ -15813,6 +15947,70 @@ void StartMayaUpdateFromPreflight(HWND owner, bool continueAfterCheck = false, b
     BeginJob(J_UPDATE_START, L"update-start");
 }
 
+void ShowChatWorkspaceMenu(HWND owner)
+{
+    if (g_chat < 0 || g_chat >= static_cast<int>(g_chats.size()) || g_busy != J_NONE) return;
+    auto &chat = g_chats[g_chat];
+    auto settings = ChatHarnessSettingsForRequest(g_harnessPrefs, chat.runtime, chat.harnessSettings);
+    const auto workspace = settings.value("workspace", std::string());
+    const bool full = settings.value("access_mode", std::string("normal")) == "full";
+    const bool desktop = settings.value("desktop", false);
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, 1, workspace.empty() ? L"No workspace selected" : W(workspace).c_str());
+    AppendMenuW(menu, MF_STRING, 2, L"Choose workspace folder…");
+    AppendMenuW(menu, MF_STRING | (workspace.empty() ? MF_GRAYED : 0), 3, L"Clear workspace");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (!full ? MF_CHECKED : 0), 4, L"Normal access · ask for actions");
+    AppendMenuW(menu, MF_STRING | (full ? MF_CHECKED : 0), 5, L"Full access · no tool prompts");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (desktop ? MF_CHECKED : 0), 6, L"Windows computer use");
+    RECT anchor{};
+    GetWindowRect(g_chatWorkspace, &anchor);
+    const UINT selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, anchor.left, anchor.top, 0, owner, nullptr);
+    DestroyMenu(menu);
+    if (!selected || selected == 1) return;
+    if (selected == 2)
+    {
+        BROWSEINFOW browse{};
+        browse.hwndOwner = owner;
+        browse.lpszTitle = L"Choose the local folder for this Maya Agent chat";
+        browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+        PIDLIST_ABSOLUTE folder = SHBrowseForFolderW(&browse);
+        if (!folder) return;
+        std::vector<wchar_t> path(32768, L'\0');
+        const bool ok = SHGetPathFromIDListEx(folder, path.data(), static_cast<DWORD>(path.size()), 0) != FALSE;
+        CoTaskMemFree(folder);
+        if (!ok) { SetText(g_status, L"Windows could not resolve the selected folder."); return; }
+        try { settings["workspace"] = Utf8(maya_agent_workspace::CanonicalWorkspaceRoot(Utf8(path.data())).wstring()); }
+        catch (const std::exception &e) { SetText(g_status, W(e.what())); return; }
+    }
+    else if (selected == 3) settings["workspace"] = "";
+    else if (selected == 4) settings["access_mode"] = "normal";
+    else if (selected == 5 && !full)
+    {
+        if (MessageBoxW(owner, L"Full access runs enabled tools without individual approval. Commands and Windows controls can affect anything your Windows account can access. Only enable it for a trusted task.",
+                        L"Enable full access for this chat?", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) return;
+        settings["access_mode"] = "full";
+    }
+    else if (selected == 6)
+    {
+        if (!desktop && !maya_plugin_settings::Allowed(settings, "maya.desktop"))
+        {
+            SetText(g_status, L"Enable Windows application controls in Plugins and skills first.");
+            return;
+        }
+        settings["desktop"] = !desktop;
+    }
+    else return;
+    settings["composer_override"] = true;
+    const auto previous = chat.harnessSettings;
+    chat.harnessSettings = std::move(settings);
+    if (!SaveChatMetadata(chat)) { chat.harnessSettings = previous; return; }
+    UpdateChatActionButtons();
+    SetText(g_status, L"Workspace and access settings saved for this chat.");
+}
+
 void ShowChatModelMenu(HWND owner, HWND anchor)
 {
     if (!anchor) return;
@@ -16978,7 +17176,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         const auto chatColumn = NativeChatColumnFor(contentX, bodyW, 220, bodyW);
             const int singleLineHeight = NativeComposerMinimumHeight(ComposerInputLineHeight());
             const auto composerPanel = NativeComposerPanelFor(chatColumn.left, chatColumn.width, bodyY, bodyH,
-                                                               g_inputHeight, g_composerExpanded, singleLineHeight);
+                                                               g_inputHeight, g_composerExpanded, singleLineHeight, ChatShowsWorkspaceButton());
             const int composerTop = composerPanel.top + NativeComposerPanelTopPadding;
             const int chatSurfaceBottom = std::max(bodyY + 36, composerPanel.top - 10);
             DrawResponsiveNeonPanel(dc, {chatColumn.left - 4, bodyY + 34, chatColumn.left + chatColumn.width + 4,
@@ -18328,6 +18526,12 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     if (m == WM_TIMER)
     {
+        if (w == 10 && g_harnessPrefs.value("local_tools", false) &&
+            maya_plugin_settings::Allowed(g_harnessPrefs, "maya.local-assistant"))
+        {
+            try { maya_agent_local::Poll(h, maya_agent_local::DataDirectory()); }
+            catch (const std::exception &) { /* Keep the UI responsive if local storage is unavailable. */ }
+        }
         if (w == NativeCompanionVoiceTimerId)
         {
             if (!g_companionVoiceConversation) { KillTimer(h, NativeCompanionVoiceTimerId); return 0; }
@@ -18936,6 +19140,11 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             ShowChatModelMenu(h, id == NativeGreetingModelButtonId ? g_greetingModel : g_chatModelMenu);
             return 0;
         }
+        if (id == NativeChatWorkspaceId && HIWORD(w) == BN_CLICKED && g_page == CHAT)
+        {
+            ShowChatWorkspaceMenu(h);
+            return 0;
+        }
         if (id == NativeChatRuntimeToggleId && HIWORD(w) == BN_CLICKED && g_page == CHAT && hasSelectedChat)
         {
             if (g_busy != J_NONE) return 0;
@@ -18946,7 +19155,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 chat.runtime = "maya";
             else
             {
-                auto settings = ChatHarnessSettingsForRequest(g_harnessPrefs, "maya-agent");
+                auto settings = ChatHarnessSettingsForRequest(g_harnessPrefs, "maya-agent", chat.harnessSettings);
                 settings["runtime"] = "maya-agent";
                 chat.runtime = "maya-agent";
                 chat.harnessSettings = std::move(settings);
@@ -18962,6 +19171,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                 ? L"This chat now uses Maya Agent with Maya's selected model."
                 : L"This chat now uses Maya directly.");
             UpdateChatActionButtons();
+            Layout();
             RenderChat();
             return 0;
         }

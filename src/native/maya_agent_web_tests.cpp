@@ -359,6 +359,11 @@ int main(int argc, char **argv)
     assert(MayaAgentWeatherPlaceMatches("Oradea, RO", OradeaPlace));
     assert(!MayaAgentWeatherPlaceMatches("Oradea, Hungary", OradeaPlace));
     assert(!MayaAgentWeatherPlaceMatches("the", Json{{"name", "The Bronx"}}));
+    const Json TimisoaraPlace{{"name", "Timi\xc8\x99oara"}, {"country", "Romania"}, {"country_code", "RO"}};
+    assert(MayaAgentWeatherPlaceMatches("Timisoara", TimisoaraPlace));
+    assert(MayaAgentWeatherPlaceMatches("TIMI\xc5\x9fOARA, RO", TimisoaraPlace));
+    assert(!MayaAgentWeatherPlaceMatches("Timisoara, Hungary", TimisoaraPlace));
+    assert(!MayaAgentWeatherPlaceMatches("Timis", TimisoaraPlace));
     assert(!MayaAgentShouldForceWeatherForecast(Json::array({Json{{"role", "user"},
         {"content", "Search online for the Maya release."}}})));
     const Json currentNewsMessages = Json::array({Json{{"role", "user"},

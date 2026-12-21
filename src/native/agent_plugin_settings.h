@@ -4,6 +4,7 @@
 #include "maya_agent_catalog.h"
 #include "agent_skills.h"
 #include "maya_agent_public_catalog.h"
+#include "maya_agent_huggingface.h"
 
 namespace maya_plugin_settings
 {
@@ -29,7 +30,7 @@ inline const char *PublicGroup(const std::string &name)
 
 inline bool PublicToolEnabled(const Json &settings, const std::string &name)
 {
-    return maya_agent_public_catalog::IsTool(name) && Allowed(settings, "maya.public-catalog") &&
+    return (maya_agent_public_catalog::IsTool(name) || maya_agent_huggingface::IsTool(name)) && Allowed(settings, "maya.public-catalog") &&
            Allowed(settings, PublicGroup(name)) && Allowed(settings, PublicToolId(name));
 }
 
@@ -64,6 +65,9 @@ inline std::vector<std::string> GroupTools(const std::string &id)
         const auto name = schema.at("function").at("name").get<std::string>();
         if (id == PublicGroup(name)) names.push_back(name);
     }
+    if (id == "maya.huggingface")
+        for (const auto &schema : maya_agent_huggingface::ToolSchemas())
+            names.push_back(schema.at("function").at("name").get<std::string>());
     return names;
 }
 
@@ -158,6 +162,8 @@ inline std::vector<Card> Cards(const Json &settings, const std::vector<maya_agen
         bool configured = p.id == "maya.web-research" ? settings.value("web_search", true) :
             p.id == "maya.workspace" ? !settings.value("workspace", std::string()).empty() :
             p.id == "maya.desktop" ? settings.value("desktop", false) :
+            p.id == "maya.local-assistant" ? settings.value("local_tools", false) :
+            p.id == "maya.adguard" ? settings.value("adguard", false) :
             p.id == "maya.mail-archive" ? settings.value("mail_archive", false) && !settings.value("workspace", std::string()).empty() :
             p.id == "maya.broker-media" ? settings.value("mcp", false) : true;
         cards.push_back({p.id, p.title, p.summary, "Plugin", configured && Allowed(settings, p.id), 0});
@@ -167,7 +173,7 @@ inline std::vector<Card> Cards(const Json &settings, const std::vector<maya_agen
     {
         cards.push_back({group.first, group.second,
             group.first == "maya.github" ? "Search and inspect public repositories, issues and releases."
-                                        : "Search and inspect public models, datasets and Spaces.",
+                                        : "Search the Hub, read and download files, use hosted inference, and manage repositories with saved accounts.",
             "Plugin", Allowed(settings, "maya.public-catalog") && Allowed(settings, group.first), 0});
     }
     const auto catalogCards = CatalogConnectors(settings, catalog);

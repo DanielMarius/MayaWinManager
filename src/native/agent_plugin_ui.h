@@ -685,8 +685,88 @@ normal_command:
                 MessageBoxW(g_hwnd, L"Each connector call requires approval. To change its connection or credentials, import its configuration again from Chat defaults.", W(c.title).c_str(), MB_OK | MB_ICONINFORMATION);
             else if (c.id == "maya.vision")
                 MessageBoxW(g_hwnd, L"This switch controls image and video input for Maya Agent. Maya Engine must also report the matching Vision capability. Engine settings are managed separately in Maya.", W(c.title).c_str(), MB_OK | MB_ICONINFORMATION);
+            else if (c.id == "maya.local-assistant")
+            {
+                try
+                {
+                    const auto directory = maya_agent_local::DataDirectory();
+                    const auto data = maya_agent_local::Load(directory);
+                    const auto details = L"Preferences, events and reminders are encrypted for this Windows user.\n"
+                        L"Reminders appear while Win-Manager is running. Use the plugin toggle to allow these tools.\n\n"
+                        L"Saved preferences: " + std::to_wstring(data.at("memory").size()) +
+                        L"\nEvents: " + std::to_wstring(data.at("events").size()) +
+                        L"\nReminders: " + std::to_wstring(data.at("reminders").size()) + L"\n\n" + directory.wstring();
+                    MessageBoxW(g_hwnd, details.c_str(), W(c.title).c_str(), MB_OK | MB_ICONINFORMATION);
+                }
+                catch (const std::exception &error)
+                {
+                    MessageBoxW(g_hwnd, W(error.what()).c_str(), W(c.title).c_str(), MB_OK | MB_ICONWARNING);
+                }
+            }
+            else if (c.id == "maya.huggingface")
+            {
+                try
+                {
+                    maya_broker::HfAccountStore store;
+                    const auto accounts = store.List();
+                    std::wstring names = L"Saved account aliases:\n";
+                    for (const auto &account : accounts)
+                        if (account.id != maya_broker::HfPublicAccountId) names += account.id + L"  -  " + account.label + L"\n";
+                    names += L"\nAdd or update an account? Tokens are stored in Windows Credential Manager.";
+                    if (MessageBoxW(g_hwnd, names.c_str(), L"Hugging Face accounts", MB_YESNO | MB_ICONQUESTION) != IDYES) return true;
+                    auto alias = PromptText(g_hwnd, L"Hugging Face account", L"Account alias (letters, digits, hyphens or underscores)", L"", false);
+                    if (!alias) return true;
+                    if (!maya_broker::IsValidHfAccountAlias(*alias))
+                    {
+                        MessageBoxW(g_hwnd, L"Use 1-48 letters, digits, hyphens or underscores.", L"Hugging Face account", MB_ICONWARNING);
+                        return true;
+                    }
+                    const bool exists = std::any_of(accounts.begin(), accounts.end(), [&](const auto &account) {
+                        return CompareStringOrdinal(account.id.c_str(), -1, alias->c_str(), -1, TRUE) == CSTR_EQUAL;
+                    });
+                    if (exists && MessageBoxW(g_hwnd, L"Replace the saved token for this alias?", L"Hugging Face account",
+                                               MB_YESNO | MB_ICONWARNING) != IDYES) return true;
+                    auto input = PromptText(g_hwnd, L"Hugging Face token", L"Enter the token for this account alias.", L"", false, {}, true);
+                    if (!input) return true;
+                    maya_agent_services::Credential token;
+                    token.value = std::move(*input);
+                    store.Save(*alias, *alias, maya_broker::SecretText(std::move(token.value)));
+                    SetText(g_status, L"Hugging Face account saved in Windows Credential Manager.");
+                }
+                catch (const std::exception &error)
+                {
+                    MessageBoxW(g_hwnd, W(error.what()).c_str(), L"Hugging Face account", MB_ICONWARNING);
+                }
+            }
+            else if (c.id == "maya.github" || c.id == "maya.adguard")
+            {
+                const bool adguard = c.id == "maya.adguard";
+                auto settings = g_harnessPrefs;
+                if (adguard)
+                {
+                    auto address = PromptText(g_hwnd, L"AdGuard Home", L"Private IPv4 HTTP(S) address, e.g. http://192.168.1.1:3000",
+                        W(settings.value("adguard_url", std::string())), false);
+                    if (!address) return true;
+                    try { (void)maya_agent_services::ParseAddress(Utf8(*address)); }
+                    catch (const std::exception &) { MessageBoxW(g_hwnd, L"Use a private or loopback IPv4 address with no path or credentials.", L"AdGuard Home", MB_ICONWARNING); return true; }
+                    settings["adguard_url"] = Utf8(*address);
+                    if (!Save(settings)) return true;
+                    g_harnessPrefs = NormalizeHarnessChatSettings(settings);
+                }
+                auto token = PromptText(g_hwnd, adguard ? L"AdGuard credentials" : L"GitHub token",
+                    adguard ? L"Optional username:password. HTTP sends credentials unencrypted." :
+                              L"GitHub personal access token for creating pull requests.", L"", false, {}, true);
+                if (token)
+                {
+                    const bool valid = !token->empty() && (!adguard || token->find(L':') != std::wstring::npos);
+                    const bool saved = valid && maya_agent_mcp_config::WriteCredential(
+                        adguard ? maya_agent_services::AdGuardTarget : maya_agent_services::GitHubTarget, *token);
+                    if (!token->empty()) SecureZeroMemory(token->data(), token->size() * sizeof(wchar_t));
+                    SetText(g_status, saved ? L"Credential saved in Windows Credential Manager." : L"Credential was not saved.");
+                }
+            }
             else if (c.kind == "Tool")
-                MessageBoxW(g_hwnd, L"This read-only tool requires the GitHub and Hugging Face plugin. It is offered to Maya Agent only when both switches are enabled.", W(c.title).c_str(), MB_OK | MB_ICONINFORMATION);
+                MessageBoxW(g_hwnd, L"This tool is offered to Maya Agent when its GitHub or Hugging Face plugin and the tool switch are enabled. Account, upload and inference operations require approval in Normal access.", W(c.title).c_str(), MB_OK | MB_ICONINFORMATION);
             else ShowPage(c.id == "maya.github" || c.id == "maya.huggingface" ? CONNECT : CHAT_DEFAULTS);
         }
         else if (c.kind == "Catalog") ToggleCatalogConnector(c.id, g_hwnd);
@@ -722,6 +802,14 @@ normal_command:
             if (c.id == "maya.desktop") settings["desktop"] = !c.enabled;
             if (c.id == "maya.broker-media") settings["mcp"] = !c.enabled;
             if (c.id == "maya.mail-archive") settings["mail_archive"] = !c.enabled;
+            if (c.id == "maya.local-assistant") settings["local_tools"] = !c.enabled;
+            if (c.id == "maya.adguard") {
+                if (!c.enabled && settings.value("adguard_url", std::string()).empty()) {
+                    MessageBoxW(g_hwnd, L"Configure the AdGuard address in this plugin's Settings first.", L"AdGuard Home", MB_ICONINFORMATION);
+                    return true;
+                }
+                settings["adguard"] = !c.enabled;
+            }
             Save(settings);
         }
     }

@@ -2832,3 +2832,17 @@ Daniel's clarified target is one native Maya Win-Manager agent harness over Maya
 - [x] Built signed isolated x64 candidate `builds\WinManager\.build-20261216-053700-881-2e31c6`; PE and Authenticode checks passed. The Worker update fixture passed, including the new Maya-local runtime case. It did not contact the production Maya API.
 - [x] Final read-only check: Maya still owns the listener on `0.0.0.0:8082` (PID 29076). No Maya or DMS process was stopped, restarted, or modified. No Win-Manager process was present at the final check.
 - [ ] The currently running Maya tree still has open processes using the DMS Python executable. Do not move that Python directory while those processes are live. After an explicitly authorized Maya restart, confirm every Maya child resolves under `Maya-XS`; only move an item if it is proven Maya-owned and not needed by DMS.
+
+## Maya Agent workspace and connected tools - 2026-12-21
+
+The goal is a standalone native Windows agent with a selectable workspace and explicit access modes. Maya Engine continues to provide inference. DeepSeek Harness, Drakula and Hermes remain optional references.
+
+- [x] Add composer workspace selection and per-chat Normal/Full access. Normal asks for changes, commands and desktop interaction. Full allows enabled tools to run without per-call approval. Workspace shell commands can access the wider system and network.
+- [x] Add workspace file listing, search, read, log tail, backed-up edits, creation, development commands, PowerShell and Git status, selected-file commits, push and GitHub pull requests.
+- [x] Add Windows app discovery, launch, accessible window controls and desktop screenshots. Screenshot content is attached to chat and passed to a vision-capable model when available.
+- [x] Normalize place names with accents and country matching for Open-Meteo forecasts. Ask for the country when results are ambiguous.
+- [x] Add per-user DPAPI-encrypted preferences, local calendar events, reminders and Windows notifications. Scheduled notifications require Win-Manager to be running with the plugin enabled.
+- [x] Add opt-in AdGuard Home status, statistics, query log, custom rules and filter subscription controls for private IPv4 addresses. Configure the endpoint and optional credentials in Plugins/Skills. HTTP credentials travel unencrypted, so use HTTPS where available.
+- [x] Add Hugging Face inference, public and authenticated file access, model cards, dataset samples, paper search, account/repository listing, repository creation, file upload and Space pause/restart. Configure accounts in Plugins/Skills without starting Broker. Tokens use Windows Credential Manager. Transfers stream to new workspace files up to 100 GiB; basic LFS uploads support files up to 5 GiB. Unsupported transfer methods fail explicitly.
+- [x] Run isolated native regression tests, including private desktop/UI Automation, workspace boundaries, approvals, encrypted local data and transfer URL validation. Check public Hugging Face and Open-Meteo endpoints and read-only Windows app discovery. Build a locally signed x64 candidate without replacing the running application.
+- [ ] Verify model-driven selection and live desktop screenshot, notifications, authenticated Hugging Face writes/inference, GitHub writes and AdGuard access with the user's own configured services. These require explicit in-app actions and were not performed by the isolated fixtures.

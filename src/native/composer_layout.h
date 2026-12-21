@@ -7,6 +7,7 @@ constexpr int NativeComposerExpandedRowVerticalPadding = 8;
 constexpr int NativeComposerToolbarHeight = 36;
 constexpr int NativeComposerButtonWidth = 36;
 constexpr int NativeComposerFilesButtonWidth = 72;
+constexpr int NativeComposerWorkspaceButtonWidth = 166;
 constexpr int NativeComposerSendButtonWidth = 36;
 constexpr int NativeComposerMaxWidth = 768;
 constexpr int NativeComposerInlineMinimumWidth = 520;
@@ -97,11 +98,13 @@ inline constexpr bool NativeResponsiveScaleAllowedForFixedOffsetPage(bool fixedO
 }
 
 inline constexpr bool NativeComposerUsesInlineLayout(int inputHeight, int chatWidth, bool expanded = false,
-                                                      int singleLineHeight = NativeComposerInputMinHeight) noexcept
+                                                      int singleLineHeight = NativeComposerInputMinHeight,
+                                                      bool workspaceButton = false) noexcept
 {
     // Match Maya Web's compact grid on normal desktop widths. Only move the input
     // above the toolbar when the composer is tall or the column cannot fit its controls.
-    return !expanded && chatWidth >= NativeComposerInlineMinimumWidth && inputHeight <= singleLineHeight;
+    return !expanded && chatWidth >= NativeComposerInlineMinimumWidth +
+        (workspaceButton ? NativeComposerWorkspaceButtonWidth + 6 : 0) && inputHeight <= singleLineHeight;
 }
 
 inline constexpr bool NativeComposerShowsFilesButton(int, bool hasAttachments) noexcept
@@ -109,14 +112,21 @@ inline constexpr bool NativeComposerShowsFilesButton(int, bool hasAttachments) n
     return hasAttachments;
 }
 
+inline constexpr int NativeComposerWorkspaceRowHeight(int width, bool workspaceButton) noexcept
+{
+    return workspaceButton && width < NativeComposerInlineMinimumWidth + NativeComposerWorkspaceButtonWidth + 6
+        ? NativeComposerToolbarHeight + NativeComposerRowsGap : 0;
+}
+
 inline int NativeComposerDockTop(int bodyY, int bodyHeight, int inputHeight, int chatWidth,
                                  bool expanded = false,
-                                 int singleLineHeight = NativeComposerInputMinHeight) noexcept
+                                 int singleLineHeight = NativeComposerInputMinHeight,
+                                 bool workspaceButton = false) noexcept
 {
-    const int padding = NativeComposerUsesInlineLayout(inputHeight, chatWidth, expanded, singleLineHeight)
+    const int padding = NativeComposerUsesInlineLayout(inputHeight, chatWidth, expanded, singleLineHeight, workspaceButton)
         ? NativeComposerBottomInset + NativeComposerPanelBottomPaddingFor(expanded)
         : NativeComposerDockInsetFor(expanded);
-    return bodyY + bodyHeight - inputHeight - padding;
+    return bodyY + bodyHeight - inputHeight - padding - NativeComposerWorkspaceRowHeight(chatWidth, workspaceButton);
 }
 
 inline int NativeComposerReasoningButtonWidthFor(int labelPixelWidth) noexcept
@@ -130,16 +140,18 @@ inline int NativeComposerReasoningButtonWidthFor(int labelPixelWidth) noexcept
 inline int NativeComposerInputTextWidth(int composerWidth, bool hasFiles = false,
                                         bool showAblation = false,
                                         int reasoningButtonWidth = NativeComposerReasoningButtonWidth,
-                                        int singleLineHeight = NativeComposerInputMinHeight) noexcept
+                                        int singleLineHeight = NativeComposerInputMinHeight,
+                                        bool workspaceButton = false) noexcept
 {
-    if (NativeComposerUsesInlineLayout(singleLineHeight, composerWidth, false, singleLineHeight))
+    if (NativeComposerUsesInlineLayout(singleLineHeight, composerWidth, false, singleLineHeight, workspaceButton))
     {
         const int leftControls = NativeComposerPanelSidePadding + NativeComposerButtonWidth + 6 +
                                  (hasFiles ? 6 + NativeComposerFilesButtonWidth : 0) + 6;
         const int rightControls = 6 + std::max(0, reasoningButtonWidth) +
                                   (showAblation ? 6 + 108 : 0) + 6 + NativeComposerSendButtonWidth +
                                   NativeComposerPanelSidePadding + 2 * NativeComposerEditMargin;
-        return std::max(0, composerWidth - leftControls - rightControls);
+        return std::max(0, composerWidth - leftControls - rightControls -
+                           (workspaceButton ? NativeComposerWorkspaceButtonWidth + 6 + 36 : 0));
     }
     return std::max(0, composerWidth - 2 * NativeComposerPanelSidePadding - 2 * NativeComposerEditMargin);
 }
@@ -192,12 +204,13 @@ struct NativeComposerPanelLayout
 inline NativeComposerPanelLayout NativeComposerPanelFor(int chatLeft, int chatWidth, int bodyY,
                                                          int bodyHeight, int inputHeight,
                                                          bool expanded = false,
-                                                         int singleLineHeight = NativeComposerInputMinHeight) noexcept
+                                                         int singleLineHeight = NativeComposerInputMinHeight,
+                                                         bool workspaceButton = false) noexcept
 {
     const auto composer = NativeComposerBounds(chatLeft, chatWidth);
     const int composerWidth = composer.width;
     const int dockTop = NativeComposerDockTop(bodyY, bodyHeight, inputHeight, composerWidth, expanded,
-                                               singleLineHeight);
+                                               singleLineHeight, workspaceButton);
     return {composer.left, dockTop - NativeComposerPanelTopPaddingFor(expanded),
             composer.left + composerWidth, bodyY + bodyHeight - NativeComposerBottomInset};
 }

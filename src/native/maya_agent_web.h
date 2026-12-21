@@ -1969,13 +1969,38 @@ inline std::string MayaAgentWeatherAnswerFromToolResult(const std::string &resul
     return days ? answer : std::string();
 }
 
+// Compare canonical place names without losing their original spelling in the result.
+inline std::string MayaAgentPlaceKey(std::string value)
+{
+    value = MayaAgentTrimToolArgumentText(std::move(value));
+    if (value.empty()) return {};
+    const auto source = Wide(value);
+    const int size = NormalizeString(NormalizationD, source.data(), static_cast<int>(source.size()), nullptr, 0);
+    if (size <= 0) return {};
+    std::wstring decomposed(size, L'\0');
+    const int count = NormalizeString(NormalizationD, source.data(), static_cast<int>(source.size()), decomposed.data(), size);
+    if (count <= 0) return {};
+    decomposed.resize(count);
+    std::vector<WORD> types(count);
+    if (!GetStringTypeW(CT_CTYPE3, decomposed.data(), count, types.data())) return {};
+    std::wstring stripped;
+    for (int i = 0; i < count; ++i)
+        if (!(types[i] & C3_NONSPACING)) stripped.push_back(decomposed[i]);
+    if (stripped.empty()) return {};
+    const int lowerSize = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, stripped.data(),
+                                        static_cast<int>(stripped.size()), nullptr, 0, nullptr, nullptr, 0);
+    if (lowerSize <= 0) return {};
+    std::wstring lower(lowerSize, L'\0');
+    if (!LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, stripped.data(),
+                       static_cast<int>(stripped.size()), lower.data(), lowerSize, nullptr, nullptr, 0)) return {};
+    return Utf8(lower);
+}
+
+#pragma comment(lib, "Normaliz.lib")
+
 inline bool MayaAgentWeatherPlaceMatches(const std::string &location, const Json &place)
 {
-    const auto normalize = [](std::string value) {
-        value = MayaAgentTrimToolArgumentText(std::move(value));
-        std::transform(value.begin(), value.end(), value.begin(), MayaAgentAsciiLower);
-        return value;
-    };
+    const auto normalize = [](const std::string &value) { return MayaAgentPlaceKey(value); };
     const auto comma = location.find(',');
     const auto city = normalize(location.substr(0, comma));
     if (city.empty() || city != normalize(MayaAgentWebString(place, "name"))) return false;
@@ -1992,7 +2017,7 @@ inline std::string MayaAgentOpenMeteoForecast(const std::string &location, int d
         throw std::runtime_error("Weather needs a city or place name, optionally followed by its country.");
     const auto city = MayaAgentTrimToolArgumentText(location.substr(0, location.find(',')));
     const auto geocoded = MayaAgentOpenMeteoGet(L"geocoding-api.open-meteo.com",
-        "/v1/search?name=" + maya_agent_search::EncodeQuery(city) + "&count=5&language=en&format=json",
+        "/v1/search?name=" + maya_agent_search::EncodeQuery(city) + "&count=10&language=en&format=json",
         active, cancelled);
     const auto results = geocoded.find("results");
     if (results == geocoded.end() || !results->is_array() || results->empty())
@@ -2002,6 +2027,15 @@ inline std::string MayaAgentOpenMeteoForecast(const std::string &location, int d
     });
     if (match == results->end())
         throw std::runtime_error("Open-Meteo did not return an exact place match. Specify the city and country.");
+    if (location.find(',') == std::string::npos)
+    {
+        const auto country = MayaAgentWebString(*match, "country_code");
+        for (auto it = std::next(match); it != results->end(); ++it)
+            if (it->is_object() && MayaAgentWeatherPlaceMatches(location, *it) &&
+                !country.empty() && !MayaAgentWebString(*it, "country_code").empty() &&
+                country != MayaAgentWebString(*it, "country_code"))
+                throw std::runtime_error("Several countries have a matching city. Specify the country.");
+    }
     const auto &place = *match;
     if (!place.is_object() || !place.contains("latitude") || !place["latitude"].is_number() ||
         !place.contains("longitude") || !place["longitude"].is_number())
