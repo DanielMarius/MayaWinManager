@@ -43,6 +43,22 @@ if (!$CandidateOnly -and !(Test-Path -LiteralPath (Join-Path $mayaRoot 'maya.py'
 }
 if (!(Test-Path -LiteralPath $VcVars64Path -PathType Leaf)) { throw "Visual Studio x64 setup not found: $VcVars64Path" }
 
+# Signed executables built under a Low-integrity workspace can inherit that
+# label and lose access to the user's DPAPI pairing identity at startup.
+function Set-MayaSignedExecutableIntegrity([string]$Path) {
+    $allowed = @('MayaNative.exe', 'MayaManagerWorker.exe', 'MayaMobileBridge.exe')
+    if (!$signingCertificate -or $allowed -notcontains [IO.Path]::GetFileName($Path) -or
+        ((Get-Item -LiteralPath $Path).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Cannot label an unverified executable: $Path"
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or
+        $signature.SignerCertificate.Thumbprint -ne $signingCertificate.Thumbprint) {
+        throw "Cannot label an executable without the expected local signature: $Path"
+    }
+    & (Join-Path $env:SystemRoot 'System32\icacls.exe') $Path /setintegritylevel M | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not set standard integrity on $Path." }
+}
 $parts = $version.Split('.')
 $fileVersion = "$($parts[0]),$($parts[1]),$($parts[2]),0"
 $manifestVersion = "$($parts[0]).$($parts[1]).$($parts[2]).0"
@@ -263,6 +279,7 @@ foreach ($name in $outputs) {
             $signature.SignerCertificate.Thumbprint -ne $signingCertificate.Thumbprint) {
             throw "Windows did not validate the expected local publisher signature: $candidate"
         }
+        Set-MayaSignedExecutableIntegrity $candidate
         Write-Output "$name | signature verified before installation"
     }
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate)
@@ -307,6 +324,7 @@ foreach ($name in $outputs) {
     if ($signingCertificate) {
         & $signTool verify /pa $target | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed: $target" }
+        Set-MayaSignedExecutableIntegrity $target
         Write-Output "$name | signed by $localSigningSubject"
     } else {
         Write-Output "$name | unsigned by explicit -AllowUnsigned override"

@@ -10,7 +10,7 @@
 
 namespace maya_mobile
 {
-constexpr UINT RequestMessage = WM_APP + 92;
+constexpr UINT RequestMessage = WM_APP + 92, ExitMessage = WM_APP + 93;
 constexpr DWORD MaxFrame = 1024 * 1024;
 constexpr DWORD MaxImage = 450000;
 inline std::string EncodeImage(const std::string &bytes)
@@ -145,13 +145,18 @@ class Bridge
                 if (error == ERROR_PIPE_CONNECTED) ok = TRUE;
                 else if (error == ERROR_IO_PENDING)
                 {
-                    HANDLE events[] = {stop_, ov.hEvent};
-                    if (WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0+1)
+                    HANDLE events[] = {stop_, ov.hEvent, child_};
+                    if (WaitForMultipleObjects(3, events, FALSE, INFINITE) == WAIT_OBJECT_0+1)
                     { DWORD n = 0; ok = GetOverlappedResult(pipe_, &ov, &n, FALSE); }
-                    else { DWORD n = 0; CancelIoEx(pipe_, &ov); GetOverlappedResult(pipe_, &ov, &n, TRUE); }
+                    else
+                    {
+                        DWORD n = 0; CancelIoEx(pipe_, &ov); GetOverlappedResult(pipe_, &ov, &n, TRUE);
+                        ok = FALSE;
+                    }
                 }
             }
             CloseHandle(ov.hEvent);
+            if (!ok) break;
             ULONG clientPid = 0;
             if (ok && GetNamedPipeClientProcessId(pipe_, &clientPid) && clientPid == pid_ &&
                 WaitForSingleObject(child_, 0) == WAIT_TIMEOUT)
@@ -168,7 +173,9 @@ class Bridge
                             if (reply.size() <= MaxFrame)
                             {
                                 DWORD n = static_cast<DWORD>(reply.size());
-                                if (Io(true, &n, sizeof(n))) Io(true, reply.data(), n);
+                                unsigned char ack = 0;
+                                if (Io(true, &n, sizeof(n)) && Io(true, reply.data(), n))
+                                    Io(false, &ack, 1); // The client must consume the reply before disconnect.
                             }
                         }
                     }
@@ -177,10 +184,12 @@ class Bridge
             }
             DisconnectNamedPipe(pipe_);
         }
+        if (!stopping_) PostMessageW(owner_, ExitMessage, pid_, 0);
     }
 public:
     ~Bridge() { Stop(); }
     bool Running() const { return child_ && WaitForSingleObject(child_, 0) == WAIT_TIMEOUT; }
+    DWORD ProcessId() const { return pid_; }
     bool Start(HWND owner, const std::wstring &exe, const std::wstring &whisper, const std::wstring &model)
     {
         if (child_ || !maya_voice::AbsoluteFile(exe) || maya_voice::QuotedPath(exe).empty()) return false;

@@ -1,5 +1,12 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 27 - Android pairing
+
+- Keep the mobile bridge pipe open until its reply is read, and handle startup notifications from older Managers.
+- Reset failed pairing state and show the bridge error. Enable the QR button after pairing is ready.
+- Check reply acknowledgements in the mobile protocol and desktop fixtures.
+- Normalize integrity labels on verified locally signed executables during builds to keep Android pairing available in Low-integrity workspaces.
+
 ## 0.0.10 Rev 26 - Daniel Talk capability audit
 
 - Report registered tools and setup limits directly in Chat, including empty workspaces, optional Outlook, local memory and screenshots.

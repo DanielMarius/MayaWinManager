@@ -118,13 +118,18 @@ internal static class MayaMobileBridge
         if (n < 1 || n > 1024 * 1024) throw new InvalidDataException();
         return new UTF8Encoding(false, true).GetString(ReadExact(stream, n));
     }
-    static string Manager(object message)
+    static string Manager(object message, bool notification = false)
     {
         using (var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.None))
         {
             pipe.Connect(5000);
             WriteFrame(pipe, Json.Serialize(message));
-            return ReadFrame(pipe);
+            string reply;
+            try { reply = ReadFrame(pipe); }
+            catch (IOException) { if (!notification) throw; return String.Empty; }
+            // Keep the pipe open until the Manager knows the reply was read.
+            try { pipe.WriteByte(0xA5); pipe.Flush(); } catch (IOException) { }
+            return reply;
         }
     }
     static string Header(Stream stream)
@@ -268,7 +273,7 @@ internal static class MayaMobileBridge
                     var bound = new List<string>();
                     foreach (var listener in listeners) bound.Add(((IPEndPoint)listener.LocalEndpoint).Address.ToString());
                     Manager(new { op = "hello", fingerprint = fingerprint, code = PairCode, port = port,
-                                  address = address, addresses = String.Join(", ", bound.ToArray()) });
+                                  address = address, addresses = String.Join(", ", bound.ToArray()) }, true);
                     var sockets = new Dictionary<Socket, TcpListener>();
                     foreach (var listener in listeners) sockets.Add(listener.Server, listener);
                     while (true)
@@ -295,19 +300,19 @@ internal static class MayaMobileBridge
         }
         catch (NoLanException)
         {
-            try { Manager(new { op = "failure", error = "No private IPv4 LAN interface is available." }); }
+            try { Manager(new { op = "failure", error = "No private IPv4 LAN interface is available." }, true); }
             catch (Exception) { }
             return 1;
         }
         catch (SocketException)
         {
-            try { Manager(new { op = "failure", error = "LAN pairing could not open port 8765. Check whether another application is using it." }); }
+            try { Manager(new { op = "failure", error = "LAN pairing could not open port 8765. Check whether another application is using it." }, true); }
             catch (Exception) { }
             return 1;
         }
         catch (Exception)
         {
-            try { Manager(new { op = "failure", error = "Encrypted LAN pairing could not start. Check the Windows user identity and bridge installation." }); }
+            try { Manager(new { op = "failure", error = "Encrypted LAN pairing could not start. Check the Windows user identity and bridge installation." }, true); }
             catch (Exception) { }
             return 1;
         }

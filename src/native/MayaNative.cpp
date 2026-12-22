@@ -16228,6 +16228,7 @@ std::wstring MobileLanAddresses()
 void ShowMobilePairing()
 {
     using namespace maya_plugin_ui;
+    EnableWindow(mobileCopy, g_mobileBridge.Running() && g_mobilePort && !g_mobileCode.empty());
     if (!g_mobileBridge.Running())
     {
         SetText(mobileStatus, g_mobileError.empty() ? L"LAN pairing is off. Enable it to generate an encrypted pairing QR." : g_mobileError);
@@ -16256,9 +16257,9 @@ void ShowMobilePairingQr()
         if (end == std::wstring::npos) break;
         start = end + 2;
     }
-    POINT p{}; GetCursorPos(&p);
+    RECT button{}; GetWindowRect(maya_plugin_ui::mobileCopy, &button);
     const UINT choice = addresses.size() == 1 ? 1 :
-        TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, g_hwnd, nullptr);
+        TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, button.left, button.bottom, 0, g_hwnd, nullptr);
     DestroyMenu(menu);
     if (choice && choice <= addresses.size() &&
         !maya_pair_qr::Show(g_hwnd, g_inst, addresses[choice-1], g_mobilePort, g_mobileFingerprint, g_mobileCode))
@@ -16274,6 +16275,7 @@ void ToggleMobileBridge()
         return;
     }
     g_mobileBridge.Stop();
+    g_mobilePort = 0; g_mobileCode.clear(); g_mobileFingerprint.clear(); g_mobileAddresses.clear();
     g_mobileError.clear();
     const auto executable = g_managerRoot / L"MayaMobileBridge.exe";
     if (!MayaAuthenticodeValid(executable))
@@ -16483,6 +16485,14 @@ Json HandleMobileRequest(const Json &input)
 
 LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
+    if (m == maya_mobile::ExitMessage && w == g_mobileBridge.ProcessId())
+    {
+        g_mobileBridge.Stop();
+        g_mobilePort = 0; g_mobileCode.clear(); g_mobileFingerprint.clear(); g_mobileAddresses.clear();
+        if (g_mobileError.empty()) g_mobileError = L"Pairing bridge stopped before it could complete startup. Try enabling pairing again.";
+        ShowMobilePairing();
+        return 0;
+    }
     if (m == maya_mobile::RequestMessage)
     {
         std::unique_ptr<std::shared_ptr<maya_mobile::Request>> packet(

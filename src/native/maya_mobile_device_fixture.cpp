@@ -47,7 +47,8 @@ bool ConnectBridge(HANDLE pipe, DWORD pid)
 }
 bool FinishReply(HANDLE pipe, const Json &value)
 {
-    const bool ok = WriteJson(pipe, value) && FlushFileBuffers(pipe);
+    unsigned char ack = 0;
+    const bool ok = WriteJson(pipe, value) && ReadAll(pipe, &ack, 1) && ack == 0xA5;
     DisconnectNamedPipe(pipe);
     return ok;
 }

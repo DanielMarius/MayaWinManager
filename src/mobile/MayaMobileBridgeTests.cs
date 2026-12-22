@@ -71,6 +71,7 @@ internal static class MayaMobileBridgeTests
                     if (message.ContainsKey("large"))
                         WriteFrame(pipe, Json.Serialize(new { ok = true, text = new string('x', 48000) }));
                     else WriteFrame(pipe, "{\"ok\":true}");
+                    Check(pipe.ReadByte() == 0xA5, "Missing reply acknowledgement.");
                 }
             }
             catch (Exception) { if (!Stopping) Thread.Sleep(20); }
