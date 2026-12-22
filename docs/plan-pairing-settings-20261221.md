@@ -12,7 +12,7 @@ Android pairing is LAN-only. Bind to private IPv4 interfaces and accept peers on
 - [x] Make tool activity and command details expandable in Chat.
 - [x] Run native, TLS, QR decoding and isolated desktop checks.
 - [x] Test live web search and fetch through the native tools.
-- [ ] Verify a live Qwen tool-result handoff without disrupting the active engine cache.
+- [x] Verify an isolated real Qwen4 tool-result handoff without disrupting the active engine cache.
 - [x] Verify private-LAN TLS, QR payload validation, pin rejection, one-use codes and authenticated requests on the physical A51 over Wi-Fi.
 - [ ] Confirm the camera scan and pairing UI on the physical Android app.
 
@@ -30,6 +30,8 @@ Native catalog tests passed. Live web search, page fetch and read-only Windows a
 
 Explicit desktop screenshot, preference, reminder, calendar and notification requests now route to the corresponding enabled tool. Successful local actions are protected against identical repeat calls within the same turn. The native regression suite passed all 19 groups. The private desktop fixture passed a full streamed chat round trip using a controlled model server and a real workspace read. It also checked the Daniel Talk capability report and clicked the thought and tool expand/collapse links. Screenshots are in `builds/settings-visual/20261222-065100-97c7fa`.
 
-The installed Manager still runs the previous build. The signed candidate is in `builds/WinManager/.build-20261222-064932-014-8d44a5`. Activation requires replacing and reopening the Manager. The single live Maya slot was left untouched because other conversation caches can be evicted. A live Qwen response and tool handoff remain unverified.
+The installed Manager still runs the previous build. The signed candidate is in `builds/WinManager/.build-20261222-064932-014-8d44a5`. Activation requires replacing and reopening the Manager. The single live Maya slot was left untouched because other conversation caches can be evicted. The production GPU session was not exercised.
 
-An additional isolated test passed a real Qwen3-4B CPU streamed tool call, a workspace file read, and a final answer using the returned file content. The test used the pinned local companion runtime and a loopback-only listener, then closed its own server. Run `src/native/test-live-companion.ps1` to repeat it. Evidence is in `builds/live-companion-test/20261222-073228-356-a1380ab8c3264491b3ba063160465cdc`. This verifies the companion model and native tool protocol. The active Maya Qwen4-35B model remains untested for tool handoff.
+An additional isolated test passed a real Qwen3-4B CPU streamed tool call, a workspace file read, and a final answer using the returned file content. The test used the pinned local companion runtime and a loopback-only listener, then closed its own server. Run `src/native/test-live-companion.ps1` to repeat it. Evidence is in `builds/live-companion-test/20261222-073228-356-a1380ab8c3264491b3ba063160465cdc`.
+
+The real Qwen4-35B FITQ model also passed a streamed tool call, workspace read and final response using the result. The isolated Maya server ran CPU-only on loopback with two threads and a 12 GiB process limit. It did not use the production GPU or its conversation cache. This test is intentionally slow and requires at least 24 GiB of available RAM. Run `src/native/test-live-qwen4.ps1` to repeat it. Evidence is in `builds/live-qwen4-test/20261222-075924-992-7e87c6c4786e4f81976274f246158710`. The test passed before the PowerShell wrapper's exit-code reporting was corrected and independently checked with exit codes 0 and 7.
