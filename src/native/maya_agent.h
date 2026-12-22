@@ -83,6 +83,13 @@ inline bool MayaAgentPromptAsksToolCapability(const std::string &prompt)
     const bool asksAvailability = prompt.find("available") != std::string::npos ||
         prompt.find("enabled") != std::string::npos || prompt.find("access") != std::string::npos ||
         prompt.find("what tools do you have") != std::string::npos ||
+        prompt.find("check your tools") != std::string::npos ||
+        prompt.find("what tools do you need") != std::string::npos ||
+        prompt.find("what else do you need to work") != std::string::npos ||
+        prompt.find("check the tools") != std::string::npos ||
+        prompt.find("audit your tools") != std::string::npos ||
+        prompt.find("list your tools") != std::string::npos ||
+        prompt.find("list available tools") != std::string::npos ||
         prompt.find("what tools are available") != std::string::npos ||
         prompt.find("do you have web search") != std::string::npos ||
         prompt.find("do you have web_search") != std::string::npos ||
@@ -866,12 +873,42 @@ inline std::string MayaAgentExplicitlyRequestedTool(const Json &messages,
     return {};
 }
 
+// Match explicit local actions so the agent actually uses its registered tools.
+// Capability questions and browser screenshots remain with their existing routes.
+inline std::string MayaAgentLocalActionTool(const std::string &prompt)
+{
+    if (prompt.empty() || MayaAgentPromptForbidsTools(prompt) || MayaAgentPromptAsksToolCapability(prompt)) return {};
+    const auto contains = [&](const char *phrase) { return prompt.find(phrase) != std::string::npos; };
+    // Avoid treating discussion or recall of an action as a new instruction.
+    const auto directive = [&](const char *phrase) {
+        const auto at = prompt.find(phrase);
+        if (at == std::string::npos) return false;
+        const auto prefix = prompt.substr(0, at);
+        return prefix.empty() || prefix == "please " || prefix == "can you " || prefix == "could you " ||
+               prefix == "would you " || prefix == "can you please " || prefix == "could you please " ||
+               prefix == "would you please ";
+    };
+    if ((directive("take a screenshot") || directive("capture a screenshot")) &&
+        (contains("my desktop") || contains("my screen") || contains("all monitors") || contains("windows desktop")) &&
+        !contains("browser") && !contains("web page")) return "desktop_screenshot";
+    if (directive("what do you remember about me") || directive("list my saved preferences") ||
+        directive("show my saved preferences")) return "memory_get";
+    if (directive("remember that ") || directive("remember my ")) return "memory_set";
+    if (directive("remind me in ")) return "reminder_create";
+    if (directive("list my reminders") || directive("show my reminders") || directive("list my calendar") ||
+        directive("show my calendar") || directive("what reminders do i have")) return "calendar_list";
+    if (directive("notify me that ") || directive("send me a notification that ")) return "notify_user";
+    return {};
+}
+
 inline std::string MayaAgentForcedToolForPrompt(const Json &messages,
                                                  const std::set<std::string> &availableTools)
 {
     if (MayaAgentPromptForbidsTools(MayaAgentLastUserPrompt(messages))) return {};
     const auto requiredBuiltIn = MayaAgentRequiredBuiltInToolForPrompt(messages);
     if (!requiredBuiltIn.empty() && availableTools.count(requiredBuiltIn)) return requiredBuiltIn;
+    const auto localAction = MayaAgentLocalActionTool(MayaAgentLastUserPrompt(messages));
+    if (!localAction.empty() && availableTools.count(localAction)) return localAction;
     const auto workspaceTool = MayaAgentWorkspaceToolForPrompt(messages);
     if (!workspaceTool.empty() && availableTools.count(workspaceTool)) return workspaceTool;
     return MayaAgentExplicitlyRequestedTool(messages, availableTools);
@@ -936,6 +973,7 @@ inline std::set<std::string> MayaAgentRelevantDeferredToolNames(
     const std::set<std::string> &alreadyVisible, std::size_t maxResults = 3)
 {
     std::set<std::string> selected;
+    if (MayaAgentPromptAsksToolCapability(prompt)) return selected;
     const auto query = MayaAgentToolDiscoveryQueryForPrompt(prompt);
     const auto search = catalog.SearchTools(query, maxResults, alreadyVisible);
     const auto matches = search.find("matches");
@@ -1048,11 +1086,11 @@ inline std::string MayaAgentRequiredToolForPrompt(
     const maya_agent_catalog::Registry &catalog, const Json &messages,
     const std::set<std::string> &availableTools)
 {
-    if (MayaAgentPromptForbidsTools(MayaAgentLastUserPrompt(messages))) return {};
+    const auto prompt = MayaAgentLastUserPrompt(messages);
+    if (MayaAgentPromptForbidsTools(prompt) || MayaAgentPromptAsksToolCapability(prompt)) return {};
     auto required = MayaAgentForcedToolForPrompt(messages, availableTools);
     if (!required.empty()) return required;
 
-    const auto prompt = MayaAgentLastUserPrompt(messages);
     required = MayaAgentRequiredDeferredToolForPrompt(catalog, prompt, {});
     if (!required.empty()) return required;
     if (!availableTools.count("tool_search") || !MayaAgentPromptNeedsDeferredToolDiscovery(prompt)) return {};
@@ -1101,6 +1139,12 @@ inline void MayaAgentAppendSearchCompletedPolicy(Json &messages, bool synthesisO
     messages.insert(messages.begin(), Json{{"role", "system"}, {"content", policy}});
 }
 
+inline bool MayaAgentLocalActionMutates(const std::string &name)
+{
+    return name == "memory_set" || name == "notify_user" || name == "reminder_create" ||
+           name == "reminder_cancel" || name == "calendar_create";
+}
+
 inline void MayaAgentAppendBuiltInToolCompletedPolicy(Json &messages, const std::string &toolName)
 {
     std::string marker;
@@ -1139,6 +1183,13 @@ inline void MayaAgentAppendBuiltInToolCompletedPolicy(Json &messages, const std:
     {
         marker = "Maya Agent Windows application launch requested.";
         policy = marker + " Call desktop_windows to verify whether a window appeared. If it did not appear, report that the launch was requested and verification remains incomplete.";
+    }
+    else if (toolName == "local_clock" || toolName == "memory_get" || toolName == "memory_set" ||
+             toolName == "notify_user" || toolName == "reminder_create" || toolName == "reminder_cancel" ||
+             toolName == "calendar_create" || toolName == "calendar_list")
+    {
+        marker = "Maya Agent local tool completed; use the returned result.";
+        policy = marker + " Report only the actions confirmed by the tool. Do not repeat a completed notification, preference change, reminder, or calendar event. Use local_clock when an absolute time is needed.";
     }
     if (policy.empty()) return;
     if (!messages.is_array()) messages = Json::array();
@@ -1408,6 +1459,63 @@ inline void MayaAgentAppendSystemPolicy(Json &messages)
         return;
     }
     messages.insert(messages.begin(), Json{{"role", "system"}, {"content", policy}});
+}
+
+inline std::string MayaAgentCapabilityAuditFacts(const maya_agent_catalog::Registry &catalog,
+                                                  const Json &settings, const std::string &workspaceStatus)
+{
+    const auto has = [&](const char *name) { return catalog.Find(name) != nullptr; };
+    std::string facts = "Verified capability status for this chat:\n";
+    facts += has("memory_get") && has("memory_set")
+        ? "- Persistent preferences: available through memory_get and memory_set.\n"
+        : "- Persistent preferences: unavailable. Enable Memory, calendar and notifications in Plugins/Skills.\n";
+    facts += has("calendar_list") && has("calendar_create")
+        ? "- Local calendar and reminders: available. Notifications require Win-Manager to remain running; local events do not sync to external calendars.\n"
+        : "- Local calendar and reminders: unavailable. Enable Memory, calendar and notifications in Plugins/Skills.\n";
+    facts += has("desktop_screenshot")
+        ? "- Windows screenshots: desktop_screenshot is available with the configured access policy. Visual interpretation requires a vision-capable model.\n"
+        : "- Windows screenshots: unavailable. Enable Windows application controls and its screenshot tool in Plugins/Skills.\n";
+    facts += has("desktop_apps") && has("desktop_open_app")
+        ? "- App launching: find registered Windows apps with desktop_apps and open one with desktop_open_app, subject to the access policy.\n"
+        : "- App launching through Windows controls is unavailable. Enable Windows application controls and its app tools in Plugins/Skills.\n";
+    facts += has("workspace_shell")
+        ? "- PowerShell: workspace_shell is available for the selected workspace with the configured access policy. workspace_run accepts development programs.\n"
+        : "- PowerShell through workspace_shell is unavailable. Select an existing workspace and enable Selected workspace tools in Plugins/Skills.\n";
+    if (!workspaceStatus.empty()) facts += "- Workspace status: " + workspaceStatus + "\n";
+    facts += has("outlook_mail_list") && has("outlook_calendar_list")
+        ? "- Outlook mail and calendar: tools are enabled. A running, configured classic Outlook is required; account connectivity has not been verified.\n"
+        : "- Outlook mail and calendar: unavailable. Enable Outlook mail and calendar in Plugins/Skills and open configured classic Outlook. New Outlook is unsupported.\n";
+    if (settings.is_object() && settings.value("tool_approval", std::string("ask")) == "deny")
+        facts += "- Tool access is denied for this chat. Change the tool access setting to use tools.\n";
+    return facts;
+}
+
+inline void MayaAgentAppendCapabilityAuditPolicy(Json &messages, const maya_agent_catalog::Registry &catalog,
+                                                  const std::string &workspaceStatus = {},
+                                                  const Json &settings = Json::object())
+{
+    if (!messages.is_array() || !MayaAgentPromptAsksToolCapability(MayaAgentLastUserPrompt(messages))) return;
+    std::string policy = "Capability audit for this chat. The following functions are currently registered, "
+        "including tools whose schemas are deferred. Report only these as enabled. Registration does not prove "
+        "a successful action or an external account connection. Describe missing capabilities honestly. "
+        "Answer the user's capability question directly. Do not call tools or probe tool_search. "
+        "Explain the most useful available capabilities and any gaps, using the settings below. "
+        "Workspace tools require a selected folder. Some actions require approval under the selected access mode. "
+        "Local calendar and reminders do not sync with external accounts; reminders require Manager to remain running. "
+        "Outlook tools require the optional plugin and an already-running, configured classic Outlook. "
+        "A desktop screenshot can be interpreted visually only if the active model supports image input. "
+        "If a capability is absent, give the relevant setup step. Never claim an external account is connected without evidence.\n";
+    policy += MayaAgentCapabilityAuditFacts(catalog, settings, workspaceStatus);
+    for (const auto &name : catalog.Names())
+        if (name != "tool_search") policy += "- " + name + "\n";
+    if (!messages.empty() && messages.front().is_object() &&
+        messages.front().value("role", std::string()) == "system" &&
+        messages.front().contains("content") && messages.front()["content"].is_string())
+    {
+        auto &content = messages.front()["content"].get_ref<std::string &>();
+        if (content.find("Capability audit for this chat.") == std::string::npos) content += "\n\n" + policy;
+    }
+    else messages.insert(messages.begin(), Json{{"role", "system"}, {"content", policy}});
 }
 
 inline std::string MayaAgentToolDescriptionForPolicy(const std::string &description)

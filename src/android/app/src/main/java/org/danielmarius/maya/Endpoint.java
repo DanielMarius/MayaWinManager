@@ -14,6 +14,11 @@ final class Endpoint {
                 valid = false; break;
             }
         }
+        if (valid) {
+            int first = Integer.parseInt(parts[0]), second = Integer.parseInt(parts[1]);
+            valid = first == 10 || (first == 172 && second >= 16 && second <= 31)
+                || (first == 192 && second == 168);
+        }
         if (!valid || port < 1 || port > 65535 || pin == null || !pin.matches("(?i)[0-9a-f]{64}"))
             throw new IllegalArgumentException("Enter a LAN IPv4 address, port and 64 hexadecimal fingerprint characters.");
         this.host = host; this.port = port; this.pin = pin.toUpperCase(Locale.US);

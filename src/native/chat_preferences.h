@@ -45,7 +45,7 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
     Json result{{"runtime", "maya-agent"}, {"workspace", ""}, {"tool_approval", "ask"},
                 {"access_mode", "normal"}, {"composer_override", false},
                 {"reasoning", "model"}, {"mcp", false}, {"web_search", true}, {"desktop", false},
-                {"local_tools", false}, {"adguard", false}, {"adguard_url", ""}, {"searxng_url", ""},
+                {"local_tools", true}, {"outlook", false}, {"adguard", false}, {"adguard_url", ""}, {"searxng_url", ""},
                 {"mcp_servers", Json::array()}, {"disabled_plugins", Json::array()}, {"mail_archive", false}, {"mobile_approval", false},
                   {"companion", {{"enabled", false}, {"floating", false}, {"instant", false}, {"thinking", "low"}, {"name", "Maya"}, {"style", "balanced"},
                                {"persona", "geralt"}, {"speak", true}, {"schedule_minutes", 0},
@@ -83,7 +83,7 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
         if (reasoning == "low" || reasoning == "high" || reasoning == "max")
             result["reasoning"] = reasoning;
     }
-    for (const auto *key : {"mcp", "web_search", "desktop", "mail_archive", "mobile_approval", "local_tools", "adguard"})
+    for (const auto *key : {"mcp", "web_search", "desktop", "mail_archive", "mobile_approval", "local_tools", "outlook", "adguard"})
         if (settings.contains(key) && settings[key].is_boolean()) result[key] = settings[key];
     if (settings.contains("searxng_url") && settings["searxng_url"].is_string())
     {

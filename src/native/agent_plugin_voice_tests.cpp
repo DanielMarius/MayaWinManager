@@ -246,15 +246,21 @@ int wmain(int argc, wchar_t **argv)
     assert(maya_mobile::TextBoundary(longText, 24002) == 24000);
     Json range = {{"text_size", longText.size()}, {"reasoning_size", thought.size()}, {"text_offset", 0}, {"reasoning_offset", 0}};
     const auto firstPage = maya_mobile::MobileTextPage(longText, thought, range);
-    assert(firstPage["text"].get<std::string>() + longText.substr(24000) == longText);
+    std::string fullText = firstPage["text"], fullReasoning = firstPage["reasoning"];
     range["text_offset"] = firstPage["text_offset"]; range["reasoning_offset"] = firstPage["reasoning_offset"];
     range["revision"] = firstPage["revision"];
     const auto secondPage = maya_mobile::MobileTextPage(longText + " appended", thought, range);
     range["text_offset"] = secondPage["text_offset"]; range["reasoning_offset"] = secondPage["reasoning_offset"];
-    const auto lastPage = maya_mobile::MobileTextPage(longText + " appended", thought, range);
-    assert(firstPage["text"].get<std::string>() + secondPage["text"].get<std::string>() +
-           lastPage["text"].get<std::string>() == longText);
-    assert(firstPage["reasoning"].get<std::string>() + secondPage["reasoning"].get<std::string>() == thought);
+    fullText += secondPage["text"].get<std::string>(); fullReasoning += secondPage["reasoning"].get<std::string>();
+    auto page = secondPage;
+    while (page["text_offset"].get<size_t>() < longText.size() || page["reasoning_offset"].get<size_t>() < thought.size())
+    {
+        range["text_offset"] = page["text_offset"]; range["reasoning_offset"] = page["reasoning_offset"];
+        page = maya_mobile::MobileTextPage(longText + " appended", thought, range);
+        assert(!page.contains("error"));
+        fullText += page["text"].get<std::string>(); fullReasoning += page["reasoning"].get<std::string>();
+    }
+    assert(fullText == longText && fullReasoning == thought);
     range["text_offset"] = firstPage["text_offset"]; range["reasoning_offset"] = firstPage["reasoning_offset"];
     auto changed = longText; changed[0] = 'z';
     assert(maya_mobile::MobileTextPage(changed, thought, range).contains("error"));

@@ -1,9 +1,11 @@
-// Isolated loopback protocol test. No Maya process, user chats or LAN listener is used.
+// Isolated protocol test on an ephemeral private LAN port, with loopback fallback.
 using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Net.Security;
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
@@ -17,7 +19,22 @@ internal static class MayaMobileBridgeTests
     static JavaScriptSerializer Json { get { return serializer ?? (serializer = new JavaScriptSerializer()); } }
     static volatile bool Stopping;
     static volatile int Port;
-    static string Code, Fingerprint;
+    static string Code, Fingerprint, Host;
+    static bool HasPrivateLan()
+    {
+        foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (adapter.OperationalStatus != OperationalStatus.Up) continue;
+            foreach (var entry in adapter.GetIPProperties().UnicastAddresses)
+            {
+                if (entry.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                byte[] b = entry.Address.GetAddressBytes();
+                if (b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                    (b[0] == 192 && b[1] == 168)) return true;
+            }
+        }
+        return false;
+    }
     static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
     static byte[] Read(Stream s, int count)
     {
@@ -47,9 +64,13 @@ internal static class MayaMobileBridgeTests
                     if ((string)message["op"] == "hello")
                     {
                         Code = (string)message["code"]; Fingerprint = (string)message["fingerprint"];
+                        Host = (string)message["address"];
                         Port = Convert.ToInt32(message["port"]);
                     }
-                    WriteFrame(pipe, "{\"ok\":true}");
+                    // Exercise multiple TLS records through the same bridge as Android.
+                    if (message.ContainsKey("large"))
+                        WriteFrame(pipe, Json.Serialize(new { ok = true, text = new string('x', 48000) }));
+                    else WriteFrame(pipe, "{\"ok\":true}");
                 }
             }
             catch (Exception) { if (!Stopping) Thread.Sleep(20); }
@@ -60,7 +81,7 @@ internal static class MayaMobileBridgeTests
     {
         using (var client = new TcpClient())
         {
-            client.Connect("127.0.0.1", Port);
+            client.Connect(Host, Port);
             client.ReceiveTimeout = 10000; client.SendTimeout = 10000;
             using (var tls = new SslStream(client.GetStream(), false, delegate(object sender,
                 System.Security.Cryptography.X509Certificates.X509Certificate cert,
@@ -69,7 +90,7 @@ internal static class MayaMobileBridgeTests
                 using (var sha = SHA256.Create()) return Hex(sha.ComputeHash(cert.GetRawCertData())) == pin;
             }))
             {
-                tls.AuthenticateAsClient("localhost", null, SslProtocols.Tls12, false);
+                tls.AuthenticateAsClient(Host, null, SslProtocols.Tls12, false);
                 byte[] data = Encoding.UTF8.GetBytes(body);
                 string header = "POST /api HTTP/1.1\r\nHost: localhost\r\nContent-Length: " + data.Length +
                     "\r\n" + (token == null ? "" : "Authorization: Bearer " + token + "\r\n") + "Connection: close\r\n\r\n";
@@ -93,6 +114,7 @@ internal static class MayaMobileBridgeTests
         {
             try
             {
+                child.StandardInput.WriteLine(Host);
                 child.StandardInput.WriteLine(Port);
                 child.StandardInput.WriteLine(Fingerprint);
                 child.StandardInput.WriteLine(token);
@@ -108,12 +130,24 @@ internal static class MayaMobileBridgeTests
     static int Main(string[] args)
     {
         if (args.Length != 1 && args.Length != 3) return 2;
+        // Load bytes from the build output so .NET Framework does not treat the
+        // executable as a remote assembly on hosts with redirected Documents.
+        var type = System.Reflection.Assembly.Load(File.ReadAllBytes(args[0])).GetType("MayaMobileBridge", true);
+        var onLink = type.GetMethod("IsOnLink", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Func<string, string, string, bool> checkLink = (remote, local, mask) =>
+            (bool)onLink.Invoke(null, new object[] { IPAddress.Parse(remote), IPAddress.Parse(local), IPAddress.Parse(mask) });
+        Check(checkLink("192.168.1.234", "192.168.1.222", "255.255.255.0"), "Same subnet rejected.");
+        Check(!checkLink("192.168.2.1", "192.168.1.222", "255.255.255.0"), "Routed subnet accepted.");
+        Check(!checkLink("8.8.8.8", "192.168.1.222", "255.255.255.0"), "Public peer accepted.");
+        Check(!checkLink("192.168.1.234", "192.168.1.222", "0.0.0.0"), "Empty mask accepted.");
+        Check(!checkLink("192.168.1.234", "192.168.1.222", "255.0.255.0"), "Invalid mask accepted.");
         string pipe = "MayaMobile-" + Guid.NewGuid().ToString("N").ToUpperInvariant();
         var server = new Thread(() => Serve(pipe)) { IsBackground = true }; server.Start();
         Process child = null;
         try
         {
-            child = Process.Start(new ProcessStartInfo(args[0], "--pipe " + pipe + " --loopback-test")
+            child = Process.Start(new ProcessStartInfo(args[0], "--pipe " + pipe +
+                (HasPrivateLan() ? " --lan-test" : " --loopback-test"))
                 { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true });
             for (int i = 0; i < 300 && Port == 0 && !child.HasExited; ++i) Thread.Sleep(100);
             if (child.HasExited) throw new Exception("Bridge exited " + child.ExitCode + ": " + child.StandardError.ReadToEnd());
@@ -149,15 +183,21 @@ internal static class MayaMobileBridgeTests
             Call("{\"op\":\"skill_set\"}", null, Fingerprint, 401);
             Call("{\"op\":\"approve\"}", null, Fingerprint, 401);
             Call("{\"op\":\"unknown\"}", token, Fingerprint, 400);
-            if (args.Length == 3) CheckJavaClient(args[1], args[2], token);
-            Console.WriteLine("Mobile TLS pinning, one-time pairing, authentication and loopback forwarding passed.");
+            if (args.Length == 3 && Host != "127.0.0.1") CheckJavaClient(args[1], args[2], token);
+            else if (Host == "127.0.0.1") Console.WriteLine("No private IPv4 interface; Android TLS network check skipped.");
+            Console.WriteLine("Mobile TLS pinning, one-time pairing, authentication and isolated forwarding passed.");
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
         finally
         {
             Stopping = true;
-            if (child != null) { if (!child.HasExited) { child.Kill(); child.WaitForExit(3000); } child.Dispose(); }
+            if (child != null) {
+                if (!child.HasExited) { child.Kill(); child.WaitForExit(3000); }
+                var diagnostic = child.StandardError.ReadToEnd();
+                if (!String.IsNullOrEmpty(diagnostic)) Console.Error.WriteLine(diagnostic);
+                child.Dispose();
+            }
         }
     }
 }

@@ -51,12 +51,25 @@ $java = Get-Command java.exe -ErrorAction SilentlyContinue | Select-Object -Firs
 $javac = Get-Command javac.exe -ErrorAction SilentlyContinue | Select-Object -First 1
 $javaCompile = ''
 $javaArgs = ''
+$qrTest = ''
 if ($java -and $javac) {
     $javaClasses = Join-Path $runRoot 'java-tls'
     New-Item -ItemType Directory -Path $javaClasses | Out-Null
-    $javaCompile = '"' + $javac.Source + '" -encoding UTF-8 -d "' + $javaClasses + '" "' + (Join-Path $repoRoot 'src\android\app\src\main\java\org\danielmarius\maya\PinnedHttps.java') + '" "' + (Join-Path $repoRoot 'src\android\tests\PinnedHttpsTest.java') + '"'
+    $javaCompile = '"' + $javac.Source + '" -encoding UTF-8 -d "' + $javaClasses + '" "' + (Join-Path $repoRoot 'src\android\app\src\main\java\org\danielmarius\maya\Endpoint.java') + '" "' + (Join-Path $repoRoot 'src\android\app\src\main\java\org\danielmarius\maya\PinnedHttps.java') + '" "' + (Join-Path $repoRoot 'src\android\tests\PinnedHttpsTest.java') + '"'
     $javaCompile += [Environment]::NewLine + 'if errorlevel 1 exit /b 1'
     $javaArgs = ' "' + $java.Source + '" "' + $javaClasses + '"'
+    $zxing = Get-ChildItem (Join-Path $env:USERPROFILE '.gradle\caches\modules-2\files-2.1\com.google.zxing\core\3.5.3') -Filter 'core-3.5.3.jar' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($zxing -and (Get-FileHash -LiteralPath $zxing.FullName -Algorithm SHA256).Hash -eq '8D8064C1636FDAEF7189DD9055C7D59950A8940A12F2293956446EC3C109FD82') {
+        $javaCompile += [Environment]::NewLine + '"' + $javac.Source + '" -encoding UTF-8 -cp "' + $zxing.FullName + '" -d "' + $javaClasses + '" "' +
+            (Join-Path $repoRoot 'src\android\app\src\main\java\org\danielmarius\maya\Endpoint.java') + '" "' +
+            (Join-Path $repoRoot 'src\android\app\src\main\java\org\danielmarius\maya\PairingQr.java') + '" "' +
+            (Join-Path $repoRoot 'src\android\tests\PairingQrTest.java') + '"'
+        $javaCompile += [Environment]::NewLine + 'if errorlevel 1 exit /b 1'
+        $qrTest = '"' + $java.Source + '" -cp "' + $javaClasses + ';' + $zxing.FullName +
+            '" org.danielmarius.maya.PairingQrTest "' + (Join-Path $runRoot 'pairing.bmp') + '" "' + (Join-Path $runRoot 'pairing.txt') + '"'
+    } else {
+        Write-Output 'Android QR decode fixture skipped because the verified ZXing Gradle dependency is unavailable.'
+    }
 } else {
     Write-Output 'Java TLS client fixture skipped because java.exe or javac.exe is unavailable.'
 }
@@ -143,6 +156,12 @@ if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\agent_expanded_tests.exe" "$runRoot\expanded-fixture"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_outlook_tests.cpp /Fe"$objectRoot\maya_agent_outlook_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\maya_agent_outlook_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\companion_voice_tests.cpp /Fe"$objectRoot\companion_voice_tests.exe" /link $libraries winmm.lib
 if errorlevel 1 exit /b 1
 "$objectRoot\companion_voice_tests.exe"
@@ -168,7 +187,7 @@ if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\agent_plugin_voice_tests.exe" "$repoRoot\skills" "$objectRoot\maya_voice_fixture.exe" "$workspaceFixtureRoot"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
-"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:"$mobileTlsSdk\BouncyCastle.Cryptography.dll" /resource:"$mobileTlsSdk\BouncyCastle.Cryptography.dll",MayaMobile.BouncyCastle.dll /resource:src\mobile\BouncyCastle-LICENSE.md,MayaMobile.BouncyCastle.LICENSE /out:"$objectRoot\MayaMobileBridge.fixture.exe" src\mobile\MayaMobileBridge.cs src\mobile\MayaMobileTls.cs
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:System.Security.dll /reference:"$mobileTlsSdk\BouncyCastle.Cryptography.dll" /resource:"$mobileTlsSdk\BouncyCastle.Cryptography.dll",MayaMobile.BouncyCastle.dll /resource:src\mobile\BouncyCastle-LICENSE.md,MayaMobile.BouncyCastle.LICENSE /out:"$objectRoot\MayaMobileBridge.fixture.exe" src\mobile\MayaMobileBridge.cs src\mobile\MayaMobileTls.cs
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
 "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /platform:x64 /reference:System.Web.Extensions.dll /out:"$objectRoot\MayaMobileBridgeTests.exe" src\mobile\MayaMobileBridgeTests.cs
@@ -178,6 +197,12 @@ $javaCompile
 "$objectRoot\MayaMobileBridgeTests.exe" "$objectRoot\MayaMobileBridge.fixture.exe"$javaArgs
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\mobile_pair_qr_tests.cpp src\third_party\qrcodegen\qrcodegen.cpp /Fe"$objectRoot\mobile_pair_qr_tests.exe"
+if errorlevel 1 exit /b 1
+"$objectRoot\mobile_pair_qr_tests.exe" "$runRoot\pairing.bmp" "$runRoot\pairing.txt"
+if errorlevel 1 exit /b 1
+$qrTest
+if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\monitor_window_geometry_tests.cpp /Fe"$objectRoot\monitor_window_geometry_tests.exe" /link user32.lib gdi32.lib
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
@@ -243,4 +268,4 @@ exit /b %errorlevel%
         }
     }
 }
-Write-Output "Win-Manager native regression fixtures passed (18). Output: $runRoot"
+Write-Output "Win-Manager native regression fixtures passed (19). Output: $runRoot"

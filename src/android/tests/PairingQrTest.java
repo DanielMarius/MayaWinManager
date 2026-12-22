@@ -26,6 +26,9 @@ public final class PairingQrTest {
             qr.pin.length() != 64 || qr.code.length() != 32) throw new AssertionError("Invalid fields");
         reject(decoded + "&code=bad"); reject(decoded.replace("192.168.1.20", "256.1.2.3"));
         reject(decoded.replace("43210", "65536")); reject(decoded + "#fragment");
+        reject(decoded.replace("192.168.1.20", "127.0.0.1"));
+        reject(decoded.replace("192.168.1.20", "8.8.8.8"));
+        reject(decoded.replace("192.168.1.20", "172.32.0.1"));
         reject(decoded.replace("maya-mobile://pair", "https://pair"));
         reject("maya-mobile://pair"); reject(null);
         System.out.println("Native QR to Android decoder, endpoint and rejection checks passed.");

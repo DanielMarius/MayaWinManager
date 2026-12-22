@@ -529,6 +529,14 @@ inline std::wstring McpCompactText(const Json &event)
             inputSummary = argumentText("url");
         else if (toolName == "workspace_search") inputSummary = argumentText("query");
         else if (toolName == "workspace_list" || toolName == "workspace_read") inputSummary = argumentText("path");
+        else if (toolName == "workspace_shell") inputSummary = argumentText("command");
+        else if (toolName == "workspace_run")
+        {
+            inputSummary = argumentText("program");
+            if (arguments.contains("args") && arguments["args"].is_array())
+                for (const auto &arg : arguments["args"])
+                    if (arg.is_string()) inputSummary += " " + arg.get<std::string>();
+        }
         if (inputSummary.size() > 112) inputSummary.resize(112);
         const auto readableToolName = MayaAgentToolDisplayName(toolName);
         const auto preview = inputSummary.empty() ? std::wstring()

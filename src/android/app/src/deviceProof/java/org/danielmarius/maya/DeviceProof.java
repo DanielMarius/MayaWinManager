@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class DeviceProof extends Instrumentation {
     private int controlPort;
     private String audioFixture;
+    private volatile String phase = "startup";
     private volatile String selected = "";
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
@@ -66,6 +67,23 @@ public final class DeviceProof extends Instrumentation {
             return false;
         }, "Pairing dialog could not be filled.");
     }
+    private void scanPairingQr() throws Exception {
+        getUiAutomation().grantRuntimePermission(getTargetContext().getPackageName(), Manifest.permission.CAMERA);
+        waitFor(() -> {
+            AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+            if (root == null) return false;
+            for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("Scan QR"))
+                if (node.isClickable() && node.isEnabled()) return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            return false;
+        }, "The Scan QR button was unavailable.");
+    }
+    private void screenshot(String name) throws Exception {
+        android.graphics.Bitmap image = getUiAutomation().takeScreenshot();
+        if (image == null) return;
+        try (java.io.FileOutputStream out = getTargetContext().openFileOutput(name, 0)) {
+            image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+        } finally { image.recycle(); }
+    }
     private void collectFields(AccessibilityNodeInfo node, java.util.ArrayList<AccessibilityNodeInfo> fields) {
         if ("android.widget.EditText".contentEquals(node.getClassName())) fields.add(node);
         for (int i = 0; i < node.getChildCount(); i++) {
@@ -85,29 +103,55 @@ public final class DeviceProof extends Instrumentation {
             }
             Intent intent = new Intent(getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             Activity activity = startActivitySync(intent);
+            waitFor(() -> activity.hasWindowFocus(), "The Android test activity did not gain focus.");
             openPairing(activity);
-            fillPairing("127.0.0.1", "28766", details.getString("fingerprint"), details.getString("code"));
             waitFor(() -> {
-                Connection saved = new Connection(getTargetContext()); saved.load();
-                return !saved.token.isEmpty();
-            }, "Pairing dialog did not save the authenticated connection.");
+                AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+                return root != null && !root.findAccessibilityNodeInfosByText("Scan QR").isEmpty();
+            }, "Pairing dialog did not appear.");
+            screenshot("pairing-dialog.png");
+            scanPairingQr();
+            Thread.sleep(1500);
+            screenshot("scanner-private.png");
+            try {
+                waitFor(() -> {
+                    Connection saved = new Connection(getTargetContext()); saved.load();
+                    return !saved.token.isEmpty();
+                }, "The camera scanner did not save the authenticated connection.");
+            } catch (AssertionError e) {
+                String status = ((android.widget.TextView)field(activity, "status")).getText().toString();
+                Field state = PairQrActivity.class.getDeclaredField("cameraState"); state.setAccessible(true);
+                StringBuilder stack = new StringBuilder();
+                for (java.util.Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
+                    if (!entry.getKey().getName().equals("Maya QR camera")) continue;
+                    for (int i = 0; i < Math.min(12, entry.getValue().length); i++) stack.append(" | ").append(entry.getValue()[i]);
+                }
+                throw new AssertionError(e.getMessage() + " Status: " + status + "; camera: " + state.get(null) + stack);
+            }
+            screenshot("paired-chat.png");
             Connection restored = new Connection(getTargetContext()); restored.load();
             check(!restored.token.isEmpty(), "Android Keystore restore failed.");
+            check(restored.host.equals(details.getString("host")) && restored.port == details.getInt("port") &&
+                restored.pin.equalsIgnoreCase(details.getString("fingerprint")), "Scanned endpoint differs from the bridge.");
             openPairing(activity);
-            fillPairing("127.0.0.1", "28766", details.getString("fingerprint"), "incorrect");
+            fillPairing(details.getString("host"), details.getString("port"), details.getString("fingerprint"), "incorrect");
             waitFor(() -> "android.widget.TextView".equals(((android.widget.TextView)field(activity, "status")).getClass().getName()) &&
                 ((android.widget.TextView)field(activity, "status")).getText().toString().contains("403"),
                 "Failed replacement pairing did not report the error.");
             Connection afterFailure = new Connection(getTargetContext()); afterFailure.load();
             check(restored.token.equals(afterFailure.token), "Failed pairing replaced the existing credentials.");
+            phase = "chat list";
             check(restored.request(op("list")).getJSONArray("chats").length() > 0, "Chat list failed.");
+            phase = "chat history";
             JSONObject history = restored.request(op("history").put("id", "fixture"));
             JSONObject message = history.getJSONArray("messages").getJSONObject(1);
             check(message.getLong("text_size") > 48000, "Long fixture message missing.");
+            phase = "first text page";
             JSONObject page = restored.request(op("text_page").put("id", "fixture").put("index", 1)
                 .put("text_size", message.getLong("text_size")).put("reasoning_size", message.getLong("reasoning_size"))
                 .put("text_offset", 0).put("reasoning_offset", 0));
             long first = page.getLong("text_offset");
+            phase = "second text page";
             JSONObject more = restored.request(op("text_page").put("id", "fixture").put("index", 1)
                 .put("text_size", message.getLong("text_size")).put("reasoning_size", message.getLong("reasoning_size"))
                 .put("text_offset", first).put("reasoning_offset", page.getLong("reasoning_offset"))
@@ -115,6 +159,7 @@ public final class DeviceProof extends Instrumentation {
             check(more.getLong("text_offset") > first, "Text pagination did not advance.");
             byte[] wav = android.util.Base64.decode(audioFixture, android.util.Base64.DEFAULT);
             check(wav.length > 8000 && wav[0] == 'R' && wav[1] == 'I', "Missing synthetic WAV fixture.");
+            phase = "transcription";
             JSONObject transcript = restored.request(op("transcribe").put("audio", audioFixture));
             check("Fixture transcription".equals(transcript.optString("text")), "Audio bridge failed.");
             waitFor(() -> !((String)field(activity, "selected")).isEmpty(), "Chat did not load in the Android UI.");
@@ -139,13 +184,17 @@ public final class DeviceProof extends Instrumentation {
                 } catch (Exception e) { throw new RuntimeException(e); }
             });
             waitFor(() -> ((EditText)field(activity, "input")).length() == 0, "Android send did not finish.");
+            phase = "sent history";
             check(restored.request(op("history").put("id", "fixture")).getString("proof").equals("sent"), "Send did not reach the bridge.");
+            phase = "full message UI";
             runOnMainSync(() -> {
                 try {
                     java.lang.reflect.Method method = MainActivity.class.getDeclaredMethod("fullMessage", String.class, int.class, long.class, long.class);
                     method.setAccessible(true); method.invoke(activity, "fixture", 1, message.getLong("text_size"), message.getLong("reasoning_size"));
                 } catch (Exception e) { throw new RuntimeException(e); }
             });
+            Thread.sleep(2000);
+            screenshot("full-message.png");
             waitFor(() -> {
                 AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
                 if (root == null) return false;
@@ -154,10 +203,10 @@ public final class DeviceProof extends Instrumentation {
                 return false;
             }, "Full message navigation did not work.");
             runOnMainSync(activity::finish);
-            result.putString("proof", "PASS: Android pairing UI, Keystore, pinned TLS, chat UI, text pages, AudioRecord, synthetic audio bridge");
+            result.putString("proof", "PASS: Android camera QR pairing UI, Keystore, pinned TLS, chat UI, text pages, AudioRecord, synthetic audio bridge");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable e) {
-            result.putString("proof", "FAIL: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            result.putString("proof", "FAIL at " + phase + ": " + e.getClass().getSimpleName() + ": " + e.getMessage());
             finish(Activity.RESULT_CANCELED, result);
         }
     }

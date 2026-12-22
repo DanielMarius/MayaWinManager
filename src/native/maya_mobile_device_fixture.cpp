@@ -6,6 +6,8 @@
 #include "maya_voice.h"
 #include "maya_mobile.h"
 #include "maya_mobile_text.h"
+#include "mobile_pair_payload.h"
+#include "../third_party/qrcodegen/qrcodegen.hpp"
 #include <iostream>
 #include <string>
 #include <vector>
@@ -49,12 +51,41 @@ bool FinishReply(HANDLE pipe, const Json &value)
     DisconnectNamedPipe(pipe);
     return ok;
 }
+// The temporary QR belongs to this isolated bridge and is never logged.
+bool WritePairingBitmap(const std::wstring &path, const std::string &payload)
+{
+    const auto qr = qrcodegen::QrCode::encodeText(payload.c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
+    constexpr int scale = 8, border = 4;
+    const int size = (qr.getSize() + border * 2) * scale, stride = (size * 3 + 3) & ~3;
+    BITMAPFILEHEADER file{}; BITMAPINFOHEADER info{};
+    file.bfType = 0x4d42; file.bfOffBits = sizeof(file) + sizeof(info);
+    file.bfSize = file.bfOffBits + stride * size;
+    info.biSize = sizeof(info); info.biWidth = size; info.biHeight = size;
+    info.biPlanes = 1; info.biBitCount = 24; info.biCompression = BI_RGB;
+    HANDLE out = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE) return false;
+    bool ok = WriteAll(out, &file, sizeof(file)) && WriteAll(out, &info, sizeof(info));
+    std::vector<unsigned char> row(stride, 255);
+    for (int y = size - 1; ok && y >= 0; --y) {
+        for (int x = 0; x < size; ++x) {
+            const int col = x / scale - border, line = y / scale - border;
+            const auto v = col >= 0 && line >= 0 && col < qr.getSize() && line < qr.getSize() &&
+                           qr.getModule(col, line) ? 0 : 255;
+            row[x * 3] = row[x * 3 + 1] = row[x * 3 + 2] = static_cast<unsigned char>(v);
+        }
+        ok = WriteAll(out, row.data(), static_cast<DWORD>(row.size()));
+    }
+    CloseHandle(out);
+    return ok;
+}
 }
 
 int wmain(int argc, wchar_t **argv)
 {
-    const bool lanTest = argc == 5 && std::wstring(argv[4]) == L"--lan-test";
-    if (argc != 4 && !lanTest) return 2; // bridge executable, voice fixture, loopback control port
+    // Bridge executable, voice fixture, loopback control port, LAN/loopback mode, optional QR bitmap.
+    if (argc != 5 && argc != 6) return 2;
+    const bool lanTest = std::wstring(argv[4]) == L"--lan-test";
+    if (!lanTest && std::wstring(argv[4]) != L"--loopback-test") return 2;
     const int port = _wtoi(argv[3]);
     if (port < 1024 || port > 65535) return 2;
     WSADATA wsa{}; if (WSAStartup(MAKEWORD(2, 2), &wsa)) return 3;
@@ -75,7 +106,8 @@ int wmain(int argc, wchar_t **argv)
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{}; limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) return 7;
-    auto command = maya_voice::QuotedPath(argv[1]) + L" --pipe " + name + (lanTest ? L"" : L" --loopback-test");
+    auto command = maya_voice::QuotedPath(argv[1]) + L" --pipe " + name +
+                   (lanTest ? L" --lan-test" : L" --loopback-test");
     STARTUPINFOW startup{}; startup.cb = sizeof(startup); PROCESS_INFORMATION child{};
     if (command.empty() || !CreateProcessW(argv[1], command.data(), nullptr, nullptr, FALSE,
             CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &startup, &child)) return 8;
@@ -86,8 +118,17 @@ int wmain(int argc, wchar_t **argv)
     Json hello;
     if (!ConnectBridge(pipe, pid) || !ReadJson(pipe, hello) ||
         hello.value("op", std::string()) != "hello") { CloseHandle(job); return 10; }
-    Json details = {{"port", hello.at("port")}, {"fingerprint", hello.at("fingerprint")}, {"code", hello.at("code")}};
+    Json details = {{"host", lanTest ? hello.at("address") : Json("10.0.2.2")}, {"port", hello.at("port")},
+                    {"fingerprint", hello.at("fingerprint")}, {"code", hello.at("code")}};
     if (!FinishReply(pipe, {{"ok", true}})) { CloseHandle(job); return 11; }
+    if (argc == 6) {
+        const auto wide = [](const std::string &s) { return std::wstring(s.begin(), s.end()); };
+        const auto payload = maya_pair_qr::Payload(wide(details.at("host").get<std::string>()),
+            details.at("port").get<int>(), wide(details.at("fingerprint").get<std::string>()),
+            wide(details.at("code").get<std::string>()));
+        if (payload.empty() || !WritePairingBitmap(argv[5], payload)) { CloseHandle(job); return 14; }
+        std::cout << "Pairing QR ready.\n" << std::flush;
+    }
     std::cout << "Bridge port: " << hello.at("port").get<int>() << "\n" << std::flush;
     SOCKET client = accept(listener, nullptr, nullptr);
     if (client == INVALID_SOCKET) { CloseHandle(job); return 12; }

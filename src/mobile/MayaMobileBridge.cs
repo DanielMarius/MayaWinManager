@@ -1,10 +1,11 @@
 // The Manager starts this bridge only after the user enables pairing.
-// TLS credentials and bearer tokens live in memory for the lifetime of the bridge.
+// The server identity and API key are protected with Windows DPAPI.
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -15,13 +16,70 @@ using System.Web.Script.Serialization;
 
 internal static class MayaMobileBridge
 {
+    sealed class NoLanException : Exception { }
     [ThreadStatic] static JavaScriptSerializer serializer;
     static JavaScriptSerializer Json { get { return serializer ?? (serializer = new JavaScriptSerializer { MaxJsonLength = 1024 * 1024, RecursionLimit = 32 }); } }
     static readonly object PairLock = new object();
     static string PairCode, Token, PipeName;
+    static bool TestDiagnostics;
     static DateTime PairUntil;
     static int FailedPairs;
     static readonly SemaphoreSlim Clients = new SemaphoreSlim(8);
+    static readonly Dictionary<IPAddress, IPAddress> Masks = new Dictionary<IPAddress, IPAddress>();
+    internal static bool IsLanAddress(IPAddress address)
+    {
+        byte[] b = address.GetAddressBytes();
+        return b.Length == 4 && (b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+            || (b[0] == 192 && b[1] == 168));
+    }
+    internal static bool IsOnLink(IPAddress remote, IPAddress local, IPAddress mask)
+    {
+        if (remote == null || local == null || mask == null || !IsLanAddress(remote) || !IsLanAddress(local))
+            return false;
+        byte[] r = remote.GetAddressBytes(), l = local.GetAddressBytes(), m = mask.GetAddressBytes();
+        if (m.Length != 4) return false;
+        bool any = false, zero = false, match = true;
+        for (int i = 0; i < 4; ++i)
+        {
+            if ((r[i] & m[i]) != (l[i] & m[i])) match = false;
+            for (int bit = 7; bit >= 0; --bit)
+                if ((m[i] & (1 << bit)) == 0) zero = true;
+                else { if (zero) return false; any = true; }
+        }
+        return any && match;
+    }
+    static List<TcpListener> ListenOnLan(bool lanTest, bool loopbackTest)
+    {
+        var addresses = new HashSet<IPAddress>();
+        if (loopbackTest) addresses.Add(IPAddress.Loopback);
+        else foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
+                if (adapter.OperationalStatus == OperationalStatus.Up)
+                    foreach (var entry in adapter.GetIPProperties().UnicastAddresses)
+                        if (entry.Address.AddressFamily == AddressFamily.InterNetwork && IsLanAddress(entry.Address) &&
+                            IsOnLink(entry.Address, entry.Address, entry.IPv4Mask))
+                        {
+                            addresses.Add(entry.Address);
+                            Masks[entry.Address] = entry.IPv4Mask;
+                        }
+        if (addresses.Count == 0) throw new NoLanException();
+        var listeners = new List<TcpListener>();
+        try
+        {
+            foreach (var address in addresses)
+            {
+                var listener = new TcpListener(address, lanTest || loopbackTest ? 0 : 8765);
+                listener.Start(8);
+                listeners.Add(listener);
+                if (lanTest || loopbackTest) break;
+            }
+            return listeners;
+        }
+        catch
+        {
+            foreach (var listener in listeners) listener.Stop();
+            throw;
+        }
+    }
     static string Hex(byte[] bytes) { return BitConverter.ToString(bytes).Replace("-", ""); }
     static string RandomHex(int bytes)
     {
@@ -90,7 +148,21 @@ internal static class MayaMobileBridge
             "\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: " +
             content.Length + "\r\n\r\n";
         byte[] head = Encoding.ASCII.GetBytes(header);
-        stream.Write(head, 0, head.Length); stream.Write(content, 0, content.Length); stream.Flush();
+        // Keep ordinary replies within one TLS record. Larger replies use bounded writes.
+        if (head.Length + content.Length <= 12000)
+        {
+            byte[] response = new byte[head.Length + content.Length];
+            Buffer.BlockCopy(head, 0, response, 0, head.Length);
+            Buffer.BlockCopy(content, 0, response, head.Length, content.Length);
+            stream.Write(response, 0, response.Length);
+        }
+        else
+        {
+            stream.Write(head, 0, head.Length);
+            for (int offset = 0; offset < content.Length; offset += 4096)
+                stream.Write(content, offset, Math.Min(4096, content.Length - offset));
+        }
+        stream.Flush();
     }
     static Dictionary<string, object> Object(string text)
     {
@@ -132,7 +204,7 @@ internal static class MayaMobileBridge
                         {
                             if (FailedPairs >= 10 || PairCode == null || DateTime.UtcNow > PairUntil || !Equal(PairCode, Field(body, "code")))
                             { FailedPairs++; Reply(tls, 403, "{}"); return; }
-                            Token = RandomHex(32); PairCode = null;
+                            PairCode = null;
                             Reply(tls, 200, Json.Serialize(new { token = Token })); return;
                         }
                     }
@@ -146,7 +218,11 @@ internal static class MayaMobileBridge
                 }
             }
         }
-        catch (Exception) { client.Close(); }
+        catch (Exception e)
+        {
+            if (TestDiagnostics) Console.Error.WriteLine("Bridge connection failed: " + e.GetType().Name + ": " + e.Message);
+            client.Close();
+        }
         finally { Clients.Release(); }
     }
     static int Main(string[] args)
@@ -165,29 +241,75 @@ internal static class MayaMobileBridge
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int Run(string[] args)
     {
+        bool lanTest = args.Length == 3 && args[2] == "--lan-test";
         bool loopbackTest = args.Length == 3 && args[2] == "--loopback-test";
-        if ((args.Length != 2 && !loopbackTest) || args[0] != "--pipe" ||
+        TestDiagnostics = lanTest || loopbackTest;
+        if ((args.Length != 2 && !lanTest && !loopbackTest) || args[0] != "--pipe" ||
             !System.Text.RegularExpressions.Regex.IsMatch(args[1], "^MayaMobile-[0-9A-F]{32}$")) return 2;
         PipeName = args[1];
         try
         {
-            var server = new MayaMobileTls();
+            string identity = lanTest || loopbackTest ? null : Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "MayaXS", "WinManager", "mobile", "identity.dpapi");
+            var server = new MayaMobileTls(identity);
+            Token = server.ApiKey;
             {
                 string fingerprint;
                 using (var sha = SHA256.Create()) fingerprint = Hex(sha.ComputeHash(server.CertificateDer));
                 PairCode = RandomHex(16); PairUntil = DateTime.UtcNow.AddMinutes(10);
-                var listener = new TcpListener(loopbackTest ? IPAddress.Loopback : IPAddress.Any, 0);
-                listener.Start(8);
-                int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-                Manager(new { op = "hello", fingerprint = fingerprint, code = PairCode, port = port });
-                while (true)
+                // Bind only explicit private IPv4 interfaces. Public interfaces never
+                // acquire a listener, even if Windows has a permissive firewall rule.
+                var listeners = ListenOnLan(lanTest, loopbackTest);
+                try
                 {
-                    var client = listener.AcceptTcpClient();
-                    if (!Clients.Wait(0)) { client.Close(); continue; }
-                    ThreadPool.QueueUserWorkItem(delegate { Handle(client, server); });
+                    int port = ((IPEndPoint)listeners[0].LocalEndpoint).Port;
+                    string address = ((IPEndPoint)listeners[0].LocalEndpoint).Address.ToString();
+                    var bound = new List<string>();
+                    foreach (var listener in listeners) bound.Add(((IPEndPoint)listener.LocalEndpoint).Address.ToString());
+                    Manager(new { op = "hello", fingerprint = fingerprint, code = PairCode, port = port,
+                                  address = address, addresses = String.Join(", ", bound.ToArray()) });
+                    var sockets = new Dictionary<Socket, TcpListener>();
+                    foreach (var listener in listeners) sockets.Add(listener.Server, listener);
+                    while (true)
+                    {
+                        var ready = new List<Socket>(sockets.Keys);
+                        Socket.Select(ready, null, null, -1);
+                        foreach (var socket in ready)
+                        {
+                            var client = sockets[socket].AcceptTcpClient();
+                            var remote = client.Client.RemoteEndPoint as IPEndPoint;
+                            var local = client.Client.LocalEndPoint as IPEndPoint;
+                            IPAddress mask;
+                            bool allowed = remote != null && local != null &&
+                                ((loopbackTest && IPAddress.IsLoopback(remote.Address)) ||
+                                 (Masks.TryGetValue(local.Address, out mask) && IsOnLink(remote.Address, local.Address, mask)));
+                            if (!allowed) { client.Close(); continue; }
+                            if (!Clients.Wait(0)) { client.Close(); continue; }
+                            ThreadPool.QueueUserWorkItem(delegate { Handle(client, server); });
+                        }
+                    }
                 }
+                finally { foreach (var listener in listeners) listener.Stop(); }
             }
         }
-        catch (Exception) { return 1; }
+        catch (NoLanException)
+        {
+            try { Manager(new { op = "failure", error = "No private IPv4 LAN interface is available." }); }
+            catch (Exception) { }
+            return 1;
+        }
+        catch (SocketException)
+        {
+            try { Manager(new { op = "failure", error = "LAN pairing could not open port 8765. Check whether another application is using it." }); }
+            catch (Exception) { }
+            return 1;
+        }
+        catch (Exception)
+        {
+            try { Manager(new { op = "failure", error = "Encrypted LAN pairing could not start. Check the Windows user identity and bridge installation." }); }
+            catch (Exception) { }
+            return 1;
+        }
     }
 }

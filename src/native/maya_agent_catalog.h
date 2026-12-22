@@ -22,6 +22,7 @@ enum class Kind
     workspace,
     desktop,
     local,
+    outlook,
     skill,
     broker,
     externalMcp
@@ -29,12 +30,12 @@ enum class Kind
 
 inline bool Deferred(Kind kind) noexcept
 {
-    return kind == Kind::catalog || kind == Kind::broker || kind == Kind::externalMcp;
+    return kind == Kind::catalog || kind == Kind::outlook || kind == Kind::broker || kind == Kind::externalMcp;
 }
 
 inline bool RequiresPerCallApproval(Kind kind, const std::string &name = {}) noexcept
 {
-    return kind == Kind::broker || kind == Kind::externalMcp || kind == Kind::desktop ||
+    return kind == Kind::broker || kind == Kind::externalMcp || kind == Kind::desktop || kind == Kind::outlook ||
            (kind == Kind::local && name != "local_clock" && name != "calendar_list") ||
            (kind == Kind::catalog && name.rfind("adguard_", 0) == 0) ||
            (kind == Kind::catalog && (name == "huggingface_inference" || name == "huggingface_accounts" ||
@@ -111,6 +112,13 @@ inline const std::vector<PluginCatalogEntry> &PluginCatalog()
          "Windows x64", {"user-selected workspace and exported .eml files"},
          {"mail_archive_list", "mail_archive_search", "mail_archive_read"},
          {"approved access to exported email headers and plain text"}, false, true},
+        {"maya.outlook", "Outlook mail and calendar", PluginKind::nativeTool,
+         "Read, draft and send mail or manage appointments through an already-running classic Outlook for Windows.",
+         "Maya Win-Manager source", "0.0.10", "Compiled into the Manager executable.",
+         "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
+         "Windows x64, classic Outlook", {"running classic Outlook with a configured account"},
+         {"outlook_mail_list", "outlook_mail_read", "outlook_mail_draft", "outlook_mail_send", "outlook_calendar_list", "outlook_calendar_create"},
+         {"individually approved access to Outlook mail and calendar; sending changes external state"}, false, true},
         {"maya.vision", "Maya Vision", PluginKind::nativeTool,
          "Allow Maya Agent image and video attachments when the selected Maya model reports matching Vision capabilities.",
          "Maya Engine API", "engine-provided", "No separate plugin payload; capability is provided by Maya Engine.",
@@ -354,7 +362,7 @@ public:
     }
 
     Json SearchTools(const std::string &rawQuery, std::size_t maxResults,
-                     const std::set<std::string> &alreadyVisible = {}) const
+                     const std::set<std::string> &alreadyVisible = {}, bool includeVisible = false) const
     {
         const auto lower = [](const std::string &text) {
             std::string result;
@@ -380,16 +388,35 @@ public:
         if (!term.empty() && term.size() >= 2) terms.push_back(std::move(term));
         static const std::set<std::string> stopWords = {
             "please", "could", "would", "should", "use", "tool", "tools", "find", "search",
-            "the", "for", "with", "and", "that", "this", "what", "which", "from", "have"
+            "the", "for", "with", "and", "that", "this", "what", "which", "from", "have",
+            "or", "to", "in", "of", "on", "your", "you", "can", "do", "send", "message", "messages",
+            "task", "tasks", "run", "execute"
         };
         terms.erase(std::remove_if(terms.begin(), terms.end(), [&](const std::string &value) {
             return stopWords.count(value) != 0;
         }), terms.end());
 
+        // Match common capability words to the actual tool names. Descriptions
+        // alone can rank unrelated tools highly (for example GitHub contributors
+        // for an email request).
+        const auto hasWord = [&](const char *word) {
+            std::string words;
+            for (const unsigned char ch : normalizedQuery)
+                words.push_back((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ? char(ch) : ' ');
+            return (" " + words + " ").find(" " + std::string(word) + " ") != std::string::npos;
+        };
+        const bool mail = hasWord("email") || hasWord("emails") || hasWord("mail") || hasWord("outlook") || hasWord("inbox");
+        const bool memory = hasWord("memory") || hasWord("remember") || hasWord("preferences") || hasWord("notes");
+        const bool calendar = hasWord("calendar") || hasWord("schedule") || hasWord("appointment") || hasWord("appointments");
+        const bool reminder = hasWord("reminder") || hasWord("reminders");
+        const bool screen = hasWord("screenshot") || hasWord("screen") || hasWord("desktop");
+        const bool shell = hasWord("shell") || hasWord("powershell") || hasWord("terminal") || hasWord("command") || hasWord("commands");
+        const bool send = hasWord("send"), draft = hasWord("draft"), read = hasWord("read"), create = hasWord("create");
+
         std::vector<std::pair<int, const Tool *>> ranked;
         for (const auto &tool : tools_)
         {
-            if (tool.name == "tool_search" || alreadyVisible.count(tool.name)) continue;
+            if (tool.name == "tool_search" || (!includeVisible && alreadyVisible.count(tool.name))) continue;
             const auto &function = tool.apiSchema["function"];
             const auto name = lower(tool.name);
             const auto description = lower(function.value("description", std::string()));
@@ -412,6 +439,25 @@ public:
                 return value;
             }();
             const auto &schemaName = normalizedName;
+            int capabilityScore = 0;
+            if (mail && (name.rfind("outlook_mail_", 0) == 0 || name.rfind("mail_archive_", 0) == 0))
+            {
+                capabilityScore += 20;
+                if ((send && name == "outlook_mail_send") || (draft && name == "outlook_mail_draft") ||
+                    (read && (name == "outlook_mail_read" || name == "mail_archive_read"))) capabilityScore += 12;
+            }
+            if (memory && name.rfind("memory_", 0) == 0) capabilityScore += 20;
+            if (calendar && (name.rfind("calendar_", 0) == 0 || name.rfind("outlook_calendar_", 0) == 0)) capabilityScore += 20;
+            if (reminder && name.rfind("reminder_", 0) == 0) capabilityScore += 20;
+            if (screen && name == "desktop_screenshot") capabilityScore += 20;
+            if (shell && name == "workspace_shell") capabilityScore += 20;
+            if (create && (name == "workspace_create" || name == "calendar_create" ||
+                           name == "outlook_calendar_create")) capabilityScore += 8;
+            // A specific capability should not be answered with an unrelated
+            // catalog entry merely because its description shares a word.
+            if ((mail || memory || calendar || reminder || screen || shell) && capabilityScore == 0 &&
+                !(screen && name == "browser_screenshot" && hasWord("browser"))) continue;
+            score += capabilityScore;
             if (!normalizedQuery.empty() && schemaName.find(normalizedQuery) != std::string::npos) score += 12;
             for (const auto &queryTerm : terms)
             {
@@ -453,6 +499,7 @@ public:
                           {"parameters", std::move(parameters)},
                           {"required", std::move(required)},
                           {"approval_required", RequiresPerCallApproval(tool.kind, tool.name)},
+                          {"already_visible", alreadyVisible.count(tool.name) != 0},
                           {"score", ranked[i].first}};
             if (!tool.server.empty()) match["server"] = tool.server;
             matches.push_back(std::move(match));
@@ -487,7 +534,7 @@ inline Json MayaAgentToolSearchSchema()
 {
     return Json{{"type", "function"}, {"function", {
         {"name", "tool_search"},
-        {"description", "Find an enabled Maya Agent tool by capability when no currently listed function fits the user's task. This only discovers matching registered tools; it does not run them. Use the exact returned function name in a separate call, and never ask the user to run an available tool."},
+        {"description", "Find enabled Maya Agent tools by capability, including functions already listed. This only discovers registered tools and does not run them. Use the exact returned function name in a separate call when the task needs it."},
         {"parameters", {{"type", "object"},
             {"properties", {{"query", {{"type", "string"}, {"minLength", 2}, {"maxLength", 256}}},
                             {"max_results", {{"type", "integer"}, {"minimum", 1}, {"maximum", 8}}}}},

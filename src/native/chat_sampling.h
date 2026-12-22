@@ -14,7 +14,21 @@ inline std::string ChatSamplingFamily(std::string model)
     std::transform(model.begin(), model.end(), model.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     if (model.find("deepseek") != std::string::npos) return "deepseek";
     if (model.find("minimax") != std::string::npos) return "minimax";
+    if (model.find("nemochonk") != std::string::npos) return "nemochonk";
+    auto at = model.find("qwen");
+    while (at != std::string::npos && model.find("cyber-frost") == std::string::npos)
+    {
+        auto digit = at + 4;
+        if (digit < model.size() && (model[digit] == '-' || model[digit] == '_' || model[digit] == ' ')) ++digit;
+        if (digit < model.size() && model[digit] == '4' &&
+            (digit + 1 == model.size() || !std::isdigit((unsigned char)model[digit + 1])) &&
+            model.compare(digit + 1, 3, "exp") != 0 && model.compare(digit + 1, 4, "next") != 0) return "qwen4";
+        at = model.find("qwen", at + 4);
+    }
     if (model.find("qwen") != std::string::npos || model.find("cyber-frost") != std::string::npos) return "qwen";
+    if (model.find("hy4") != std::string::npos) return "hy4";
+    if (model.find("inkling") != std::string::npos) return "ik2";
+    if (model.rfind("ling-", 0) == 0) return "ling";
     return "glm";
 }
 
@@ -42,15 +56,50 @@ inline constexpr const wchar_t *ChatSamplingPresetValue(int preset, int field) n
 
 inline std::vector<std::string> ChatSamplingEfforts(const std::string &family)
 {
+    if (family == "qwen4") return {"none", "low", "high", "max"};
+    if (family == "hy4" || family == "ling") return {"none", "high"};
+    if (family == "ik2") return {"none", "low", "medium", "high", "max"};
+    if (family == "nemochonk") return {"low", "high", "max"};
     if (family == "minimax") return {"none", "auto", "low", "medium", "high", "xhigh", "max"};
     if (family == "qwen") return {"none", "low", "medium", "xhigh"};
     return {"none", "low", "high", "max"};
 }
 
-inline std::string ChatSamplingEffortForModel(const std::string &effort, const std::string &model)
+// The running engine is authoritative when it advertises supported levels.
+inline std::vector<std::string> ChatSamplingEffortsForHealth(const Json &health)
 {
-    const auto family = ChatSamplingFamily(model);
-    const auto choices = ChatSamplingEfforts(family);
+    const auto model = health.is_object() ? health.value("model", std::string()) : std::string();
+    const auto fallback = ChatSamplingEfforts(ChatSamplingFamily(model));
+    if (!health.is_object() || !health.contains("thinking_levels") || !health["thinking_levels"].is_array())
+        return fallback;
+    std::vector<std::string> levels;
+    for (const auto &level : health["thinking_levels"])
+        if (level.is_string())
+        {
+            const auto name = level.get<std::string>();
+            if ((name == "none" || name == "auto" || name == "low" || name == "medium" ||
+                 name == "high" || name == "xhigh" || name == "max") &&
+                std::find(levels.begin(), levels.end(), name) == levels.end()) levels.push_back(name);
+        }
+    return levels.empty() ? fallback : levels;
+}
+
+inline int ChatSamplingPresetIndex(const Json &values)
+{
+    const auto name = ChatSamplingPresetName(values);
+    return name == "Precise" ? 0 : name == "Balanced" ? 1 : name == "Creative" ? 2 : 3;
+}
+
+inline std::vector<std::string> ChatSamplingChoices(const std::string &model, const Json &health)
+{
+    return health.is_object() && !health.empty() ? ChatSamplingEffortsForHealth(health)
+                                                 : ChatSamplingEfforts(ChatSamplingFamily(model));
+}
+
+inline std::string ChatSamplingEffortForModel(const std::string &effort, const std::string &model,
+                                               const Json &health = Json())
+{
+    const auto choices = ChatSamplingChoices(model, health);
     if (std::find(choices.begin(), choices.end(), effort) != choices.end()) return effort;
     std::vector<std::string> nearest;
     if (effort == "xhigh") nearest = {"max", "high"};
@@ -64,10 +113,11 @@ inline std::string ChatSamplingEffortForModel(const std::string &effort, const s
     return {};
 }
 inline std::string ChatSamplingEffortForChat(const std::string &effort, const std::string &savedFor,
-                                             const std::string &model, const std::string &fallback)
+                                             const std::string &model, const std::string &fallback,
+                                             const Json &health = Json())
 {
     if (!savedFor.empty() && savedFor[0] != '|' && !model.empty() && savedFor != model) return fallback;
-    const auto mapped = ChatSamplingEffortForModel(effort, model);
+    const auto mapped = ChatSamplingEffortForModel(effort, model, health);
     return mapped.empty() ? fallback : mapped;
 }
 
@@ -112,7 +162,8 @@ inline bool ChatSamplingUsesFilters(const Json &value)
            value["temperature"].get<double>() > 0;
 }
 
-inline Json ResolveChatSampling(const Json &saved, const std::string &model, const Json &recommended)
+inline Json ResolveChatSampling(const Json &saved, const std::string &model, const Json &recommended,
+                                const Json &health = Json())
 {
     const auto family = ChatSamplingFamily(model);
     Json out = {{"temperature", 0.6}, {"top_p", 0.95}, {"top_k", 20}, {"min_p", 0.0},
@@ -122,16 +173,18 @@ inline Json ResolveChatSampling(const Json &saved, const std::string &model, con
         for (const auto *key : {"temperature", "top_p", "top_k", "min_p", "reasoning_effort"})
             if (recommended.contains(key) && !recommended[key].is_null()) out[key] = recommended[key];
     if (!out.contains("reasoning_effort"))
-        out["reasoning_effort"] = family == "qwen" ? "xhigh" : family == "minimax" ? "auto" : family == "deepseek" ? "high" : "max";
+        out["reasoning_effort"] = family == "qwen4" ? "high" : family == "qwen" ? "xhigh" : family == "minimax" ? "auto" : family == "deepseek" ? "high" : "max";
     if (saved.is_object() && saved.contains(family) && saved[family].is_object())
         for (auto it = saved[family].begin(); it != saved[family].end(); ++it) out[it.key()] = it.value();
-    const auto efforts = ChatSamplingEfforts(family);
+    const auto efforts = ChatSamplingChoices(model, health);
     const auto effort = out.value("reasoning_effort", std::string());
-    if (std::find(efforts.begin(), efforts.end(), effort) == efforts.end()) out["reasoning_effort"] = efforts.front();
+    if (std::find(efforts.begin(), efforts.end(), effort) == efforts.end())
+        out["reasoning_effort"] = std::find(efforts.begin(), efforts.end(), "high") != efforts.end()
+            ? std::string("high") : efforts.front();
     return out;
 }
 
-inline Json ValidateChatSampling(const Json &value)
+inline Json ValidateChatSampling(const Json &value, const Json &health = Json())
 {
     if (!value.is_object()) throw std::runtime_error("Chat defaults must be an object.");
     auto number = [&](const char *key, double low, double high, bool lowOpen = false, bool integer = false) {
@@ -156,7 +209,8 @@ inline Json ValidateChatSampling(const Json &value)
     if (!value.contains("reasoning_effort") || !value["reasoning_effort"].is_string())
         throw std::runtime_error("Choose a reasoning level.");
     const auto family = value.value("family", std::string("glm"));
-    const auto efforts = ChatSamplingEfforts(family);
+    const auto efforts = health.is_object() && !health.empty() ? ChatSamplingEffortsForHealth(health)
+                                                              : ChatSamplingEfforts(family);
     if (std::find(efforts.begin(), efforts.end(), value["reasoning_effort"].get<std::string>()) == efforts.end())
         throw std::runtime_error("That reasoning level is not available for this model family.");
     return value;

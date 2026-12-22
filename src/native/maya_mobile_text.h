@@ -9,7 +9,7 @@
 
 namespace maya_mobile
 {
-constexpr size_t TextPreviewBytes = 2048, TextPageBytes = 24000;
+constexpr size_t TextPreviewBytes = 2048, TextPageBytes = 4096;
 
 // Keep UTF-8 code points intact at every page boundary.
 inline size_t TextBoundary(const std::string &text, size_t end)

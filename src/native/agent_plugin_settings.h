@@ -50,12 +50,12 @@ inline Json VisionHealth(Json health, bool agent, const Json &settings)
 
 inline bool GroupedPlugin(const std::string &id)
 {
-    return id == "maya.web-research" || id == "maya.github" || id == "maya.huggingface";
+    return id == "maya.web-research" || id == "maya.desktop" || id == "maya.github" || id == "maya.huggingface";
 }
 
 inline std::vector<std::string> GroupTools(const std::string &id)
 {
-    if (id == "maya.web-research")
+    if (id == "maya.web-research" || id == "maya.desktop")
         for (const auto &plugin : maya_agent_catalog::PluginCatalog())
             if (plugin.id == id) return plugin.capabilities;
     std::vector<std::string> names;
@@ -78,6 +78,8 @@ inline bool GroupToolEnabled(const Json &settings, const std::string &group, con
     if (std::find(tools.begin(), tools.end(), name) == tools.end()) return false;
     if (group == "maya.web-research")
         return settings.value("web_search", true) && Allowed(settings, PublicToolId(name));
+    if (group == "maya.desktop")
+        return settings.value("desktop", false) && Allowed(settings, PublicToolId(name));
     return PublicToolEnabled(settings, name);
 }
 inline Json SetAllowed(Json settings, const std::string &id, bool enabled)
@@ -163,6 +165,7 @@ inline std::vector<Card> Cards(const Json &settings, const std::vector<maya_agen
             p.id == "maya.workspace" ? !settings.value("workspace", std::string()).empty() :
             p.id == "maya.desktop" ? settings.value("desktop", false) :
             p.id == "maya.local-assistant" ? settings.value("local_tools", false) :
+            p.id == "maya.outlook" ? settings.value("outlook", false) :
             p.id == "maya.adguard" ? settings.value("adguard", false) :
             p.id == "maya.mail-archive" ? settings.value("mail_archive", false) && !settings.value("workspace", std::string()).empty() :
             p.id == "maya.broker-media" ? settings.value("mcp", false) : true;

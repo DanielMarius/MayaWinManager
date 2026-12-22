@@ -1,5 +1,6 @@
 #include "maya_agent_huggingface.h"
 #include "maya_agent_local.h"
+#include "maya_agent_outlook.h"
 #include "maya_agent_services.h"
 #include "maya_agent_desktop.h"
 #include "maya_agent_catalog.h"
@@ -51,6 +52,22 @@ int main(int argc, char **argv)
     const std::filesystem::path root = std::filesystem::absolute(argv[1]);
     std::filesystem::create_directories(root);
     assert(hf::ToolSchemas().size() == 11 && local::ToolSchemas().size() == 8 && svc::ToolSchemas().size() == 6);
+    namespace outlook = maya_agent_outlook;
+    assert(outlook::ToolSchemas().size() == 6);
+    for (const auto &schema : outlook::ToolSchemas()) {
+        const auto name = schema.at("function").at("name").get<std::string>();
+        maya_agent_catalog::Registry registry;
+        std::string failure;
+        assert(outlook::IsTool(name) && registry.AddOpenAi(schema, Kind::outlook, "outlook", {}, &failure));
+        assert(maya_agent_catalog::RequiresPerCallApproval(Kind::outlook, name));
+    }
+    assert(outlook::ArgumentsValid("outlook_mail_list", Json{{"limit", 5}}));
+    assert(!outlook::ArgumentsValid("outlook_mail_list", Json{{"limit", 26}}));
+    assert(outlook::ArgumentsValid("outlook_mail_send", Json{{"to","test@example.org"},{"subject","Test"},{"body","Hello"}}));
+    assert(!outlook::ArgumentsValid("outlook_mail_send", Json{{"to","test@example.org\r\nBcc: other"},{"subject","Test"},{"body","Hello"}}));
+    assert(outlook::ArgumentsValid("outlook_calendar_create", Json{{"subject","Test"},{"start","2030-01-02T10:00"},{"end","2030-01-02T11:00"}}));
+    assert(!outlook::ArgumentsValid("outlook_calendar_create", Json{{"subject","Test"},{"start","2030-02-30T10:00"},{"end","2030-03-01T11:00"}}));
+    assert(!outlook::ArgumentsValid("outlook_calendar_create", Json{{"subject","Test"},{"start","2030-01-02T11:00"},{"end","2030-01-02T10:00"}}));
     for (const auto &schema : hf::ToolSchemas()) {
         const auto name = schema.at("function").at("name").get<std::string>();
         assert(hf::IsTool(name));

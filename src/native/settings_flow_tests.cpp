@@ -2060,6 +2060,26 @@ int main()
     assert(dataPage.find(L"sidebar returns to open") != std::wstring::npos);
     assert(dataPage.find(L"profile API keys are kept; the local API-key override is cleared") != std::wstring::npos);
     assert(ChatSamplingFamily("deepseek-v4.1-flash") == "deepseek");
+    assert(ChatSamplingFamily("qwen4-35b-a3b") == "qwen4");
+    assert(ChatSamplingFamily("Qwen4Next") == "qwen");
+    assert(ChatSamplingFamily("Qwen4Exp") == "qwen");
+    assert(ChatSamplingFamily("CYBER-FROST-Qwen4") == "qwen");
+    assert(ChatSamplingEffortsForHealth(Json{{"model", "qwen4-35b-a3b"},
+        {"thinking_levels", {"none", "low", "high", "max", "max", nullptr}}}) ==
+        std::vector<std::string>({"none", "low", "high", "max"}));
+    assert(ChatSamplingEffortsForHealth(Json{{"model", "qwen3.8-flash-next"}}) ==
+        std::vector<std::string>({"none", "low", "medium", "xhigh"}));
+    const Json limitedHealth{{"model", "qwen4-35b-a3b"}, {"thinking_levels", {"none", "high"}}};
+    assert(ChatSamplingEffortForChat("high", "qwen4-35b-a3b", "qwen4-35b-a3b", "none", limitedHealth) == "high");
+    assert(ChatSamplingEffortForChat("max", "qwen4-35b-a3b", "qwen4-35b-a3b", "high", limitedHealth) == "high");
+    assert(ResolveChatSampling(Json{{"qwen4", {{"reasoning_effort", "max"}}}}, "qwen4-35b-a3b",
+        Json::object(), limitedHealth)["reasoning_effort"] == "high");
+    assert(ValidateChatSampling(Json{{"family", "qwen4"}, {"reasoning_effort", "high"}, {"temperature", 0.6},
+        {"top_p", 0.95}, {"top_k", 20}, {"min_p", 0}}, limitedHealth)["reasoning_effort"] == "high");
+    MustThrow([&] { ValidateChatSampling(Json{{"family", "qwen4"}, {"reasoning_effort", "max"},
+        {"temperature", 0.6}, {"top_p", 0.95}, {"top_k", 20}, {"min_p", 0}}, limitedHealth); },
+        "not available for this model family");
+    assert(ChatSamplingPresetIndex(Json{{"temperature", 0.6}, {"top_p", 0.95}, {"top_k", 20}, {"min_p", 0}}) == 1);
     assert(ChatSamplingFamily("Qwen-CYBER-FROST") == "qwen");
     assert(ChatSamplingFamily("MiniMax-M3.1") == "minimax");
     assert(ChatSamplingEffortLabel("none") == "Off");

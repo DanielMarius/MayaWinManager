@@ -11,6 +11,10 @@ int wmain(int argc, wchar_t **argv)
     const std::wstring pin(64, L'A'), code(32, L'B');
     assert(ValidIpv4(L"192.168.1.20") && !ValidIpv4(L"192.168.01.20") &&
            !ValidIpv4(L"256.1.2.3") && !ValidIpv4(L"1.2.3") && !ValidIpv4(L"1.2.3.4.5"));
+    assert(LanIpv4(L"10.2.3.4") && LanIpv4(L"172.16.0.1") && LanIpv4(L"172.31.255.254") &&
+           LanIpv4(L"192.168.1.20"));
+    assert(!LanIpv4(L"127.0.0.1") && !LanIpv4(L"8.8.8.8") && !LanIpv4(L"172.32.0.1") &&
+           Payload(L"8.8.8.8", 8765, pin, code).empty());
     assert(Payload(L"127.0.0.1", 0, pin, code).empty());
     assert(Payload(L"127.0.0.1", 1234, L"invalid", code).empty());
     const auto payload = Payload(L"192.168.1.20", 43210, pin, code);

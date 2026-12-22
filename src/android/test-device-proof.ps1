@@ -76,11 +76,11 @@ $compile = @"
 call "$vc" >nul
 if errorlevel 1 exit /b 1
 cd /d "$repo"
-cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /DUNICODE /D_UNICODE /DNOMINMAX /Isrc\third_party /Fo"$obj\\" src\native\maya_mobile_device_fixture.cpp /Fe"$obj\device-fixture.exe" /link ws2_32.lib crypt32.lib ole32.lib advapi32.lib user32.lib
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /DUNICODE /D_UNICODE /DNOMINMAX /Isrc\third_party /Fo"$obj\\" src\native\maya_mobile_device_fixture.cpp src\third_party\qrcodegen\qrcodegen.cpp /Fe"$obj\device-fixture.exe" /link ws2_32.lib crypt32.lib ole32.lib advapi32.lib user32.lib
 if errorlevel 1 exit /b 1
 cl /nologo /MT /Fo"$obj\\" src\native\maya_voice_fixture.cpp /Fe"$obj\voice-fixture.exe"
 if errorlevel 1 exit /b 1
-"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:"$bc" /resource:"$bc",MayaMobile.BouncyCastle.dll /resource:src\mobile\BouncyCastle-LICENSE.md,MayaMobile.BouncyCastle.LICENSE /out:"$obj\bridge.exe" src\mobile\MayaMobileBridge.cs src\mobile\MayaMobileTls.cs
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:System.Security.dll /reference:"$bc" /resource:"$bc",MayaMobile.BouncyCastle.dll /resource:src\mobile\BouncyCastle-LICENSE.md,MayaMobile.BouncyCastle.LICENSE /out:"$obj\bridge.exe" src\mobile\MayaMobileBridge.cs src\mobile\MayaMobileTls.cs
 if errorlevel 1 exit /b 1
 "%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:exe /platform:x64 /out:"$obj\job.exe" src\android\OwnedDeviceJob.cs
 exit /b %errorlevel%
@@ -126,16 +126,35 @@ try {
     $adbProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess | Select-Object -First 1)"
     if ($adbProcess.ExecutablePath -ne $adb -or $adbProcess.ParentProcessId -ne $adbJob.Id) { throw 'ADB listener ownership could not be verified.' }
     Mark 'ADB ownership verified'
-    $fixture = Start-Owned 'fixture' (Join-Path $obj 'device-fixture.exe') @((Join-Path $obj 'bridge.exe'),(Join-Path $obj 'voice-fixture.exe'),"$control")
+    $qrBitmap = Join-Path $out 'pairing-camera.bmp'
+    $qrPng = Join-Path $out 'pairing-camera.png'
+    $fixture = Start-Owned 'fixture' (Join-Path $obj 'device-fixture.exe') @((Join-Path $obj 'bridge.exe'),(Join-Path $obj 'voice-fixture.exe'),"$control",'--lan-test',$qrBitmap)
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        Start-Sleep -Milliseconds 250
+        $qrReady = Get-Content -LiteralPath (Join-Path $out 'fixture.log') -ErrorAction SilentlyContinue |
+            Where-Object { $_ -eq 'Pairing QR ready.' } | Select-Object -First 1
+    } while (!$qrReady -and !$fixture.HasExited -and [DateTime]::UtcNow -lt $deadline)
+    if (!$qrReady) { throw 'The isolated bridge could not create the camera QR.' }
+    Add-Type -AssemblyName System.Drawing
+    $bitmap = [Drawing.Bitmap]::new($qrBitmap)
+    try {
+        $png = [IO.File]::Open($qrPng, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try { $bitmap.Save($png, [Drawing.Imaging.ImageFormat]::Png) } finally { $png.Dispose() }
+    } finally { $bitmap.Dispose() }
+    # Use the virtual-scene camera and its supplied walk macro to face the QR poster.
     # Host microphone input remains disabled. AudioRecord uses the emulator's null input.
     $previousAudioDriver = $env:QEMU_AUDIO_DRV
     try {
         $env:QEMU_AUDIO_DRV = 'none' # Virtual silence, without opening host audio devices.
-        $emuJob = Start-Owned 'emulator' $emulator @('-avd',$avdName,'-port',"$console",'-no-window','-no-metrics','-no-snapshot','-no-boot-anim','-gpu','swiftshader_indirect','-cores','2','-memory','1024','-datadir',$avdDir)
+    $emuJob = Start-Owned 'emulator' $emulator @('-avd',$avdName,'-port',"$console",'-no-window','-no-metrics','-no-snapshot','-no-boot-anim','-gpu','swiftshader_indirect','-cores','2','-memory','1024','-datadir',$avdDir,'-camera-back','virtualscene','-virtualscene-poster',("wall=" + $qrPng),'-camera-front','none','-no-direct-adb')
     } finally { $env:QEMU_AUDIO_DRV = $previousAudioDriver }
     $launchDeadline = [DateTime]::UtcNow.AddSeconds(60)
     $deadline = [DateTime]::UtcNow.AddMinutes(6); $boot = $false
     while ([DateTime]::UtcNow -lt $deadline -and !$emuJob.HasExited -and !$fixture.HasExited) {
+        $fatal = Get-Content -LiteralPath (Join-Path $out 'emulator.log') -ErrorAction SilentlyContinue |
+            Where-Object { $_ -match '^ERROR\s+\|' } | Select-Object -First 1
+        if ($fatal) { throw "Isolated emulator startup failed: $fatal" }
         $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory
         if ($free -lt 1536KB) { throw 'Available memory fell below 1.5 GB. Stopping only the isolated test jobs.' }
         if ([DateTime]::UtcNow -gt $launchDeadline -and !(Get-NetTCPConnection -LocalPort $console -State Listen -ErrorAction SilentlyContinue)) {
@@ -150,6 +169,14 @@ try {
     }
     if (!$boot) { throw 'Isolated emulator did not boot within six minutes.' }
     Mark 'Emulator booted'
+    $macro = Join-Path $sdk 'emulator\resources\macros\Walk_to_image_room'
+    if (![IO.File]::Exists($macro)) { throw 'The emulator image-room macro is unavailable.' }
+    $poster = & $adb -P $port -s "emulator-$console" emu virtualscene-image wall $qrPng 2>&1
+    if ($LASTEXITCODE -ne 0 -or ($poster -join ' ') -match 'KO:') { throw 'The QR poster could not be installed in the isolated scene.' }
+    $walk = & $adb -P $port -s "emulator-$console" emu automation play $macro 2>&1
+    if ($LASTEXITCODE -ne 0 -or ($walk -join ' ') -match 'KO:') { throw 'The image-room macro could not be played.' }
+    Start-Sleep -Seconds 20 # The macro runs asynchronously for about 15 seconds.
+    Mark 'QR scene prepared'
     $bridgePort = 0; $deadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
         $line = Get-Content -LiteralPath (Join-Path $out 'fixture.log') -ErrorAction SilentlyContinue |
@@ -166,20 +193,29 @@ try {
     $bridgeProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$($bridgeListener.OwningProcess | Select-Object -First 1)"
     if (!$fixtureProcess -or !$bridgeProcess -or $bridgeProcess.ExecutablePath -ne (Join-Path $obj 'bridge.exe') -or
         $bridgeProcess.ParentProcessId -ne $fixtureProcess.ProcessId) { throw 'Isolated bridge ownership could not be verified.' }
-    # ADB reverse keeps the test off the host LAN even when the guest has no network route.
-    foreach ($mapping in @(@("tcp:$control","tcp:$control"), @('tcp:28766',"tcp:$bridgePort"))) {
-        & $adb -P $port -s "emulator-$console" reverse $mapping[0] $mapping[1]
-        if ($LASTEXITCODE -ne 0) { throw 'Could not establish isolated ADB reverse mapping.' }
-    }
+    # Only the test-control channel uses ADB reverse. Pairing uses the private LAN address.
+    & $adb -P $port -s "emulator-$console" reverse "tcp:$control" "tcp:$control"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not establish the isolated ADB control mapping.' }
     & $adb -P $port -s "emulator-$console" install -r $apk
     if ($LASTEXITCODE -ne 0) { throw 'Installing the isolated test package failed.' }
     $instrument = Start-Owned 'instrumentation' $adb @('-P',"$port",'-s',"emulator-$console",'shell','am','instrument','-w','-e','controlPort',"$control",'-e','audioFixture',$audioFixture,'org.danielmarius.maya.deviceproof/org.danielmarius.maya.DeviceProof')
     if (!$instrument.WaitForExit(90000)) { throw 'Android instrumentation timed out.' }
+    # Collect bounded camera diagnostics and screenshots from this isolated package only.
+    & $adb -P $port -s "emulator-$console" logcat -d -s 'MayaQrCamera:I' '*:S' |
+        Set-Content -LiteralPath (Join-Path $out 'camera-diagnostics.log')
+    foreach ($name in @('pairing-dialog.png','scanner-private.png','paired-chat.png','full-message.png')) {
+        $start = [Diagnostics.ProcessStartInfo]::new($adb, "-P $port -s emulator-$console exec-out run-as org.danielmarius.maya.deviceproof cat files/$name")
+        $start.UseShellExecute = $false; $start.CreateNoWindow = $true; $start.RedirectStandardOutput = $true
+        $child = [Diagnostics.Process]::Start($start)
+        $destination = [IO.File]::Open((Join-Path $out $name), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try { $child.StandardOutput.BaseStream.CopyTo($destination) } finally { $destination.Dispose() }
+        $child.WaitForExit(); $child.Dispose()
+    }
     $proof = Get-Content -LiteralPath (Join-Path $out 'instrumentation.log') -Raw
     if ($instrument.ExitCode -ne 0 -or $proof -notmatch 'proof=PASS:') {
         throw 'Android instrumentation or audio failed. See instrumentation.log.'
     }
-    [IO.File]::WriteAllText((Join-Path $out 'result.txt'),'PASS Android Keystore, pinned TLS, chat UI, text pages, synthetic audio bridge and virtual AudioRecord.')
+    [IO.File]::WriteAllText((Join-Path $out 'result.txt'),'PASS Android camera QR pairing UI, Keystore, pinned TLS, chat UI, text pages, synthetic audio bridge and virtual AudioRecord.')
 } catch {
     [IO.File]::WriteAllText((Join-Path $out 'result.txt'), 'FAIL ' + $_.Exception.Message)
     throw

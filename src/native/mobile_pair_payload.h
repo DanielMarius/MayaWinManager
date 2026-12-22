@@ -22,12 +22,21 @@ inline bool ValidIpv4(const std::wstring &host)
     }
     return true;
 }
+inline bool LanIpv4(const std::wstring &host)
+{
+    if (!ValidIpv4(host)) return false;
+    const auto first = std::stoi(host.substr(0, host.find(L'.')));
+    const auto start = host.find(L'.') + 1;
+    const auto second = std::stoi(host.substr(start, host.find(L'.', start) - start));
+    return first == 10 || (first == 172 && second >= 16 && second <= 31) ||
+           (first == 192 && second == 168);
+}
 inline std::string Payload(const std::wstring &host, int port, const std::wstring &pin, const std::wstring &code)
 {
     const auto hex = [](const std::wstring &s) {
         return s.find_first_not_of(L"0123456789abcdefABCDEF") == std::wstring::npos;
     };
-    if (!ValidIpv4(host) || port < 1 || port > 65535 || pin.size() != 64 || code.size() != 32 ||
+    if (!LanIpv4(host) || port < 1 || port > 65535 || pin.size() != 64 || code.size() != 32 ||
         !hex(pin) || !hex(code)) return {};
     const auto uri = L"maya-mobile://pair?host=" + host + L"&port=" + std::to_wstring(port) +
                      L"&pin=" + pin + L"&code=" + code;

@@ -21,8 +21,7 @@ final class PinnedHttps {
 
     static String request(String host, int port, String pin, String token, String payload, int readTimeout) throws Exception {
         if (pin == null || !pin.matches("[0-9A-F]{64}")) throw new Exception("Pairing details are missing.");
-        if (host == null || !host.matches("[0-9.]+") || port < 1 || port > 65535)
-            throw new Exception("Invalid bridge address.");
+        new Endpoint(host, port, pin); // Reject public addresses even for previously saved pairings.
         final String expected = pin;
         X509TrustManager trust = new X509TrustManager() {
             public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
@@ -54,6 +53,7 @@ final class PinnedHttps {
         connection.setRequestMethod("POST");
         connection.setDoOutput(true);
         connection.setRequestProperty("Content-Type", "application/json");
+        connection.setRequestProperty("Connection", "close");
         if (token != null && !token.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + token);
         byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
         connection.setFixedLengthStreamingMode(bytes.length);

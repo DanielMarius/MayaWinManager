@@ -43,11 +43,16 @@ if ($Variant -eq 'Release') {
 [IO.Directory]::CreateDirectory($out) | Out-Null
 $init = Join-Path $out 'outputs.gradle'
 [IO.File]::WriteAllText($init, "allprojects { p -> p.layout.buildDirectory.set(file(System.getenv('MAYA_ANDROID_BUILD') + '/' + p.name)) }`n")
-$envNames = @('MAYA_ANDROID_BUILD','ANDROID_HOME','ANDROID_SDK_ROOT')
+$envNames = @('MAYA_ANDROID_BUILD','ANDROID_HOME','ANDROID_SDK_ROOT','JAVA_HOME')
 $old = @{}; foreach ($name in $envNames) { $old[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
 try {
     $env:MAYA_ANDROID_BUILD = Join-Path $out 'apk-output'
     $env:ANDROID_HOME = $sdk; $env:ANDROID_SDK_ROOT = $sdk
+    # Prefer the JDK shipped with Android Studio when the default Java is too old.
+    $studioJdk = Join-Path $env:ProgramFiles 'Android\Android Studio\jbr'
+    if (!$env:JAVA_HOME -and (Test-Path -LiteralPath (Join-Path $studioJdk 'bin\javac.exe') -PathType Leaf)) {
+        $env:JAVA_HOME = $studioJdk
+    }
     $arguments = @('--no-daemon','--max-workers=1','"-Dorg.gradle.jvmargs=-Xmx512m -Dfile.encoding=UTF-8"',
         '--project-cache-dir', ('"' + (Join-Path $out 'gradle-cache') + '"'), '--init-script', ('"' + $init + '"'),
         '-p', ('"' + $PSScriptRoot + '"'), (':app:assemble' + $Variant))

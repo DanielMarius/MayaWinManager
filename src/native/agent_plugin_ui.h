@@ -132,6 +132,7 @@ inline void Create()
         rows[i].toggle = CreateWindowW(L"BUTTON", L"Enabled", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
             0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)(CardToggleFirst + i), g_inst, nullptr);
         SetPropW(rows[i].toggle, L"MayaPluginToggle", (HANDLE)1);
+        SetPropW(rows[i].toggle, L"MayaCompactToggle", (HANDLE)1);
         StyleNativeToggle(rows[i].toggle);
     }
     for (int i = 0; i < ToolPageSize; ++i)
@@ -685,6 +686,24 @@ normal_command:
                 MessageBoxW(g_hwnd, L"Each connector call requires approval. To change its connection or credentials, import its configuration again from Chat defaults.", W(c.title).c_str(), MB_OK | MB_ICONINFORMATION);
             else if (c.id == "maya.vision")
                 MessageBoxW(g_hwnd, L"This switch controls image and video input for Maya Agent. Maya Engine must also report the matching Vision capability. Engine settings are managed separately in Maya.", W(c.title).c_str(), MB_OK | MB_ICONINFORMATION);
+            else if (c.id == "maya.web-research")
+            {
+                auto endpoint = PromptText(g_hwnd, L"Web research", L"Optional SearXNG base URL. Leave empty to use the built-in search providers.",
+                    W(g_harnessPrefs.value("searxng_url", std::string())), false);
+                if (!endpoint) return true;
+                std::string error;
+                if (!MayaAgentSearxngEndpointValid(Utf8(*endpoint), &error))
+                {
+                    MessageBoxW(g_hwnd, W(error).c_str(), L"Web research", MB_ICONWARNING);
+                    return true;
+                }
+                auto settings = g_harnessPrefs;
+                settings["searxng_url"] = Utf8(*endpoint);
+                if (Save(settings)) SetText(g_status, L"Web research settings saved.");
+            }
+            else if (c.id == "maya.desktop")
+                MessageBoxW(g_hwnd, L"Use the individual switches on this page to choose which Windows controls Maya Agent can offer. "
+                    L"Actions requiring approval still show a review before execution.", L"Windows application controls", MB_OK | MB_ICONINFORMATION);
             else if (c.id == "maya.local-assistant")
             {
                 try
@@ -703,6 +722,11 @@ normal_command:
                     MessageBoxW(g_hwnd, W(error.what()).c_str(), W(c.title).c_str(), MB_OK | MB_ICONWARNING);
                 }
             }
+            else if (c.id == "maya.outlook")
+                MessageBoxW(g_hwnd, L"Requires classic Outlook for Windows to be running with a configured account. "
+                    L"Every mail and calendar action is reviewed in Normal access. Sending mail is permanent. "
+                    L"New Outlook and web Outlook do not expose this automation interface.",
+                    L"Outlook mail and calendar", MB_OK | MB_ICONINFORMATION);
             else if (c.id == "maya.huggingface")
             {
                 try
@@ -784,7 +808,7 @@ normal_command:
                 (c.id == "maya.mail-archive" && g_harnessPrefs.value("workspace", std::string()).empty());
             if (missing)
             {
-                MessageBoxW(g_hwnd, L"Configure the required workspace, Windows controls or Broker connection in Chat defaults first.",
+                MessageBoxW(g_hwnd, L"Choose a workspace in Chat defaults before enabling this plugin.",
                             L"Plugin prerequisites", MB_OK | MB_ICONINFORMATION);
                 ShowPage(CHAT_DEFAULTS);
                 return true;
@@ -803,6 +827,7 @@ normal_command:
             if (c.id == "maya.broker-media") settings["mcp"] = !c.enabled;
             if (c.id == "maya.mail-archive") settings["mail_archive"] = !c.enabled;
             if (c.id == "maya.local-assistant") settings["local_tools"] = !c.enabled;
+            if (c.id == "maya.outlook") settings["outlook"] = !c.enabled;
             if (c.id == "maya.adguard") {
                 if (!c.enabled && settings.value("adguard_url", std::string()).empty()) {
                     MessageBoxW(g_hwnd, L"Configure the AdGuard address in this plugin's Settings first.", L"AdGuard Home", MB_ICONINFORMATION);

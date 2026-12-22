@@ -22,7 +22,8 @@ int main()
     using namespace maya_agent_catalog;
     std::string failure;
     const auto &plugins = PluginCatalog();
-    assert(plugins.size() == 12);
+    assert(plugins.size() == 13);
+    assert(FindPluginCatalogEntry("maya.outlook"));
     assert(FindPluginCatalogEntry("maya.mail-archive"));
     assert(RequiresPerCallApproval(Kind::workspace, "mail_archive_read"));
     assert(FindPluginCatalogEntry("maya.desktop"));
@@ -184,6 +185,76 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
            discovered["matches"][0]["server"] == "drakula" &&
            discovered["matches"][0]["score"].get<int>() >= 6 &&
            discovered["matches"][0]["approval_required"] == true);
+    const auto commandSearch = catalog.SearchTools("run command", 8, {}, true);
+    bool foundShell = false;
+    for (const auto &match : commandSearch["matches"]) if (match["name"] == "workspace_shell") foundShell = true;
+    assert(foundShell);
+    const auto visibleSearch = catalog.SearchTools("workspace_read", 5, {"workspace_read"}, true);
+    assert(visibleSearch["match_count"] >= 1);
+    assert(visibleSearch["matches"][0]["name"] == "workspace_read");
+    assert(visibleSearch["matches"][0]["already_visible"] == true);
+    const auto deferredSearch = catalog.SearchTools("workspace_read", 5, {"workspace_read"});
+    for (const auto &match : deferredSearch["matches"]) assert(match["name"] != "workspace_read");
+
+    Registry auditCatalog;
+    auto fixture = [](const std::string &name, const std::string &description) {
+        auto schema = OpenAiTool(name);
+        schema["function"]["description"] = description;
+        return schema;
+    };
+    assert(auditCatalog.AddOpenAi(fixture("memory_get", "Read saved preferences"), Kind::local, "local"));
+    assert(auditCatalog.AddOpenAi(fixture("calendar_list", "List local calendar events and reminders"), Kind::local, "local"));
+    assert(auditCatalog.AddOpenAi(fixture("desktop_screenshot", "Capture visible Windows monitors"), Kind::desktop, "windows"));
+    assert(auditCatalog.AddOpenAi(fixture("github_contributors", "List repository contributors"), Kind::catalog, "github"));
+    assert(auditCatalog.AddOpenAi(fixture("media_generation", "Generate a media artifact for a requested task"), Kind::broker, "broker"));
+    assert(auditCatalog.SearchTools("send email or message", 5, {}, true)["match_count"] == 0);
+    assert(auditCatalog.SearchTools("calendar schedule reminders tasks", 5, {"calendar_list"}, true)["matches"][0]["name"] == "calendar_list");
+    assert(auditCatalog.SearchTools("memory preferences", 5, {"memory_get"}, true)["matches"][0]["name"] == "memory_get");
+    Registry wishList;
+    for (const auto &name : {"github_contributors", "github_forks", "huggingface_dataset_files",
+                             "memory_get", "memory_set", "calendar_list", "reminder_create",
+                             "desktop_screenshot", "browser_screenshot", "workspace_shell",
+                             "outlook_mail_list", "outlook_mail_send", "outlook_calendar_list"})
+        assert(wishList.AddOpenAi(fixture(name, "A registered capability"), Kind::local));
+    const auto mailMatches = wishList.SearchTools("send email or message", 8, {}, true);
+    assert(mailMatches["matches"].size() == 2 && mailMatches["matches"][0]["name"] == "outlook_mail_send");
+    assert(wishList.SearchTools("calendar schedule reminders tasks", 5, {}, true)["match_count"] == 3);
+    assert(wishList.SearchTools("memory notes remember user preferences", 5, {}, true)["match_count"] == 2);
+    assert(wishList.SearchTools("screenshot screen reading vision desktop", 5, {}, true)["matches"][0]["name"] == "desktop_screenshot");
+    assert(wishList.SearchTools("run shell command terminal build test", 5, {}, true)["matches"][0]["name"] == "workspace_shell");
+    assert(RequiresPerCallApproval(Kind::outlook, "outlook_mail_send"));
+    assert(NormalizeHarnessChatSettings().value("local_tools", false));
+    assert(!NormalizeHarnessChatSettings(Json{{"local_tools", false}}).value("local_tools", true));
+    assert(!NormalizeHarnessChatSettings().value("outlook", true));
+    const Json auditPrompt = Json::array({Json{{"role", "user"}, {"content", "Check your tools and see what else you need to work efficiently."}}});
+    assert(MayaAgentPromptAsksToolCapability(MayaAgentLastUserPrompt(auditPrompt)));
+    assert(MayaAgentPromptAsksToolCapability("check your tools and see whaht else do you need to work efiecently"));
+    assert(MayaAgentPromptAsksToolCapability("what tools do you need to work efficiently?"));
+    assert(MayaAgentRequiredToolForPrompt(auditCatalog, auditPrompt, {"tool_search"}).empty());
+    assert(MayaAgentRelevantDeferredToolNames(auditCatalog, MayaAgentLastUserPrompt(auditPrompt), {}).empty());
+    auto auditMessages = auditPrompt;
+    MayaAgentAppendCapabilityAuditPolicy(auditMessages, auditCatalog, "Selected folder has no visible entries.");
+    const auto auditPolicy = auditMessages[0]["content"].get<std::string>();
+    assert(auditPolicy.find("memory_get") != std::string::npos && auditPolicy.find("desktop_screenshot") != std::string::npos);
+    assert(auditPolicy.find("external account connection") != std::string::npos);
+    assert(auditPolicy.find("Do not call tools") != std::string::npos &&
+           auditPolicy.find("Selected folder has no visible entries.") != std::string::npos);
+    const auto unavailableFacts = MayaAgentCapabilityAuditFacts(Registry{}, Json{{"tool_approval", "deny"}}, "No folder selected.");
+    assert(unavailableFacts.find("Enable Memory, calendar and notifications") != std::string::npos &&
+           unavailableFacts.find("Enable Windows application controls") != std::string::npos &&
+           unavailableFacts.find("Tool access is denied") != std::string::npos);
+    const auto availableFacts = MayaAgentCapabilityAuditFacts(wishList, Json::object(), "Selected workspace is empty.");
+    assert(availableFacts.find("available through memory_get") != std::string::npos &&
+           availableFacts.find("desktop_screenshot is available") != std::string::npos &&
+           availableFacts.find("workspace_shell is available") != std::string::npos &&
+           availableFacts.find("account connectivity has not been verified") != std::string::npos &&
+           availableFacts.find("Selected workspace is empty.") != std::string::npos);
+    assert(unavailableFacts.find("App launching through Windows controls is unavailable") != std::string::npos);
+    assert(wishList.AddOpenAi(fixture("desktop_apps", "Find Windows apps"), Kind::desktop));
+    assert(wishList.AddOpenAi(fixture("desktop_open_app", "Open Windows app"), Kind::desktop));
+    assert(MayaAgentCapabilityAuditFacts(wishList, Json::object(), {}).find("App launching: find registered Windows apps") != std::string::npos);
+    assert(!MayaAgentPromptAsksToolCapability("use web_search in this session to find news"));
+
     const auto autoExposed = MayaAgentRelevantDeferredToolNames(catalog, "Click a browser element",
                                                                  initialTools);
     assert(autoExposed.count("mcp__drakula__browser_click"));
@@ -234,6 +305,24 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
     assert(MayaAgentRequiredBuiltInToolForPrompt(launchPrompt) == "desktop_apps");
     assert(MayaAgentRequiredBuiltInToolArguments(launchPrompt, "desktop_apps")["query"] == "whatsapp");
     assert(MayaAgentDesktopAppQuery("open c:/secret.txt on my computer").empty());
+    const auto localPrompt = [](const char *text) {
+        return Json::array({Json{{"role", "user"}, {"content", text}}});
+    };
+    const std::set<std::string> localTools{"desktop_screenshot", "memory_get", "memory_set",
+        "reminder_create", "calendar_list", "notify_user", "browser_screenshot"};
+    assert(MayaAgentForcedToolForPrompt(localPrompt("Take a screenshot of my desktop."), localTools) == "desktop_screenshot");
+    assert(MayaAgentForcedToolForPrompt(localPrompt("What do you remember about me?"), localTools) == "memory_get");
+    assert(MayaAgentForcedToolForPrompt(localPrompt("Remember that I prefer Celsius."), localTools) == "memory_set");
+    assert(MayaAgentForcedToolForPrompt(localPrompt("Remind me in 30 minutes to check the build."), localTools) == "reminder_create");
+    assert(MayaAgentForcedToolForPrompt(localPrompt("Show my calendar."), localTools) == "calendar_list");
+    assert(MayaAgentForcedToolForPrompt(localPrompt("Notify me that the build is done."), localTools) == "notify_user");
+    assert(MayaAgentForcedToolForPrompt(localPrompt("Take a screenshot of my desktop."), {"browser_screenshot"}).empty());
+    assert(MayaAgentForcedToolForPrompt(localPrompt("Take a screenshot of my desktop without tools."), localTools).empty());
+    assert(MayaAgentLocalActionTool("take a screenshot of this browser page").empty());
+    assert(MayaAgentLocalActionTool("how do i remind me in 30 minutes?").empty());
+    assert(MayaAgentLocalActionTool("do not remember that i prefer celsius").empty());
+    assert(MayaAgentLocalActionTool("what does show my calendar mean?").empty());
+    assert(MayaAgentLocalActionTool("could you please remind me in 30 minutes?") == "reminder_create");
     assert(MayaAgentShouldForceWeatherForecast(Json::array({Json{{"role", "user"},
         {"content", "tell me the forecast for today and tomorrow in Oradea"}}})));
     assert(MayaAgentRequiredBuiltInToolForPrompt(Json::array({Json{{"role", "user"},
@@ -350,6 +439,13 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
     assert(completedToolPolicy.front()["content"].get<std::string>().find("cite relative file paths") != std::string::npos);
     MayaAgentAppendBuiltInToolCompletedPolicy(completedToolPolicy, "image_search");
     assert(completedToolPolicy.front()["content"].get<std::string>().find("Do not search again") != std::string::npos);
+    MayaAgentAppendBuiltInToolCompletedPolicy(completedToolPolicy, "reminder_create");
+    const auto localCompletedPolicy = completedToolPolicy.front()["content"].get<std::string>();
+    MayaAgentAppendBuiltInToolCompletedPolicy(completedToolPolicy, "memory_set");
+    assert(localCompletedPolicy.find("Do not repeat a completed notification") != std::string::npos &&
+           completedToolPolicy.front()["content"] == localCompletedPolicy);
+    assert(MayaAgentLocalActionMutates("reminder_create") && MayaAgentLocalActionMutates("memory_set") &&
+           !MayaAgentLocalActionMutates("calendar_list"));
     assert(MayaAgentForcedToolForPrompt(explicitSearch, {"weather_forecast"}).empty());
 
     const Json explicitBrowserTool = Json::array({Json{{"role", "user"},

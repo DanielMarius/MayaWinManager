@@ -42,6 +42,7 @@
 #include "maya_agent_public_catalog.h"
 #include "maya_agent_huggingface.h"
 #include "maya_agent_local.h"
+#include "maya_agent_outlook.h"
 #include "maya_agent_services.h"
 #include "agent_workspace.h"
 #include "maya_agent_mail_archive.h"
@@ -695,6 +696,27 @@ Json g_modelSettingsChoices = Json::object();
 Json g_modelSettingsContextRange = Json::object();
 Json g_modelSettingsSetup;
 std::vector<ModelSettingField> g_modelSettingFields;
+extern int g_modelSettingsTab;
+struct ModelSettingCard { size_t field; RECT bounds; };
+std::vector<ModelSettingCard> ModelSettingCards(int left, int top, int width)
+{
+    std::vector<ModelSettingCard> cards;
+    const int gap = 10, columns = width >= 660 ? 2 : 1;
+    const int cell = std::max(1, (width - gap * (columns - 1)) / columns);
+    int row = 0, column = 0;
+    for (size_t i = 0; i < g_modelSettingFields.size(); ++i)
+    {
+        const auto &field = g_modelSettingFields[i];
+        if (field.group != g_modelSettingsTab) continue;
+        const bool full = field.kind == ModelSettingField::GPU_LIST;
+        if (full && column) { ++row; column = 0; }
+        const int x = left + column * (cell + gap), y = top + row * 74;
+        cards.push_back({i, {x, y, x + (full ? width : cell), y + (full ? 124 : 66)}});
+        if (full) { row += 2; column = 0; }
+        else if (++column == columns) { ++row; column = 0; }
+    }
+    return cards;
+}
 int g_modelSettingsTab = 0;
 bool g_modelSettingsOpen = false, g_modelSettingsPreviewValid = false, g_modelSettingsAdvanced = false,
      g_modelSettingsEnvironmentOpen = false, g_leftoverOpen = false;
@@ -1652,9 +1674,9 @@ std::string U(const std::wstring &s)
 std::wstring ChatThinking(const Chat &chat)
 {
     const auto model = g_health.value("model", std::string());
-    const auto fallback = ResolveChatSampling(g_samplingPrefs, model, g_health.value("defaults", Json::object()))
+    const auto fallback = ResolveChatSampling(g_samplingPrefs, model, g_health.value("defaults", Json::object()), g_health)
                               .value("reasoning_effort", std::string("high"));
-    return W(ChatSamplingEffortForChat(chat.thinking, chat.thinkingFor, model, fallback));
+    return W(ChatSamplingEffortForChat(chat.thinking, chat.thinkingFor, model, fallback, g_health));
 }
 bool SaveChatMetadata(const Chat &c);
 void ScheduleContextMeter();
@@ -1723,10 +1745,10 @@ void ApplyChatThinking()
 {
     if (!g_reason) return;
     const auto model = g_health.value("model", std::string());
-    auto value = ResolveChatSampling(g_samplingPrefs, model, g_health.value("defaults", Json::object()))
+    auto value = ResolveChatSampling(g_samplingPrefs, model, g_health.value("defaults", Json::object()), g_health)
                      .value("reasoning_effort", std::string("high"));
     if (g_chat >= 0 && g_chat < (int)g_chats.size()) value = U(ChatThinking(g_chats[g_chat]));
-    const auto efforts = ChatSamplingEfforts(ChatSamplingFamily(model));
+    const auto efforts = ChatSamplingEffortsForHealth(g_health);
     EnableWindow(g_reason, efforts.size() > 1);
     SetText(g_reason, L"Thinking · " + W(ChatSamplingEffortLabel(value)));
     SetText(g_reasonValue, L"");
@@ -1736,10 +1758,10 @@ void ApplyChatThinking()
 int ChatReasoningEffortIndex()
 {
     const auto model = g_health.value("model", std::string());
-    const auto efforts = ChatSamplingEfforts(ChatSamplingFamily(model));
+    const auto efforts = ChatSamplingEffortsForHealth(g_health);
     const auto value = g_chat >= 0 && g_chat < (int)g_chats.size()
         ? U(ChatThinking(g_chats[g_chat]))
-        : ResolveChatSampling(g_samplingPrefs, model, g_health.value("defaults", Json::object()))
+        : ResolveChatSampling(g_samplingPrefs, model, g_health.value("defaults", Json::object()), g_health)
               .value("reasoning_effort", std::string("high"));
     for (size_t i = 0; i < efforts.size(); ++i)
         if (efforts[i] == value) return (int)i;
@@ -1751,7 +1773,7 @@ void SaveChatReasoningChoice(const std::string &selected)
     const auto model = g_health.value("model", std::string());
     const auto current = g_chat >= 0 && g_chat < (int)g_chats.size()
         ? U(ChatThinking(g_chats[g_chat]))
-        : ResolveChatSampling(g_samplingPrefs, model, g_health.value("defaults", Json::object()))
+        : ResolveChatSampling(g_samplingPrefs, model, g_health.value("defaults", Json::object()), g_health)
               .value("reasoning_effort", std::string("high"));
     if (current == selected)
     {
@@ -1802,7 +1824,7 @@ void ToggleChatReasoningBar()
 {
     if (!g_reason || !IsWindowEnabled(g_reason)) return;
     const auto model = g_health.value("model", std::string());
-    const auto efforts = ChatSamplingEfforts(ChatSamplingFamily(model));
+    const auto efforts = ChatSamplingEffortsForHealth(g_health);
     if (efforts.size() < 2) return;
     g_reasonBarOpen = !g_reasonBarOpen;
     InvalidateChatReasoningArea();
@@ -2761,7 +2783,7 @@ void UpdateLeftoverDetails()
 }
 bool NativePageUsesGenericScroll() noexcept
 {
-    return g_page == PLUGINS_SKILLS || g_page == COMPANION || g_page == MOBILE || g_page == SETTINGS || g_page == SAVINGS || g_page == CHAT_DEFAULTS || g_page == CONNECT ||
+    return (g_page == MODELS && g_modelSettingsOpen) || g_page == PLUGINS_SKILLS || g_page == COMPANION || g_page == MOBILE || g_page == SETTINGS || g_page == SAVINGS || g_page == CHAT_DEFAULTS || g_page == CONNECT ||
            g_page == ABOUT || g_page == DATA || g_page == BROKER;
 }
 
@@ -2773,8 +2795,7 @@ bool NativePageUsesCatalogScroll() noexcept
 // Chat and model detail use client-relative coordinates, including when only the header is refreshed.
 bool NativePageUsesFixedOffsetLayout() noexcept
 {
-    return g_page == CHAT || (g_page == MODELS &&
-        (g_modelSheetOpen || g_modelSettingsOpen || g_leftoverOpen));
+    return g_page == CHAT || (g_page == MODELS && (g_modelSheetOpen || g_leftoverOpen));
 }
 
 bool NativePageUsesViewportScroll() noexcept
@@ -3651,19 +3672,13 @@ void ShowMayaAgentSkillsMenu(HWND owner)
 }
 void LoadHarnessChatControls()
 {
-    if (!g_harnessRuntime || !g_harnessReasoning || !g_harnessApproval) return;
+    if (!g_harnessRuntime || !g_harnessApproval) return;
     const auto settings = NormalizeHarnessChatSettings(g_harnessPrefs);
     SendMessageW(g_harnessRuntime, CB_RESETCONTENT, 0, 0);
     for (const auto *name : {L"Direct Maya", L"Maya Agent"})
         SendMessageW(g_harnessRuntime, CB_ADDSTRING, 0, (LPARAM)name);
     SendMessageW(g_harnessRuntime, CB_SETCURSEL,
                  ChatRuntimeUsesAgent(settings.value("runtime", std::string("maya"))) ? 1 : 0, 0);
-    SendMessageW(g_harnessReasoning, CB_RESETCONTENT, 0, 0);
-    for (const auto *name : {L"Maya model default", L"Low", L"High", L"Max"})
-        SendMessageW(g_harnessReasoning, CB_ADDSTRING, 0, (LPARAM)name);
-    const auto reasoning = settings.value("reasoning", std::string("model"));
-    SendMessageW(g_harnessReasoning, CB_SETCURSEL,
-                 reasoning == "low" ? 1 : reasoning == "high" ? 2 : reasoning == "max" ? 3 : 0, 0);
     SendMessageW(g_harnessApproval, CB_RESETCONTENT, 0, 0);
     for (const auto *name : {L"Ask before Broker/MCP", L"Deny all tools"})
         SendMessageW(g_harnessApproval, CB_ADDSTRING, 0, (LPARAM)name);
@@ -3685,9 +3700,9 @@ void LoadHarnessChatControls()
     if (!model.empty())
     {
         status += L" Bound Maya model: " + W(model) + L".";
-        SetText(g_harnessTitle, L"Maya Agent / Maya model: " + W(model));
+        SetText(g_harnessTitle, L"Maya Agent / " + W(model) + L" · reasoning follows the model settings above");
     }
-    else SetText(g_harnessTitle, L"Maya Agent / waiting for Maya model");
+    else SetText(g_harnessTitle, L"Maya Agent / waiting for Maya model · reasoning uses the settings above");
     const bool webSearch = settings.value("web_search", false);
     const bool toolsDenied = settings.value("tool_approval", std::string("ask")) == "deny";
     if (settings.value("mcp", false) && toolsDenied)
@@ -4009,7 +4024,7 @@ void UpdateSamplingSegmentControls()
     if (!g_samplingPreset || !g_samplingEffort) return;
     const bool chatReasoningBar = g_page == CHAT && g_reasonBarOpen;
     const auto chatEfforts = chatReasoningBar
-        ? ChatSamplingEfforts(ChatSamplingFamily(g_health.value("model", std::string())))
+        ? ChatSamplingEffortsForHealth(g_health)
         : std::vector<std::string>{};
     const wchar_t *presets[] = {L"Precise", L"Balanced", L"Creative"};
     for (size_t i = 0; i < std::size(presets); ++i)
@@ -4161,9 +4176,9 @@ void LoadChatDefaultsControls()
     if (!g_samplingEffort || !g_samplingPreset) return;
     g_loadingChatDefaults = true;
     const auto model = g_health.value("model", std::string());
-    auto values = ResolveChatSampling(g_samplingPrefs, model, g_health.value("defaults", Json::object()));
+    auto values = ResolveChatSampling(g_samplingPrefs, model, g_health.value("defaults", Json::object()), g_health);
     const auto family = ChatSamplingFamily(model);
-    const auto efforts = ChatSamplingEfforts(family);
+    const auto efforts = ChatSamplingEffortsForHealth(g_health);
     values["family"] = family;
     SendMessageW(g_samplingEffort, CB_RESETCONTENT, 0, 0);
     int selectedEffort = 0;
@@ -4181,15 +4196,7 @@ void LoadChatDefaultsControls()
     SendMessageW(g_samplingPreset, CB_RESETCONTENT, 0, 0);
     for (const auto *name : {L"Precise", L"Balanced", L"Creative", L"Custom"})
         SendMessageW(g_samplingPreset, CB_ADDSTRING, 0, (LPARAM)name);
-    int preset = 3;
-    const auto temp = values.value("temperature", 0.6);
-    const auto topP = values.value("top_p", 0.95);
-    const auto topK = values.value("top_k", 20);
-    const auto minP = values.value("min_p", 0.0);
-    if (temp == 0) preset = 0;
-    else if (temp == 0.6 && topP == 0.95 && topK == 20 && minP == 0) preset = 1;
-    else if (temp == 1.0 && topP == 0.95 && topK == 0 && minP == 0.05) preset = 2;
-    SendMessageW(g_samplingPreset, CB_SETCURSEL, preset, 0);
+    SendMessageW(g_samplingPreset, CB_SETCURSEL, ChatSamplingPresetIndex(values), 0);
     SetSamplingFilterControls(ChatSamplingUsesFilters(values));
     g_loadingChatDefaults = false;
     UpdateSamplingSliderVisuals(values);
@@ -4231,7 +4238,7 @@ Json ReadChatDefaultsControls()
     const auto model = g_health.value("model", std::string());
     values["family"] = ChatSamplingFamily(model);
     const int effortIndex = (int)SendMessageW(g_samplingEffort, CB_GETCURSEL, 0, 0);
-    const auto efforts = ChatSamplingEfforts(values["family"].get<std::string>());
+    const auto efforts = ChatSamplingEffortsForHealth(g_health);
     if (effortIndex < 0 || effortIndex >= (int)efforts.size()) throw std::runtime_error("Choose a reasoning level.");
     values["reasoning_effort"] = efforts[effortIndex];
     for (size_t i = 0; i < 9; ++i)
@@ -4247,7 +4254,7 @@ Json ReadChatDefaultsControls()
             values[SamplingKeys[i]] = number;
         }
     }
-    return ValidateChatSampling(values);
+    return ValidateChatSampling(values, g_health);
 }
 void ScheduleSharedDefaultsSave(const Json &values)
 {
@@ -4262,6 +4269,10 @@ bool SaveSamplingDefaultsFromControls(bool updateEmptyChatThinking)
     try
     {
         const auto values = ReadChatDefaultsControls();
+        SendMessageW(g_samplingPreset, CB_SETCURSEL, ChatSamplingPresetIndex(values), 0);
+        UpdateSamplingSliderVisuals(values);
+        UpdateSamplingFilterControls();
+        UpdateSamplingSegmentControls();
         const auto updated = SaveChatSampling(g_samplingPrefs, g_health.value("model", std::string()), values);
         if (!NativeSamplingAutosaveNeeded(g_loadingChatDefaults, updated != g_samplingPrefs, true)) return true;
         const auto previous = g_samplingPrefs;
@@ -4297,10 +4308,9 @@ bool SaveHarnessChatSettingsFromControls()
     try
     {
         const int runtime = (int)SendMessageW(g_harnessRuntime, CB_GETCURSEL, 0, 0);
-        const int reasoning = (int)SendMessageW(g_harnessReasoning, CB_GETCURSEL, 0, 0);
         const int approval = (int)SendMessageW(g_harnessApproval, CB_GETCURSEL, 0, 0);
-        if (runtime < 0 || runtime > 1 || reasoning < 0 || reasoning > 3 || approval < 0 || approval > 1)
-            throw std::runtime_error("Choose a chat runtime, reasoning level, and tool policy.");
+        if (runtime < 0 || runtime > 1 || approval < 0 || approval > 1)
+            throw std::runtime_error("Choose a chat runtime and tool policy.");
         std::string workspace = ControlText(g_harnessWorkspace);
         if (!workspace.empty())
         {
@@ -4315,18 +4325,17 @@ bool SaveHarnessChatSettingsFromControls()
                 throw std::runtime_error("Windows could not resolve the selected Maya Agent workspace folder.");
             workspace = U(canonical.wstring());
         }
-        const std::string searxngUrl = ControlText(g_harnessSearxngUrl);
+        const std::string searxngUrl = g_harnessPrefs.value("searxng_url", std::string());
         std::string searxngError;
         if (!MayaAgentSearxngEndpointValid(searxngUrl, &searxngError))
             throw std::runtime_error(searxngError);
-        static const char *reasoningNames[] = {"model", "low", "high", "max"};
         Json next{{"runtime", runtime == 1 ? "maya-agent" : "maya"},
                   {"workspace", workspace}, {"searxng_url", searxngUrl},
-                  {"reasoning", reasoningNames[reasoning]},
+                  {"reasoning", g_harnessPrefs.value("reasoning", std::string("model"))},
                   {"tool_approval", approval == 1 ? "deny" : "ask"},
                   {"mcp", SendMessageW(g_harnessMcp, BM_GETCHECK, 0, 0) == BST_CHECKED},
-                  {"web_search", SendMessageW(g_harnessWebSearch, BM_GETCHECK, 0, 0) == BST_CHECKED},
-                  {"desktop", SendMessageW(g_harnessDesktop, BM_GETCHECK, 0, 0) == BST_CHECKED},
+                  {"web_search", g_harnessPrefs.value("web_search", true)},
+                  {"desktop", g_harnessPrefs.value("desktop", false)},
                   {"agent_skills", g_harnessPrefs.value("agent_skills", Json::array())},
                   {"mcp_servers", g_harnessPrefs.value("mcp_servers", Json::array())},
                   {"disabled_plugins", g_harnessPrefs.value("disabled_plugins", Json::array())},
@@ -4456,7 +4465,7 @@ int MeasureComposerReasoningButtonWidth()
     int widest = (int)measured.cx;
     // Reserve room for every effort so switching levels never truncates the label.
     const auto model = g_health.value("model", std::string());
-    for (const auto &effort : ChatSamplingEfforts(ChatSamplingFamily(model)))
+    for (const auto &effort : ChatSamplingEffortsForHealth(g_health))
     {
         const auto text = L"Thinking · " + W(ChatSamplingEffortLabel(effort));
         if (!GetTextExtentPoint32W(dc, text.c_str(), (int)text.size(), &measured)) success = false;
@@ -4630,7 +4639,7 @@ void LayoutChatComposerDock(const NativeChatColumnLayout &chatColumn, int bodyY,
     Place(g_agentActivity, chatX + 12, bodyY + 43, std::max(1, chatW - 24), 24);
     if (g_page == CHAT && g_reasonBarOpen)
     {
-        const auto efforts = ChatSamplingEfforts(ChatSamplingFamily(g_health.value("model", std::string())));
+        const auto efforts = ChatSamplingEffortsForHealth(g_health);
         const int count = std::min((int)efforts.size(), (int)std::size(g_samplingEffortSegments));
         const auto popover = NativeComposerReasoningPopoverFor(
             composerX, composerW, composerPanel.top, count, bodyY);
@@ -4821,7 +4830,7 @@ void InvalidateChatReasoningArea()
     const int singleLineHeight = NativeComposerMinimumHeight(ComposerInputLineHeight());
     const auto panel = NativeComposerPanelFor(chatColumn.left, chatColumn.width, bodyY, bodyHeight,
                                                g_inputHeight, g_composerExpanded, singleLineHeight, ChatShowsWorkspaceButton());
-    const auto efforts = ChatSamplingEfforts(ChatSamplingFamily(g_health.value("model", std::string())));
+    const auto efforts = ChatSamplingEffortsForHealth(g_health);
     const int count = std::min((int)efforts.size(), (int)std::size(g_samplingEffortSegments));
     const auto popover = NativeComposerReasoningPopoverFor(composer.left, composer.width, panel.top,
                                                             count, bodyY);
@@ -5545,7 +5554,7 @@ void AppendToolSummary(const Chat &chat, size_t messageIndex, size_t toolIndex, 
     if (expanded)
     {
         RichAppend(g_transcript, McpSavedText(tool), tool.value("state", std::string()) == "error" ? C_RED_TEXT : C_CYAN_TEXT);
-        RichAppend(g_transcript, L"Hide tool details\r\n\r\n", C_PURPLE_TEXT, false, true);
+        RichAppend(g_transcript, L"Hide command and result\r\n\r\n", C_PURPLE_TEXT, false, true);
     }
     else
     {
@@ -5553,7 +5562,7 @@ void AppendToolSummary(const Chat &chat, size_t messageIndex, size_t toolIndex, 
         event["event"] = tool.contains("result") ? "result" :
                           tool.value("state", std::string()) == "writing" ? "start" : "call";
         event["skipped"] = tool.value("state", std::string()) == "skipped";
-        RichAppend(g_transcript, McpCompactText(event) + L"Click to expand tool details\r\n\r\n", C_PURPLE_TEXT, false, true);
+        RichAppend(g_transcript, McpCompactText(event) + L"Show command and result\r\n\r\n", C_PURPLE_TEXT, false, true);
     }
     const auto end = RichTextLength(g_transcript);
     g_toolLinks.push_back({CHARRANGE{start, end}, key});
@@ -6242,7 +6251,7 @@ void NewChat(bool background = false)
     c.harnessSettings = defaultHarnessSettings;
     c.thinkingFor = g_health.value("model", std::string());
     const auto defaults = ResolveChatSampling(g_samplingPrefs, c.thinkingFor,
-                                              g_health.value("defaults", Json::object()));
+                                              g_health.value("defaults", Json::object()), g_health);
     c.thinking = defaults.value("reasoning_effort", std::string("high"));
     auto path = fs::path(g_chatDir) / (c.id + L".jsonl");
     HANDLE f = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
@@ -9137,7 +9146,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
     const auto requiredBuiltInTool = mayaAgentRuntime ? MayaAgentRequiredBuiltInToolForPrompt(msgs) : std::string();
     const bool requiresDesktop = requiredBuiltInTool == "desktop_apps";
     const bool requiredToolEnabled = requiresDesktop
-        ? harnessSettings.value("desktop", false) && maya_plugin_settings::Allowed(harnessSettings, "maya.desktop")
+        ? maya_plugin_settings::GroupToolEnabled(harnessSettings, "maya.desktop", requiredBuiltInTool)
         : harnessSettings.value("web_search", false) &&
           maya_plugin_settings::GroupToolEnabled(harnessSettings, "maya.web-research", requiredBuiltInTool);
     if (!requiredBuiltInTool.empty() &&
@@ -9178,7 +9187,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
             body["strata_mcp"] = true;
         body = ApplyChatSampling(std::move(body),
             ResolveChatSampling(g_samplingPrefs, health.value("model", std::string()),
-                                health.value("defaults", Json::object())));
+                                health.value("defaults", Json::object()), health));
         body["reasoning_effort"] = U(ChatThinking(chat));
         AddNativeChatAblation(body, health, ChatModelIdentity(health),
                               chat.hasAblate, chat.ablate, chat.ablateFor);
@@ -9255,6 +9264,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
             if (toolsAllowed && harnessSettings.value("desktop", false) && maya_plugin_settings::Allowed(harnessSettings, "maya.desktop"))
                 for (const auto &schema : maya_agent_desktop::ToolSchemas())
                 {
+                    const auto name = schema.at("function").at("name").get<std::string>();
+                    if (!maya_plugin_settings::GroupToolEnabled(harnessSettings, "maya.desktop", name)) continue;
                     std::string failure;
                     if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::desktop, "windows", {}, &failure))
                         throw std::runtime_error("Maya Agent Windows catalog rejected a built-in schema: " + failure);
@@ -9266,6 +9277,14 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                     std::string failure;
                     if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::local, "local", {}, &failure))
                         throw std::runtime_error("Local tool catalog rejected a schema: " + failure);
+                }
+            if (toolsAllowed && harnessSettings.value("outlook", false) &&
+                maya_plugin_settings::Allowed(harnessSettings, "maya.outlook"))
+                for (const auto &schema : maya_agent_outlook::ToolSchemas())
+                {
+                    std::string failure;
+                    if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::outlook, "outlook", {}, &failure))
+                        throw std::runtime_error("Outlook catalog rejected a schema: " + failure);
                 }
             if (toolsAllowed && harnessSettings.value("adguard", false) &&
                 maya_plugin_settings::Allowed(harnessSettings, "maya.adguard") &&
@@ -9369,6 +9388,28 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                     }
                 }
                 if (agentToolsAllowed) MayaAgentAppendSystemPolicy(body["messages"]);
+                {
+                    std::string workspaceStatus = "No folder selected. Choose a project in Settings > Chat defaults > Workspace.";
+                    const auto workspace = harnessSettings.value("workspace", std::string());
+                    if (!workspace.empty() && !agentToolCatalog.Find("workspace_list"))
+                        workspaceStatus = "A folder is selected, but workspace tools are disabled for this chat. Check Plugins and Skills.";
+                    if (!workspace.empty() && agentToolCatalog.Find("workspace_list") &&
+                        MayaAgentPromptAsksToolCapability(MayaAgentLastUserPrompt(body["messages"])))
+                    {
+                        try
+                        {
+                            const auto root = maya_agent_workspace::CanonicalWorkspaceRoot(workspace);
+                            const auto listing = maya_agent_workspace::ListFiles(root, {});
+                            workspaceStatus = "Selected folder: " + Json(workspace).dump() + ". " + listing.substr(0, listing.find('\n')) +
+                                ". The listing omits restricted and generated files.";
+                        }
+                        catch (const std::exception &)
+                        {
+                            workspaceStatus = "The selected folder is unavailable or cannot be safely listed. Select an accessible project in Chat defaults.";
+                        }
+                    }
+                    MayaAgentAppendCapabilityAuditPolicy(body["messages"], agentToolCatalog, workspaceStatus, harnessSettings);
+                }
                 if (agentToolsAllowed && harnessSettings.value("local_tools", false) &&
                     maya_plugin_settings::Allowed(harnessSettings, "maya.local-assistant")) {
                     try { maya_agent_local::AppendMemoryContext(body["messages"], maya_agent_local::DataDirectory()); }
@@ -9385,7 +9426,9 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                 const auto relevantDeferredTools = MayaAgentRelevantDeferredToolNames(
                     agentToolCatalog, toolPrompt, exposedAgentTools);
                 exposedAgentTools.insert(relevantDeferredTools.begin(), relevantDeferredTools.end());
-                auto visibleAgentTools = MayaAgentAvailableVisibleToolNames(exposedAgentTools, enabledAgentTools);
+                const bool capabilityAudit = MayaAgentPromptAsksToolCapability(toolPrompt);
+                auto visibleAgentTools = capabilityAudit ? std::set<std::string>{} :
+                    MayaAgentAvailableVisibleToolNames(exposedAgentTools, enabledAgentTools);
                 body["tools"] = MayaAgentFilterToolSchemas(agentToolCatalog.ApiSchemas(), visibleAgentTools);
                 bool agentToolsEnabled = !body["tools"].empty();
                 if (agentToolsEnabled != !visibleAgentTools.empty())
@@ -9393,6 +9436,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                 const bool exactOneSearch = MayaAgentPromptRequestsExactlyOneSearch(body["messages"]);
                 std::size_t webSearchQueries = 0, webPageReads = 0;
                 std::set<std::string> readPageUrls;
+                std::set<std::string> completedLocalActions;
                 std::set<std::string> completedWeatherRequests;
                 std::unique_ptr<maya_agent_browser::Session> browserSession;
                 std::unique_ptr<maya_agent_desktop::Session> desktopSession;
@@ -9604,6 +9648,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                         const bool workspaceTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::workspace;
                         const bool desktopTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::desktop;
                         const bool localTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::local;
+                        const bool outlookTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::outlook;
                         const bool skillTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::skill;
                         const bool brokerTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::broker;
                         const bool externalMcpTool = registeredTool && registeredTool->kind == maya_agent_catalog::Kind::externalMcp;
@@ -9625,7 +9670,12 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (call.name == "weather_forecast" && completedWeatherRequests.count(MayaAgentWeatherRequestKey(arguments)))
                             result = "This forecast was already retrieved. Use the existing result or request a different place or duration.";
+                        else if (localTool && MayaAgentLocalActionMutates(call.name) &&
+                                 completedLocalActions.count(call.name + "\n" + arguments.dump()))
+                            result = "This local action already completed. Use its existing result without repeating it.";
                         else if (desktopTool && !maya_agent_desktop::ArgumentsValid(call.name, arguments, &validationFailure))
+                            result = "Tool arguments rejected: " + validationFailure;
+                        else if (outlookTool && !maya_agent_outlook::ArgumentsValid(call.name, arguments, &validationFailure))
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (workspaceTool && maya_agent_mail_archive::IsTool(call.name) &&
                                  !maya_agent_mail_archive::ArgumentsValid(call.name, arguments, &validationFailure))
@@ -9641,7 +9691,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (externalMcpTool && (!arguments.is_object() || arguments.dump().size() > 24 * 1024))
                             result = "MCP tool arguments must be a JSON object no larger than 24 KiB.";
-                        else if (!discoveryTool && !webTool && !workspaceTool && !desktopTool && !localTool && !skillTool && !brokerTool && !externalMcpTool)
+                        else if (!discoveryTool && !webTool && !workspaceTool && !desktopTool && !localTool && !outlookTool && !skillTool && !brokerTool && !externalMcpTool)
                             result = "Maya Agent rejected an unregistered tool.";
                         else if (harnessSettings.value("tool_approval", std::string("ask")) == "deny")
                             result = "Tool call denied by the saved Maya Agent policy.";
@@ -9661,6 +9711,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                     approvalReason = "Maya Agent asks to interact with the public browser page. Review the action and arguments before allowing it.";
                                 else if (desktopTool)
                                     approvalReason = "Maya Agent requests access to Windows application controls. Review the exact tool and arguments before allowing it.";
+                                else if (outlookTool)
+                                    approvalReason = "Maya Agent requests access to classic Outlook. Review the exact mail or calendar action before allowing it.";
                                 else if (workspaceTool && maya_agent_mail_archive::IsTool(call.name))
                                     approvalReason = "Maya Agent requests access to exported email in the selected workspace. Review the arguments before allowing it.";
                                 else if (workspaceTool)
@@ -9689,7 +9741,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                         const auto query = arguments["query"].get<std::string>();
                                         const auto maxResults = arguments.value("max_results", 5);
                                         const auto discovery = agentToolCatalog.SearchTools(query,
-                                            static_cast<std::size_t>(maxResults), exposedAgentTools);
+                                            static_cast<std::size_t>(maxResults), exposedAgentTools, true);
                                         if (discovery.contains("matches") && discovery["matches"].is_array())
                                             for (const auto &match : discovery["matches"])
                                                 if (match.is_object() && match.contains("name") && match["name"].is_string())
@@ -9830,6 +9882,13 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                     else if (localTool)
                                     {
                                         result = maya_agent_local::Execute(call.name, arguments, g_hwnd, maya_agent_local::DataDirectory());
+                                        if (MayaAgentLocalActionMutates(call.name))
+                                            completedLocalActions.insert(call.name + "\n" + arguments.dump());
+                                        succeeded = true;
+                                    }
+                                    else if (outlookTool)
+                                    {
+                                        result = maya_agent_outlook::Execute(call.name, arguments);
                                         succeeded = true;
                                     }
                                     else if (skillTool)
@@ -9985,9 +10044,10 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                             if (!tool.is_object() || !tool.value("ok", false)) continue;
                             const auto name = tool.value("name", std::string());
                             const bool workspaceTool = name.rfind("workspace_", 0) == 0 || maya_agent_mail_archive::IsTool(name);
+                            const bool localTool = maya_agent_local::IsTool(name);
                             if (name != "weather_forecast" && name != "image_search" && name != "web_fetch" &&
                                 name != "browser_open" && name != "desktop_apps" && name != "desktop_open_app" &&
-                                !workspaceTool) continue;
+                                !workspaceTool && !localTool) continue;
                             MayaAgentAppendBuiltInToolCompletedPolicy(body["messages"], name);
                             if (name == "image_search") enabledAgentTools.erase(name);
                         }
@@ -10585,7 +10645,7 @@ void StyleNativeToggle(HWND);
 #include "maya_mobile_approval.h"
 maya_mobile::Bridge g_mobileBridge;
 maya_mobile::ApprovalTicket *g_mobileApproval = nullptr; // UI thread, while the review dialog is open.
-std::wstring g_mobileCode, g_mobileFingerprint;
+std::wstring g_mobileCode, g_mobileFingerprint, g_mobileError;
 std::wstring g_mobileAddresses;
 int g_mobilePort = 0;
 void ToggleMobileBridge();
@@ -10906,7 +10966,7 @@ void SetPageControls()
                         g_chatDefaultsContextValue, g_contextSlider, g_contextSliderLow, g_contextSliderHigh,
                         g_chatDefaultsContextHelp, g_chatDefaultsEngineHeading, g_chatDefaultsEngineInfo,
                         g_chatDefaultsModelsButton, g_chatDefaultsPortHelp,
-                       g_harnessTitle, g_harnessRuntime, g_harnessWorkspace, g_harnessBrowse, g_harnessReasoning,
+                       g_harnessTitle, g_harnessRuntime, g_harnessWorkspace, g_harnessBrowse,
                        g_harnessSearxngLabel, g_harnessSearxngUrl,
                        g_harnessApproval, g_harnessMcp, g_harnessWebSearch, g_harnessDesktop, g_harnessSkillsButton, g_harnessSave, g_harnessStatus})
             if (h) SetPageControlVisible(h, SW_SHOW);
@@ -10921,6 +10981,8 @@ void SetPageControls()
                        g_chatDefaultsContextHelp, g_chatDefaultsEngineHeading, g_chatDefaultsEngineInfo,
                        g_chatDefaultsModelsButton, g_chatDefaultsPortHelp})
             if (h) SetPageControlVisible(h, SW_SHOW);
+        for (auto h : {g_harnessWebSearch, g_harnessDesktop, g_harnessSearxngLabel, g_harnessSearxngUrl})
+            if (h) SetPageControlVisible(h, SW_HIDE);
         for (int i = 0; i < 9; ++i)
         {
             if (g_samplingLabels[i]) SetPageControlVisible(g_samplingLabels[i], SW_SHOW);
@@ -11313,10 +11375,10 @@ void Layout()
     if (showSettingsEnvButton)
         Place(g_modelSettingsEnvButton, settingsControlsStart + settingsResetWidth + 8, bodyY + 2, settingsEnvWidth, 30);
     Place(g_modelSettingsResetButton, settingsControlsStart, bodyY + 2, settingsResetWidth, 30);
-    Place(g_modelSettingsHint, x, bodyY + 5, std::max(0, settingsControlsStart - x - 8), 24);
+    Place(g_modelSettingsHint, x + 12, bodyY + 70, std::max(1, bodyW - 24), 34);
     const int tabGap = 6, tabWidth = (bodyW - tabGap * 3) / 4;
     for (int i = 0; i < 4; ++i) Place(g_modelSettingsTabs[i], x + i * (tabWidth + tabGap), bodyY + 36, tabWidth, 28);
-    Place(g_modelSettingsWarning, x, bodyY + 66, bodyW, 52);
+    Place(g_modelSettingsWarning, x + 12, bodyY + 108, std::max(1, bodyW - 24), 40);
     const int settingsEditorY = bodyY + 122;
     const int settingsEditorHeight = std::max(90, bodyH - 324);
     Place(g_modelSettingsEdit, x, settingsEditorY, bodyW, settingsEditorHeight);
@@ -11337,30 +11399,22 @@ void Layout()
     Place(g_modelSettingsEnvAdd, envFormX, envActionY, envAddWidth, 34);
     Place(g_modelSettingsEnvRemove, envFormX + envAddWidth + 8, envActionY,
           std::max(1, envFormWidth - envAddWidth - 8), 34);
-    Place(g_modelSettingsPreview, x, bodyY + bodyH - 194, bodyW, 142);
-    Place(g_modelSettingsPreviewButton, x, modelButtonY, 144, 34);
-    Place(g_modelSettingsSave, x + 156, modelButtonY, 144, 34);
-    Place(g_modelSettingsCancel, x + 312, modelButtonY, 120, 34);
-    const int fieldCell = bodyW / 2;
-    int fieldRow = 0, fieldColumn = 0;
-    for (size_t i = 0; i < g_modelSettingFields.size(); ++i)
+    const auto settingCards = ModelSettingCards(x, bodyY + 156, bodyW);
+    int previewY = bodyY + bodyH - 194;
+    for (const auto &card : settingCards)
     {
-        const auto &field = g_modelSettingFields[i];
-        if (field.kind == ModelSettingField::GPU_LIST)
-        {
-            if (fieldColumn) { ++fieldRow; fieldColumn = 0; }
-            const int topField = bodyY + 128 + fieldRow * 42;
-            Place(field.label, x, topField + 5, bodyW, 20);
-            Place(field.control, x, topField + 24, bodyW, 64);
-            fieldRow += 2;
-            continue;
-        }
-        const int left = x + fieldColumn * fieldCell, topField = bodyY + 128 + fieldRow * 42;
-        Place(field.label, left, topField + 5, fieldCell * 44 / 100 - 10, 28);
-        Place(field.control, left + fieldCell * 44 / 100, topField, fieldCell * 56 / 100 - 6,
-              field.kind == ModelSettingField::BOOLEAN ? 28 : 32);
-        if (++fieldColumn == 2) { fieldColumn = 0; ++fieldRow; }
+        const auto &field = g_modelSettingFields[card.field];
+        const auto &r = card.bounds;
+        Place(field.label, r.left + 12, r.top + 6, r.right - r.left - 24, 20);
+        Place(field.control, r.left + 12, r.top + 28, r.right - r.left - 24,
+              field.kind == ModelSettingField::GPU_LIST ? 84 : field.kind == ModelSettingField::BOOLEAN ? 28 : 32);
+        previewY = std::max(previewY, (int)r.bottom + 12);
     }
+    const int actionY = std::max(modelButtonY, previewY + 152);
+    Place(g_modelSettingsPreview, x, previewY, bodyW, 142);
+    Place(g_modelSettingsPreviewButton, x, actionY, 144, 34);
+    Place(g_modelSettingsSave, x + 156, actionY, 144, 34);
+    Place(g_modelSettingsCancel, x + 312, actionY, 120, 34);
     const int leftoversSplit = bodyW * 42 / 100;
     Place(g_leftoverList, x, bodyY, leftoversSplit, bodyH - 52);
     Place(g_leftoverDetails, x + leftoversSplit + 16, bodyY,
@@ -11617,30 +11671,21 @@ void Layout()
         const int harnessY = bodyY + 842;
         Place(g_harnessTitle, innerX, harnessY + 8, innerW, 20);
         const int harnessGap = 8, selectorW = std::max(1, innerW - 2 * harnessGap);
-        const int runtimeW = selectorW * 36 / 100;
-        const int reasoningW = selectorW * 24 / 100;
-        const int approvalW = std::max(1, selectorW - runtimeW - reasoningW);
+        const int runtimeW = selectorW / 2;
+        const int approvalW = std::max(1, selectorW - runtimeW);
         Place(g_harnessRuntime, innerX, harnessY + 32, runtimeW, 32);
-        Place(g_harnessReasoning, innerX + runtimeW + harnessGap, harnessY + 32, reasoningW, 32);
-        Place(g_harnessApproval, innerX + runtimeW + reasoningW + 2 * harnessGap, harnessY + 32, approvalW, 32);
+        Place(g_harnessApproval, innerX + runtimeW + harnessGap, harnessY + 32, approvalW, 32);
         const int browseW = std::min(150, std::max(96, innerW / 3));
         Place(g_harnessWorkspace, innerX, harnessY + 71, std::max(1, innerW - browseW - harnessGap), 32);
         Place(g_harnessBrowse, innerX + innerW - browseW, harnessY + 71, browseW, 32);
-        const int checkGap = 12, skillsW = std::min(144, std::max(112, innerW / 5));
-        const int checkW = std::max(1, (innerW - skillsW - checkGap * 2) / 2);
-        Place(g_harnessMcp, innerX, harnessY + 109, checkW, 26);
-        Place(g_harnessWebSearch, innerX + checkW + checkGap, harnessY + 109, checkW, 26);
-        Place(g_harnessSkillsButton, innerX + 2 * checkW + 2 * checkGap, harnessY + 106, skillsW, 32);
-        const int searchLabelW = std::min(170, std::max(120, innerW / 4));
-        Place(g_harnessDesktop, innerX, harnessY + 142, std::min(360, innerW), 26);
-        Place(g_harnessSearxngLabel, innerX, harnessY + 176, searchLabelW, 32);
-        Place(g_harnessSearxngUrl, innerX + searchLabelW + 8, harnessY + 176,
-              std::max(1, innerW - searchLabelW - 8), 32);
+        const int skillsW = std::min(160, std::max(112, innerW / 4));
+        Place(g_harnessMcp, innerX, harnessY + 109, std::max(1, innerW - skillsW - 12), 26);
+        Place(g_harnessSkillsButton, innerX + innerW - skillsW, harnessY + 106, skillsW, 32);
         const int harnessSaveWidth = std::min(224, std::max(164, innerW / 3));
         const int harnessSaveGap = 12;
-        Place(g_harnessStatus, innerX, harnessY + 214,
+        Place(g_harnessStatus, innerX, harnessY + 158,
               std::max(1, innerW - harnessSaveWidth - harnessSaveGap), 34);
-        Place(g_harnessSave, innerX + innerW - harnessSaveWidth, harnessY + 214,
+        Place(g_harnessSave, innerX + innerW - harnessSaveWidth, harnessY + 158,
               harnessSaveWidth, 34);
 
         const int footerY = bodyY + 1100;
@@ -12278,6 +12323,7 @@ LRESULT CALLBACK NativeTogglePaintProc(HWND hwnd, UINT message, WPARAM wParam, L
         const bool hovered = g_hoverToggle == hwnd;
         const COLORREF faceColor = hovered ? C_CARD2 : C_CARD;
         const bool pluginToggle = GetPropW(hwnd, L"MayaPluginToggle") != nullptr;
+        const bool compactToggle = GetPropW(hwnd, L"MayaCompactToggle") != nullptr;
         const COLORREF stateColor = checked ? C_GREEN : C_WARN;
         const COLORREF edgeColor = pluginToggle ? stateColor : hovered ? C_CYAN : checked ? C_CARD_EDGE : C_LINE;
         HBRUSH face = CreateSolidBrush(faceColor);
@@ -12300,7 +12346,8 @@ LRESULT CALLBACK NativeTogglePaintProc(HWND hwnd, UINT message, WPARAM wParam, L
                    r.right - 11, r.top + (r.bottom - r.top + 20) / 2};
         RECT state{track.left - 40, r.top, track.left - 5, r.bottom};
         RECT text{r.left + 12, r.top, std::max(r.left + 12, state.left - 6), r.bottom};
-        DrawTextW(dc, label, -1, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        if (!compactToggle)
+            DrawTextW(dc, label, -1, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         SetTextColor(dc, enabled ? pluginToggle ? stateColor : checked ? C_CYAN_TEXT : C_MUTED : C_MUTED);
         DrawTextW(dc, checked ? L"ON" : L"OFF", -1, &state,
                   DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -12555,6 +12602,7 @@ void BuildModelSettingsFields(const Json &settings, const Json &choices, const J
             control = CreateWindowW(L"BUTTON", L"Enabled", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
                                     0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)id, g_inst, nullptr);
             ApplyCheckboxTheme(control);
+            StyleNativeToggle(control);
             SendMessageW(control, BM_SETCHECK, value.get<bool>() ? BST_CHECKED : BST_UNCHECKED, 0);
             if (key == "images")
             {
@@ -12625,6 +12673,7 @@ void ShowModelSettingsFields(bool show)
 }
 void SelectModelSettingsTab(int tab)
 {
+    if (g_modelSettingsTab != std::clamp(tab, 0, 3)) g_otherPageScrollY = 0;
     g_modelSettingsTab = std::clamp(tab, 0, 3);
     UpdateModelSettingsTabs();
     ShowModelSettingsFields(true);
@@ -13698,7 +13747,7 @@ void DrawPluginCardIcon(HDC dc, RECT r, const std::string &id)
     }
     const wchar_t *glyph = id == "maya.web-research" ? L"\xE774" :
         id == "maya.workspace" ? L"\xE8B7" : id == "maya.vision" ? L"\xE7B3" :
-        id == "maya.desktop" ? L"\xE7F4" : id == "maya.mail-archive" ? L"\xE715" :
+        id == "maya.desktop" ? L"\xE7F4" : (id == "maya.mail-archive" || id == "maya.outlook") ? L"\xE715" :
         id == "maya.broker-media" ? L"\xE8B9" : L"\xE82D";
     SetBkMode(dc, TRANSPARENT); SetTextColor(dc, C_CYAN_TEXT);
     auto font = SelectObject(dc, g_sidebarIconFont);
@@ -14330,15 +14379,15 @@ RECT PageScrollbarRect(const RECT &client, int scroll, int limit)
 
 int CurrentPageScrollPosition() noexcept
 {
-    return g_page == MONITOR ? g_monitorScrollY : g_page == MODELS ? g_catalogScrollY :
-           NativePageUsesGenericScroll() ? g_otherPageScrollY : 0;
+    return g_page == MONITOR ? g_monitorScrollY : NativePageUsesGenericScroll() ? g_otherPageScrollY :
+           NativePageUsesCatalogScroll() ? g_catalogScrollY : 0;
 }
 
 bool SetCurrentPageScrollPosition(int next)
 {
     if (!g_hwnd || g_pageScrollLimit <= 0) return false;
     next = NativePageScrollClamp(next, g_pageScrollLimit);
-    int &scroll = g_page == MONITOR ? g_monitorScrollY : g_page == MODELS ? g_catalogScrollY : g_otherPageScrollY;
+    int &scroll = g_page == MONITOR ? g_monitorScrollY : NativePageUsesGenericScroll() ? g_otherPageScrollY : g_catalogScrollY;
     if (next == scroll) return false;
     scroll = next;
     RECT client{};
@@ -16064,7 +16113,7 @@ void ShowChatModelMenu(HWND owner, HWND anchor)
     std::wstring contextLabel = L"Context size\t" +
         (context ? std::to_wstring((context + 500) / 1000) + L"K" : L"—");
     AppendMenuW(menu, MF_STRING, 1, contextLabel.c_str());
-    const auto sampling = ResolveChatSampling(g_samplingPrefs, model, g_health.value("defaults", Json::object()));
+    const auto sampling = ResolveChatSampling(g_samplingPrefs, model, g_health.value("defaults", Json::object()), g_health);
     AppendMenuW(menu, MF_STRING, 2, (L"Sampling\t" + W(ChatSamplingPresetName(sampling))).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     const auto count = hasModels ? std::to_wstring(g_modelData["models"].size()) + L" set up" : L"Switch, settings";
@@ -16155,7 +16204,8 @@ std::wstring MobileLanAddresses()
             if (!u->Address.lpSockaddr || u->Address.lpSockaddr->sa_family != AF_INET) continue;
             wchar_t address[64]{};
             auto sa = reinterpret_cast<sockaddr_in *>(u->Address.lpSockaddr);
-            if (InetNtopW(AF_INET, &sa->sin_addr, address, 64))
+            if (InetNtopW(AF_INET, &sa->sin_addr, address, 64) &&
+                maya_pair_qr::LanIpv4(address) && std::wstring(address).rfind(L"127.", 0) != 0)
             { if (!result.empty()) result += L", "; result += address; }
         }
     }
@@ -16167,15 +16217,15 @@ void ShowMobilePairing()
     using namespace maya_plugin_ui;
     if (!g_mobileBridge.Running())
     {
-        SetText(mobileStatus, L"Pairing is off. Enable it only on a trusted network.");
+        SetText(mobileStatus, g_mobileError.empty() ? L"LAN pairing is off. Enable it to generate an encrypted pairing QR." : g_mobileError);
         SetText(mobileToggle, L"Enable pairing");
         return;
     }
     SetText(mobileToggle, L"Disable pairing");
     if (!g_mobilePort) { SetText(mobileStatus, L"Starting encrypted pairing…"); return; }
-    const auto status = L"LAN: " + g_mobileAddresses + L"  ·  Port: " + std::to_wstring(g_mobilePort) +
-        L"\nSHA-256: " + g_mobileFingerprint + L"\nPairing code: " + g_mobileCode +
-        L"\nExpires after 10 minutes. Disable and re-enable to pair another device.";
+    const auto status = L"LAN: " + (g_mobileAddresses.empty() ? std::wstring(L"No private IPv4 interface") : g_mobileAddresses) +
+        L"  ·  Port: " + std::to_wstring(g_mobilePort) +
+        L"\nTLS encryption and API key required. Scan the QR within 10 minutes.\nDisable and re-enable to pair another device.";
     SetText(mobileStatus, status.c_str());
 }
 
@@ -16211,6 +16261,7 @@ void ToggleMobileBridge()
         return;
     }
     g_mobileBridge.Stop();
+    g_mobileError.clear();
     const auto executable = g_managerRoot / L"MayaMobileBridge.exe";
     if (!MayaAuthenticodeValid(executable))
     {
@@ -16227,13 +16278,21 @@ void ToggleMobileBridge()
 Json HandleMobileRequest(const Json &input)
 {
     const auto op = input.value("op", std::string());
+    if (op == "failure")
+    {
+        g_mobileError = W(input.value("error", std::string("Encrypted LAN pairing could not start.")));
+        using namespace maya_plugin_ui;
+        SetText(mobileStatus, g_mobileError);
+        SetText(mobileToggle, L"Enable pairing");
+        return {{"ok", true}};
+    }
     if (op == "hello")
     {
         if (!g_mobileBridge.Running()) return {{"error", "Bridge stopped."}};
         g_mobilePort = input.value("port", 0);
         g_mobileCode = W(input.value("code", std::string()));
         g_mobileFingerprint = W(input.value("fingerprint", std::string()));
-        g_mobileAddresses = MobileLanAddresses();
+        g_mobileAddresses = W(input.value("addresses", std::string()));
         ShowMobilePairing();
         return {{"ok", true}};
     }
@@ -16286,7 +16345,7 @@ Json HandleMobileRequest(const Json &input)
     {
         const auto effort = input.value("effort", std::string());
         const auto model = g_health.value("model", std::string());
-        if (g_busy != J_NONE || !maya_mobile::MobileReasoningAllowed(effort, ChatSamplingEfforts(ChatSamplingFamily(model))))
+        if (g_busy != J_NONE || !maya_mobile::MobileReasoningAllowed(effort, ChatSamplingEffortsForHealth(g_health)))
             return {{"error", "Manager is busy or this reasoning level is unavailable."}};
         const bool previousPicked = it->thinkingPicked;
         it->thinkingPicked = true;
@@ -16352,7 +16411,7 @@ Json HandleMobileRequest(const Json &input)
             item["role"] = "assistant"; item["index"] = it->messages.size(); item["live"] = true;
             messages.push_back(std::move(item));
         }
-        const auto efforts = ChatSamplingEfforts(ChatSamplingFamily(g_health.value("model", std::string())));
+        const auto efforts = ChatSamplingEffortsForHealth(g_health);
         const bool approvalPending = running && g_mobileApproval && g_harnessPrefs.value("mobile_approval", false) &&
             g_mobileApproval->Matches(U(id), g_mobileApproval->nonce);
         return {{"messages", messages}, {"running", running}, {"run", id == g_jobChatId ? g_mobileChatRun : uint64_t(0)},
@@ -17187,12 +17246,31 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             DrawFloatingComposerPanel(dc, composerSurface);
             if (g_reasonBarOpen)
             {
-                const auto efforts = ChatSamplingEfforts(ChatSamplingFamily(g_health.value("model", std::string())));
+                const auto efforts = ChatSamplingEffortsForHealth(g_health);
                 const auto popover = NativeComposerReasoningPopoverFor(
                     composerPanel.left, composerPanel.right - composerPanel.left, composerPanel.top,
                     (int)efforts.size(), bodyY);
                 DrawResponsiveNeonPanel(dc, {popover.left, popover.top, popover.right, popover.bottom}, C_CYAN, 22);
             }
+        }
+        else if (g_page == MODELS && g_modelSettingsOpen)
+        {
+            DrawResponsiveNeonPanel(dc, {contentX, bodyY - 4, contentX + bodyW, bodyY + 108}, C_CYAN, 16);
+            if (bodyW >= 600)
+            {
+                const int saved = SaveDC(dc);
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, C_TEXT);
+                SelectObject(dc, g_bold);
+                RECT heading{contentX + 12, NativeResponsivePaintY(bodyY + 3), contentX + bodyW / 2,
+                             NativeResponsivePaintY(bodyY + 31)};
+                DrawTextW(dc, L"Engine settings", -1, &heading, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                if (saved) RestoreDC(dc, saved);
+            }
+            if (!g_modelSettingsAdvanced)
+                for (const auto &card : ModelSettingCards(contentX, bodyY + 156, bodyW))
+                    DrawResponsiveNeonPanel(dc, card.bounds,
+                        g_modelSettingFields[card.field].changed ? C_CYAN : C_CARD_EDGE, 12);
         }
         else if (g_page == PLUGINS_SKILLS)
         {
@@ -19012,7 +19090,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (g_page == CHAT && g_reasonBarOpen && HIWORD(w) == BN_CLICKED &&
             id >= NativeSamplingEffortFirstId && id <= NativeSamplingEffortLastId)
         {
-            const auto efforts = ChatSamplingEfforts(ChatSamplingFamily(g_health.value("model", std::string())));
+            const auto efforts = ChatSamplingEffortsForHealth(g_health);
             const int index = (int)(id - NativeSamplingEffortFirstId);
             if (index >= 0 && index < (int)efforts.size())
             {
@@ -19248,7 +19326,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     const auto family = ChatSamplingFamily(g_health.value("model", std::string()));
                     const auto thinking = g_chat >= 0 && g_chat < (int)g_chats.size()
                         ? g_chats[g_chat].thinking : std::string();
-                    const auto entered = NativeTurboEnter(g_samplingPrefs, family, thinking, ChatSamplingEfforts(family));
+                    const auto entered = NativeTurboEnter(g_samplingPrefs, family, thinking, ChatSamplingEffortsForHealth(g_health));
                     g_turboSnapshot = entered["snapshot"];
                     g_samplingPrefs = entered["sampling"];
                     if (g_chat >= 0 && g_chat < (int)g_chats.size())
@@ -20504,6 +20582,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (id == 168)
         {
             KillTimer(h, 11);
+            g_otherPageScrollY = 0;
             g_modelSettingsOpen = false;
             g_modelSettingsEnvironmentOpen = false;
             g_modelSettingsEnvironmentRows.clear();
@@ -20899,7 +20978,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             {
                 LoadChatDefaultsControls();
                 const auto values = ResolveChatSampling(g_samplingPrefs, g_health.value("model", std::string()),
-                                                        g_health.value("defaults", Json::object()));
+                                                        g_health.value("defaults", Json::object()), g_health);
                 if (g_chat >= 0 && g_chat < (int)g_chats.size() && g_chats[g_chat].messages.empty())
                 {
                     g_chats[g_chat].thinking = values.value("reasoning_effort", std::string("high"));
@@ -21718,7 +21797,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     {
                         auto &chat = g_chats[g_chat];
                         const auto defaults = ResolveChatSampling(g_samplingPrefs, g_health.value("model", std::string()),
-                                                                  g_health.value("defaults", Json::object()));
+                                                                  g_health.value("defaults", Json::object()), g_health);
                         chat.thinking = defaults.value("reasoning_effort", std::string("high"));
                         chat.thinkingFor = g_health.value("model", std::string());
                         SaveChatMetadata(chat);

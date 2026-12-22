@@ -216,7 +216,7 @@ cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /bigobj /W3 /DUNICODE /D_UNICODE /DNO
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Fo"$build\obj-worker\\" "$source\worker.cpp" "$source\runtime.cpp" /Fe"$build\MayaManagerWorker.exe" /link "$build\MayaManagerWorker.res" user32.lib shell32.lib ole32.lib oleaut32.lib wbemuuid.lib iphlpapi.lib winhttp.lib advapi32.lib urlmon.lib crypt32.lib wintrust.lib
 if errorlevel 1 exit /b 1
-"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:"$mobileTlsSdk\BouncyCastle.Cryptography.dll" /resource:"$mobileTlsSdk\BouncyCastle.Cryptography.dll",MayaMobile.BouncyCastle.dll /resource:"$source\mobile\BouncyCastle-LICENSE.md",MayaMobile.BouncyCastle.LICENSE /win32res:"$build\MayaManagerWorker.res" /out:"$build\MayaMobileBridge.exe" "$source\mobile\MayaMobileBridge.cs" "$source\mobile\MayaMobileTls.cs"
+"%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Web.Extensions.dll /reference:System.Security.dll /reference:"$mobileTlsSdk\BouncyCastle.Cryptography.dll" /resource:"$mobileTlsSdk\BouncyCastle.Cryptography.dll",MayaMobile.BouncyCastle.dll /resource:"$source\mobile\BouncyCastle-LICENSE.md",MayaMobile.BouncyCastle.LICENSE /win32res:"$build\MayaManagerWorker.res" /out:"$build\MayaMobileBridge.exe" "$source\mobile\MayaMobileBridge.cs" "$source\mobile\MayaMobileTls.cs"
 if errorlevel 1 exit /b 1
 dumpbin /headers "$build\MayaNative.exe" | findstr /c:"8664 machine (x64)" >nul
 if errorlevel 1 (echo MayaNative.exe is not x64.& exit /b 1)
