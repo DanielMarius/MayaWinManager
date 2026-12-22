@@ -18,6 +18,8 @@ Android pairing is LAN-only. Bind to private IPv4 interfaces and accept peers on
 
 The local candidate is signed with the installed local publisher certificate. The running Manager and Maya engine were left in place during validation. TLS and QR tests used an isolated bridge and Android client code. The bridge tests use an ephemeral private IPv4 port when available. The A51 passed a headless, isolated private-LAN test using the Android client code. Its installed app and camera UI were not changed or exercised. The test staged one read-only DEX at /data/local/tmp/maya-lan-proof-4582122d5c064bdf8cbfaea739415e18.jar; it was retained under the no-delete rule.
 
+An isolated Android emulator also passed camera QR pairing, Keystore, pinned TLS, chat and text screens, and synthetic audio through virtual AudioRecord. Evidence is in `builds/camera-pair-proof-02ec1355bbdd4b9183fb51232c67aca0`.
+
 ## Daniel Talk capability audit
 
 The saved conversation requested persistent memory, calendar and reminders, full desktop screenshots, email and PowerShell or app launching. The running Manager predates the native tools in the candidate. The candidate reports actual registered capabilities and setup prerequisites without sending the model through unrelated tool searches.
