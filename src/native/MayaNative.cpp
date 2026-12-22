@@ -9400,15 +9400,28 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                         {
                             const auto root = maya_agent_workspace::CanonicalWorkspaceRoot(workspace);
                             const auto listing = maya_agent_workspace::ListFiles(root, {});
-                            workspaceStatus = "Selected folder: " + Json(workspace).dump() + ". " + listing.substr(0, listing.find('\n')) +
-                                ". The listing omits restricted and generated files.";
+                            const auto heading = listing.substr(0, listing.find('\n'));
+                            workspaceStatus = "Selected folder: " + Json(workspace).dump() + ". " +
+                                (heading.find("(0)") != std::string::npos
+                                    ? "The top-level listing has no accessible entries."
+                                    : heading + ". The listing omits restricted and generated files.");
                         }
                         catch (const std::exception &)
                         {
                             workspaceStatus = "The selected folder is unavailable or cannot be safely listed. Select an accessible project in Chat defaults.";
                         }
                     }
-                    MayaAgentAppendCapabilityAuditPolicy(body["messages"], agentToolCatalog, workspaceStatus, harnessSettings);
+                    if (MayaAgentPromptAsksToolCapability(MayaAgentLastUserPrompt(body["messages"])))
+                    {
+                        if (g_cancelled.load()) throw std::runtime_error("Maya Agent request was cancelled.");
+                        const auto answer = MayaAgentCapabilityAuditAnswer(agentToolCatalog, harnessSettings, workspaceStatus);
+                        {
+                            std::lock_guard<std::mutex> lock(g_streamMutex);
+                            g_streamParts.push_back({StreamPart::TEXT, W(answer), {}});
+                        }
+                        PostDone(J_CHAT, {{"ok", true}});
+                        return;
+                    }
                 }
                 if (agentToolsAllowed && harnessSettings.value("local_tools", false) &&
                     maya_plugin_settings::Allowed(harnessSettings, "maya.local-assistant")) {

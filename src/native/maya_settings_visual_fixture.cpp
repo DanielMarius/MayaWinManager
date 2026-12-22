@@ -152,7 +152,7 @@ class AgentFixtureServer
 public:
     unsigned short port{};
     std::atomic<bool> release{false};
-    explicit AgentFixtureServer(bool audit = false)
+    AgentFixtureServer()
     {
         listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         Check(listener != INVALID_SOCKET, "Cannot create fixture socket.");
@@ -164,10 +164,10 @@ public:
         int size = sizeof(address);
         Check(getsockname(listener, reinterpret_cast<sockaddr *>(&address), &size) == 0, "Cannot read fixture port.");
         port = ntohs(address.sin_port);
-        worker = std::thread([this, audit] {
+        worker = std::thread([this] {
             try
             {
-                for (int round = 0; round < (audit ? 1 : 2); ++round)
+                for (int round = 0; round < 2; ++round)
                 {
                     fd_set ready;
                     FD_ZERO(&ready); FD_SET(listener, &ready);
@@ -179,19 +179,7 @@ public:
                     {
                         const auto body = ReadRequest(client);
                         Send(client, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
-                        if (audit)
-                        {
-                            Check(!body.contains("tools"), "Capability audit unexpectedly offered tools.");
-                            const auto messages = body.at("messages").dump();
-                            Check(messages.find("Verified capability status for this chat") != std::string::npos &&
-                                  messages.find("desktop_screenshot is available") != std::string::npos &&
-                                  messages.find("workspace_shell is available") != std::string::npos &&
-                                  messages.find("Outlook mail and calendar: tools are enabled") != std::string::npos &&
-                                  messages.find("Persistent preferences: unavailable") != std::string::npos,
-                                  "Capability audit did not reflect the registered tools.");
-                            Send(client, Event(Json{{"content", "Capability audit verified."}}) + "data: [DONE]\n\n");
-                        }
-                        else if (!round)
+                        if (!round)
                         {
                             Check(body.contains("tools"), "No tools were offered to the fixture model.");
                             const Json first{{"index", 0}, {"id", "fixture-call"}, {"type", "function"},
@@ -312,12 +300,8 @@ bool RunAgentFixture(HWND h, const fs::path &output)
             throw std::runtime_error("Could not click the expanded tool.");
         if (g_expandedTools.count(key) || !Capture(h, output / L"agent-tool-collapsed.png"))
             throw std::runtime_error("Could not collapse the completed tool.");
-        // Replay the Daniel Talk question through the real request builder. The
-        // loopback server checks the actual capabilities and absence of tool calls.
-        AgentFixtureServer audit(true);
-        g_profile = L"maya-audit-fixture.json";
-        std::ofstream(g_root / g_profile, std::ios::binary) <<
-            Json{{"host", "127.0.0.1"}, {"port", audit.port}, {"model_name", "fixture"}}.dump();
+        // Replay the Daniel Talk question through the actual request builder.
+        // Capability status is rendered locally without contacting the model.
         g_harnessPrefs = NormalizeHarnessChatSettings(Json{{"workspace", Utf8(workspace.wstring())},
             {"web_search", false}, {"local_tools", false}, {"desktop", true}, {"outlook", true}});
         Chat auditChat;
@@ -328,9 +312,13 @@ bool RunAgentFixture(HWND h, const fs::path &output)
         SetWindowTextW(g_input, L"Check your tools and see what else you need to work efficiently.");
         SendChat();
         const bool auditDone = pump([] { return g_busy == J_NONE; }, 12000);
-        audit.Finish();
         if (!auditDone || !g_answer.error.empty() || !g_answer.tools.empty() ||
-            g_answer.text != "Capability audit verified." || !Capture(h, output / L"agent-capability-audit.png"))
+            g_answer.text.find("desktop_screenshot") == std::string::npos ||
+            g_answer.text.find("workspace_shell") == std::string::npos ||
+            g_answer.text.find("The top-level listing has no accessible entries") != std::string::npos ||
+            g_answer.text.find("account connectivity has not been verified") == std::string::npos ||
+            g_answer.text.find("Persistent preferences: unavailable") == std::string::npos ||
+            !Capture(h, output / L"agent-capability-audit.png"))
             throw std::runtime_error("The Daniel Talk capability audit did not complete.");
         KillTimer(h, 3); KillTimer(h, 5); KillTimer(h, 6);
     }

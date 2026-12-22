@@ -1490,6 +1490,51 @@ inline std::string MayaAgentCapabilityAuditFacts(const maya_agent_catalog::Regis
     return facts;
 }
 
+// Render the registered capabilities directly so a model cannot turn a setup
+// requirement into a claim that an account or workspace is ready.
+inline std::string MayaAgentCapabilityAuditAnswer(const maya_agent_catalog::Registry &catalog,
+                                                   const Json &settings, const std::string &workspaceStatus)
+{
+    using maya_agent_catalog::Kind;
+    std::map<std::string, std::vector<std::string>> groups;
+    for (const auto &name : catalog.Names())
+    {
+        const auto *tool = catalog.Find(name);
+        if (!tool || tool->kind == Kind::toolDiscovery) continue;
+        std::string group;
+        switch (tool->kind)
+        {
+        case Kind::web: group = "Web, browser and weather"; break;
+        case Kind::catalog:
+            group = name.rfind("github_", 0) == 0 ? "GitHub public research" :
+                    name.rfind("huggingface_", 0) == 0 ? "Hugging Face" : "Service integrations";
+            break;
+        case Kind::workspace: group = "Workspace"; break;
+        case Kind::desktop: group = "Windows desktop"; break;
+        case Kind::local: group = "Local memory, calendar and notifications"; break;
+        case Kind::outlook: group = "Outlook"; break;
+        case Kind::skill: group = "Skills"; break;
+        case Kind::broker: group = "Media Broker"; break;
+        case Kind::externalMcp: group = "External MCP"; break;
+        case Kind::native: group = "Other tools"; break;
+        default: continue;
+        }
+        groups[group].push_back(name);
+    }
+    std::string answer = "## Maya Agent capabilities\n\nRegistered tools for this chat\n\n";
+    if (groups.empty()) answer += "No tools are enabled for this chat.\n\n";
+    for (const auto &[group, names] : groups)
+    {
+        answer += "- **" + group + "** · ";
+        for (std::size_t i = 0; i < names.size(); ++i)
+            answer += (i ? ", " : "") + std::string("`") + names[i] + "`";
+        answer += "\n";
+    }
+    answer += "\n### Setup and limits\n\n" + MayaAgentCapabilityAuditFacts(catalog, settings, workspaceStatus);
+    answer += "\nRegistration confirms the tool is available to request. Individual actions may require approval, and external account connectivity still needs verification.";
+    return answer;
+}
+
 inline void MayaAgentAppendCapabilityAuditPolicy(Json &messages, const maya_agent_catalog::Registry &catalog,
                                                   const std::string &workspaceStatus = {},
                                                   const Json &settings = Json::object())

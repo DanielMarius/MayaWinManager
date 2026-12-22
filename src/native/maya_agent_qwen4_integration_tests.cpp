@@ -5,6 +5,9 @@
 #include "maya_agent.h"
 #include "agent_workspace.h"
 #include "chat_tools.h"
+#include "maya_agent_desktop.h"
+#include "maya_agent_local.h"
+#include "maya_agent_outlook.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -114,7 +117,8 @@ int wmain(int argc, wchar_t **argv) {
     if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return 1;
     int result = 1;
     try {
-        Require(argc == 3, "Pass Maya root and a new output directory.");
+        Require(argc == 3 || (argc == 4 && std::wstring(argv[3]) == L"--audit"),
+                "Pass Maya root, a new output directory, and optionally --audit.");
         const fs::path root = fs::absolute(argv[1]), output = fs::absolute(argv[2]);
         const auto workspace = output / L"workspace";
         Require(fs::create_directory(workspace), "Test workspace must be new.");
@@ -144,6 +148,51 @@ int wmain(int argc, wchar_t **argv) {
         Require(ready, "Isolated Qwen4 fixture did not become ready.");
         std::cout << "READY isolated Qwen4 fixture" << std::endl;
         maya_agent_catalog::Registry catalog;
+        if (argc == 4) {
+            for (const auto &schema : maya_agent_local::ToolSchemas())
+                Require(catalog.AddOpenAi(schema, maya_agent_catalog::Kind::local), "Cannot register local tool.");
+            for (const auto &schema : maya_agent_desktop::ToolSchemas())
+                Require(catalog.AddOpenAi(schema, maya_agent_catalog::Kind::desktop), "Cannot register desktop tool.");
+            for (const auto &schema : maya_agent_workspace::ToolSchemas())
+                Require(catalog.AddOpenAi(schema, maya_agent_catalog::Kind::workspace), "Cannot register workspace tool.");
+            for (const auto &schema : maya_agent_outlook::ToolSchemas())
+                Require(catalog.AddOpenAi(schema, maya_agent_catalog::Kind::outlook), "Cannot register Outlook tool.");
+            for (const auto &schema : MayaAgentWebToolSchemas())
+                Require(catalog.AddOpenAi(schema, maya_agent_catalog::Kind::web), "Cannot register web tool.");
+            Json body{{"model", "qwen4-local-test"}, {"stream", true}, {"temperature", 0}, {"max_tokens", 768},
+                {"reasoning_effort", "none"}, {"messages", Json::array({Json{{"role", "user"}, {"content",
+                    "check your tools and see whaht else do you need to work efiecently"}}})}};
+            Require(MayaAgentPromptAsksToolCapability(MayaAgentLastUserPrompt(body["messages"])), "Audit was not recognized.");
+            MayaAgentAppendSystemPolicy(body["messages"]);
+            MayaAgentAppendCapabilityAuditPolicy(body["messages"], catalog, "Selected workspace is empty.", Json::object());
+            std::atomic<HINTERNET> active{nullptr};
+            std::string answer, finish;
+            http.Stream(body, active, [&](const Json &frame) {
+                const auto delta = ParseNativeChatStreamDelta(frame);
+                Require(delta.toolCalls.empty(), "Capability audit unexpectedly called a tool.");
+                answer += delta.content;
+                if (frame.contains("choices") && frame["choices"].is_array() && !frame["choices"].empty()) {
+                    const auto &choice = frame["choices"][0];
+                    if (choice.contains("finish_reason") && choice["finish_reason"].is_string())
+                        finish = choice["finish_reason"].get<std::string>();
+                }
+            });
+            std::ofstream response(output / L"audit-answer.txt", std::ios::binary);
+            response << answer; response.close();
+            Require(finish == "stop", "Capability audit did not finish naturally.");
+            auto lower = answer;
+            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            Require(lower.find("memory") != std::string::npos || lower.find("preferences") != std::string::npos,
+                    "Audit omitted persistent preferences.");
+            Require(lower.find("workspace") != std::string::npos || lower.find("folder") != std::string::npos,
+                    "Audit omitted the selected workspace.");
+            Require(lower.find("outlook") != std::string::npos || lower.find("email") != std::string::npos ||
+                    lower.find("mail") != std::string::npos, "Audit omitted the mail setup requirement.");
+            Require(lower.find("screenshot") != std::string::npos || lower.find("screen") != std::string::npos,
+                    "Audit omitted desktop capture.");
+            std::cout << "PASS real Qwen4 capability audit response" << std::endl;
+            result = 0;
+        } else {
         for (const auto &schema : maya_agent_workspace::ToolSchemas())
             if (schema.at("function").at("name") == "workspace_read")
                 Require(catalog.AddOpenAi(schema, maya_agent_catalog::Kind::workspace), "Cannot register test tool.");
@@ -183,6 +232,7 @@ int wmain(int argc, wchar_t **argv) {
         Require(answer.find("MAYA_QWEN4_FIXTURE_73") != std::string::npos, "Qwen4 failed to use the tool result.");
         std::cout << "PASS real Qwen4-35B CPU streamed tool result synthesis" << std::endl;
         result = 0;
+        }
     } catch (const std::exception &e) { std::cerr << "FAIL " << e.what() << '\n'; }
     WSACleanup();
     return result;

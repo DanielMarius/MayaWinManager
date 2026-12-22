@@ -1,5 +1,11 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 26 - Daniel Talk capability audit
+
+- Report registered tools and setup limits directly in Chat, including empty workspaces, optional Outlook, local memory and screenshots.
+- Verify the actual capability response and streamed tool handoff with isolated Qwen4 and native desktop fixtures.
+- Record LAN pairing, settings and expandable activity validation in the repair plan.
+
 ## 0.0.10 Rev 25 - Weather placeholder validation
 
 - Reject generic weather locations such as "each city" before requesting geocoding.

@@ -1,4 +1,7 @@
-param([string]$MayaRoot = (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))))
+param(
+    [string]$MayaRoot = (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))),
+    [switch]$Audit
+)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -33,7 +36,9 @@ $sign = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Filter signt
 if (!$sign) { throw 'SignTool is unavailable.' }
 $signing = Start-Process -FilePath $sign -ArgumentList @('sign','/fd','SHA256','/sha1',$cert.Thumbprint,('"' + $exe + '"')) -WindowStyle Hidden -Wait -PassThru
 if ($signing.ExitCode -ne 0 -or (Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'Valid') { throw 'Test signing failed.' }
-$test = Start-Process -FilePath $exe -ArgumentList @(('"' + $maya + '"'), ('"' + $out + '"')) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $out 'result.log') -RedirectStandardError (Join-Path $out 'error.log')
+$arguments = @(('"' + $maya + '"'), ('"' + $out + '"'))
+if ($Audit) { $arguments += '--audit' }
+$test = Start-Process -FilePath $exe -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $out 'result.log') -RedirectStandardError (Join-Path $out 'error.log')
 # Keep the process handle open so Windows PowerShell can read its exit code after WaitForExit.
 $testHandle = $test.Handle
 if (!$test.WaitForExit(900000)) {

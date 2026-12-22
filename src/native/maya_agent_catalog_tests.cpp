@@ -249,6 +249,19 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
            availableFacts.find("workspace_shell is available") != std::string::npos &&
            availableFacts.find("account connectivity has not been verified") != std::string::npos &&
            availableFacts.find("Selected workspace is empty.") != std::string::npos);
+    Registry typedAudit;
+    assert(typedAudit.AddOpenAi(fixture("github_contributors", "List contributors"), Kind::catalog));
+    assert(typedAudit.AddOpenAi(fixture("desktop_screenshot", "Capture desktop"), Kind::desktop));
+    assert(typedAudit.AddOpenAi(fixture("memory_get", "Read preferences"), Kind::local));
+    assert(typedAudit.AddOpenAi(fixture("outlook_mail_list", "List mail"), Kind::outlook));
+    assert(typedAudit.AddOpenAi(fixture("outlook_calendar_list", "List events"), Kind::outlook));
+    const auto auditAnswer = MayaAgentCapabilityAuditAnswer(typedAudit, Json::object(), "Selected workspace is empty.");
+    assert(auditAnswer.find("Selected workspace is empty.") != std::string::npos &&
+           auditAnswer.find("account connectivity has not been verified") != std::string::npos &&
+           auditAnswer.find("**GitHub public research**") != std::string::npos &&
+           auditAnswer.find("**Windows desktop**") != std::string::npos);
+    assert(MayaAgentCapabilityAuditAnswer(Registry{}, Json::object(), "No folder selected.")
+               .find("No tools are enabled") != std::string::npos);
     assert(unavailableFacts.find("App launching through Windows controls is unavailable") != std::string::npos);
     assert(wishList.AddOpenAi(fixture("desktop_apps", "Find Windows apps"), Kind::desktop));
     assert(wishList.AddOpenAi(fixture("desktop_open_app", "Open Windows app"), Kind::desktop));
