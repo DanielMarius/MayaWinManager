@@ -12,6 +12,7 @@
 #include "native/manager_root_discovery.h"
 #include "native/agent_workspace.h"
 #include "native/agent_document.h"
+#include "native/agent_sqlite.h"
 #include "../Broker/src/broker_paths.h"
 #include "../Broker/src/broker_policy.h"
 #include "../Broker/src/stale_recovery_policy.h"
@@ -2018,6 +2019,20 @@ int wmain(int argc,wchar_t** argv) {
         if(argc!=4) throw std::runtime_error("Invalid controller request.");
         std::filesystem::path root=argv[2],profile=argv[3]; std::wstring action=argv[1],message;
         result["operation"]=Utf8(action);
+        if(action==L"sqlite-query") {
+            const auto workspace=maya_agent_workspace::CanonicalWorkspaceRoot(Utf8(root.wstring()));
+            if(!profile.is_absolute() || !maya_agent_workspace::IsWithinRoot(workspace,profile,false))
+                throw std::runtime_error("Database is outside the selected workspace.");
+            const auto file=maya_agent_workspace::ResolveWorkspacePath(workspace,Utf8(profile.lexically_relative(workspace).wstring()),false);
+            if(!maya_agent_workspace::IsSqliteFile(file)) throw std::runtime_error("Select a SQLite database file.");
+            const auto request=Json::parse(ReadBrokerInput(),nullptr,false);
+            std::string failure;
+            if(request.is_discarded() || !maya_agent_workspace::ToolArgumentsValid("workspace_sqlite",request,&failure))
+                throw std::runtime_error("Invalid SQLite request.");
+            result["text"]=maya_agent_workspace::RedactCredentialLines(maya_agent_sqlite::Query(file,request.at("query").get<std::string>()));
+            result["status"]="Read-only SQLite query completed.";
+            std::cout<<result.dump(); return 0;
+        }
         if(action==L"document-read") {
             const auto workspace=maya_agent_workspace::CanonicalWorkspaceRoot(Utf8(root.wstring()));
             if(!profile.is_absolute() || !maya_agent_workspace::IsWithinRoot(workspace,profile,false))

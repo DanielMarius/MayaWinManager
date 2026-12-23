@@ -1,4 +1,6 @@
 #include "maya_agent_huggingface.h"
+#include "agent_semantic.h"
+#include "agent_audio.h"
 #include "maya_agent_local.h"
 #include "maya_agent_outlook.h"
 #include "maya_agent_services.h"
@@ -51,6 +53,25 @@ int main(int argc, char **argv)
     assert(argc == 2);
     const std::filesystem::path root = std::filesystem::absolute(argv[1]);
     std::filesystem::create_directories(root);
+    {
+        const auto vector = maya_agent_semantic::Vector(Json{{"data", {{{"embedding", {1.0, 0.0}}}}}});
+        assert(vector.size() == 2 && maya_agent_semantic::Similarity(vector, {1, 0}) == 1.0);
+        assert(maya_agent_semantic::Similarity(vector, {0, 1}) == 0.0);
+        bool invalid = false;
+        try { (void)maya_agent_semantic::Similarity(vector, {0, 0}); } catch (const std::exception &) { invalid = true; }
+        assert(invalid);
+        const auto key = maya_agent_semantic::Key("fixture identity");
+        const Json index = Json::array({Json{{"path", "fixture.txt"}, {"text", "sample"}, {"vector", {1.0, 0.0}}}});
+        maya_agent_semantic::SaveIndex(key, index, root);
+        assert(maya_agent_semantic::LoadIndex(key, root) == index);
+        const auto wav = maya_voice::Wav({1, -2, 3});
+        const auto path = root / L"fixture-voice.wav";
+        assert(!std::filesystem::exists(path));
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char *>(wav.data()), wav.size()); out.close();
+        const auto samples = maya_agent_audio::ReadPcmWave(path);
+        assert(samples.size() == 3 && samples[1] == -2);
+    }
     assert(hf::ToolSchemas().size() == 11 && local::ToolSchemas().size() == 8 && svc::ToolSchemas().size() == 6);
     namespace outlook = maya_agent_outlook;
     assert(outlook::ToolSchemas().size() == 6);

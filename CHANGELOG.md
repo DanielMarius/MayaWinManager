@@ -1,5 +1,15 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 31 - Workspace and web tools
+
+- Install the Android Rev 31 debug build with the existing pairing retained. Verify authenticated streaming and diagnostic export on the A51.
+- Add approved, read-only SQLite queries for checkpointed workspace databases.
+- Fetch up to three public HTTPS pages concurrently, retaining individual failures.
+- Read text from local PNG, JPEG and BMP images through Windows OCR.
+- Transcribe approved local PCM WAV files using the configured Whisper installation.
+- Add opt-in semantic indexing and search using Hugging Face embeddings. Store each index encrypted with Windows DPAPI.
+- Resolve spreadsheet shared strings and report cell addresses and numeric values. Parse UTF-8 CSV fields, including quoted values.
+
 ## 0.0.10 Rev 30 - Android live chat and agent tools
 
 - Open the live stream from the send acknowledgement, follow the newest message, and preserve unsent drafts on failure.

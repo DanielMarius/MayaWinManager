@@ -271,10 +271,13 @@ int main(int argc, char **argv)
     {
         assert(std::string(error.what()).find("duckduckgo: CAPTCHA") != std::string::npos);
     }
-    assert(MayaAgentWebToolSchemas(false).size() == 5);
+    assert(MayaAgentWebToolSchemas(false).size() == 6);
     assert(MayaAgentWebToolSchemas(false)[0]["function"]["name"] == "web_search");
     assert(MayaAgentWebToolSchemas(false)[1]["function"]["name"] == "weather_forecast");
-    assert(MayaAgentWebToolSchemas(true).size() == 5);
+    assert(MayaAgentWebToolSchemas(true).size() == 6);
+    assert(MayaAgentWebToolArgumentsValid("web_fetch_many", Json{{"urls", {"https://example.com/", "https://www.iana.org/"}}}));
+    assert(!MayaAgentWebToolArgumentsValid("web_fetch_many", Json{{"urls", {"https://example.com/", "http://localhost/"}}}));
+    assert(!MayaAgentWebToolArgumentsValid("web_fetch_many", Json{{"urls", {"https://example.com/", "https://example.com/"}}}));
     assert(MayaAgentWebToolSchemas(false)[4]["function"]["name"] == "image_search");
     assert(MayaAgentWebToolArgumentsValid("image_search", Json{{"query", "flowers"}, {"count", 4}}));
     assert(!MayaAgentWebToolArgumentsValid("image_search", Json{{"query", "flowers"}, {"count", 5}}));
@@ -602,6 +605,9 @@ int main(int argc, char **argv)
     assert(partialBatch.find("source 0") != std::string::npos);
     assert(partialBatch.find("source 2") != std::string::npos);
     assert(partialBatch.find("fixture HTTP 429") != std::string::npos);
+    const auto pages = MayaAgentRunSearchBatch({"https://example.com/", "https://www.iana.org/"},
+        [](std::size_t i, const std::string &) { return "page " + std::to_string(i); }, notCancelled, true);
+    assert(pages.find("Page 2") != std::string::npos && pages.find("page 1") != std::string::npos);
     const auto longBatch = MayaAgentRunSearchBatch({"long", "middle", "last"},
         [](std::size_t i, const std::string &) -> std::string {
             if (i == 0)

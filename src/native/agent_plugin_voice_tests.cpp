@@ -151,7 +151,7 @@ int wmain(int argc, wchar_t **argv)
         selected = maya_plugin_settings::SetAllowed(selected, group, false);
         assert(!maya_plugin_settings::GroupToolEnabled(selected, group, names.back()));
     }
-    assert(maya_plugin_settings::GroupTools("maya.web-research").size() == 10);
+    assert(maya_plugin_settings::GroupTools("maya.web-research").size() == 11);
     const auto toolCards = maya_plugin_settings::Cards(allOff, catalog);
     assert(std::none_of(toolCards.begin(), toolCards.end(), [](const auto &c) { return c.kind == "Tool"; }));
     auto githubOff = maya_plugin_settings::SetAllowed(prefs, "maya.github", false);

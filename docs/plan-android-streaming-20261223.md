@@ -31,3 +31,13 @@ Repair live Android chat and pairing presentation, preserve useful diagnostics l
 - [ChatGPT voice guidance](https://help.openai.com/en/articles/20001274-chatgpt-voice)
 
 Use the existing Manager runtime for Maya lifecycle operations. Preserve unrelated processes and paired device data. Publish development work to Gitea only.
+
+## Rev 31 verification
+
+- The locally signed x64 Manager, Worker and mobile bridge were installed. One Manager and its bridge are running. Maya remained on port 8082 under its original process throughout the Manager replacement.
+- The paired physical A51 received the Rev 31 debug APK with its existing data retained. An authenticated run received 9 incremental content frames out of 10 frames. The send acknowledgement took 204 ms and first content arrived in 1,308 ms. Diagnostic export succeeded with redaction. Earlier runs varied, so these timings are not a benchmark.
+- Neo verified the actual A51 conversation at the latest message with distinct user and assistant cards. Screenshot: `/mnt/w/dratify/.dratify-work/maya-rev31-ui.pCsncK/main-activity.png` on Malkah. Scanner visual verification was requested separately.
+- The live desktop agent ran a read-only SQLite query against the regression fixture and returned `alpha | 7`. It fetched two public IANA pages in one call, read a PNG via Windows OCR, and transcribed synthetic speech with local Whisper. The original Daniel Talk workspace was restored after testing.
+- Twenty native regression groups passed, including Windows OCR, document and spreadsheet parsing, SQLite restrictions, WAV validation, encrypted semantic index storage and web batch validation. The native build and Authenticode signatures were verified.
+- Semantic inference requires a configured Hugging Face account and supported embedding model. No paid request or private document was sent for acceptance testing. Whisper transcription requires a local executable, model and real PCM audio; live speech recognition and a physical QR scan remain unverified.
+- The historical December 11 ChatGPT.exe RADAR_PRE_LEAK_64 report indicates a possible memory leak, without proving a termination. No recent resource-exhaustion event was found. AppX recorded an OpenAI.Codex update blocked by its running app at 11:21 on December 23, followed by a successful deployment stage at 11:22. The evidence supports an update interruption for that interval. Other closures remain unexplained.

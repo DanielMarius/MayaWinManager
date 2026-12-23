@@ -33,6 +33,7 @@
 #include "maya_agent_webview.h"
 #include "agent_skills.h"
 #include "maya_voice.h"
+#include "agent_audio.h"
 #include "maya_companion_window.h"
 #include "companion_speech_text.h"
 #include "agent_activity.h"
@@ -41,6 +42,7 @@
 #include "agent_plugin_settings.h"
 #include "maya_agent_public_catalog.h"
 #include "maya_agent_huggingface.h"
+#include "agent_semantic.h"
 #include "maya_agent_local.h"
 #include "maya_agent_messaging.h"
 #include "maya_agent_outlook.h"
@@ -9624,6 +9626,11 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                     {
                         (void)index;
                         if (call.name == "web_fetch" || call.name == "browser_open") ++requestedWebPageReads;
+                        if (call.name == "web_fetch_many") {
+                            const auto args = Json::parse(call.arguments, nullptr, false);
+                            requestedWebPageReads += !args.is_discarded() && args.contains("urls") && args["urls"].is_array()
+                                ? args["urls"].size() : 1;
+                        }
                         if (call.name != "web_search") continue;
                         const auto arguments = Json::parse(call.arguments, nullptr, false);
                         if (!arguments.is_discarded())
@@ -9739,6 +9746,12 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                     approvalReason = "Maya Agent requests access to classic Outlook. Review the exact mail or calendar action before allowing it.";
                                 else if (workspaceTool && maya_agent_mail_archive::IsTool(call.name))
                                     approvalReason = "Maya Agent requests access to exported email in the selected workspace. Review the arguments before allowing it.";
+                                else if (workspaceTool && call.name == "workspace_semantic")
+                                    approvalReason = "Maya Agent requests a semantic search. Selected workspace text or the search query will be sent to the configured Hugging Face inference provider and may incur charges. Review the arguments before allowing it.";
+                                else if (workspaceTool && call.name == "workspace_transcribe")
+                                    approvalReason = "Maya Agent requests local transcription of a workspace audio file using the configured Whisper executable. Review the file and arguments before allowing it.";
+                                else if (workspaceTool && call.name == "workspace_sqlite")
+                                    approvalReason = "Maya Agent requests a read-only query of a workspace SQLite database. Review the database and query before allowing it.";
                                 else if (workspaceTool)
                                     approvalReason = "Maya Agent requests a workspace change or command. Review the complete arguments before allowing it.";
                                 else if (externalMcpTool)
@@ -9850,6 +9863,13 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                     }
                                     else if (webTool)
                                     {
+                                        if (call.name == "web_fetch_many")
+                                        {
+                                            for (const auto &url : arguments.at("urls"))
+                                                if (!readPageUrls.insert(url.get<std::string>()).second)
+                                                    throw std::runtime_error("A requested page was already read this turn.");
+                                            webPageReads += arguments.at("urls").size();
+                                        }
                                         if (call.name == "web_fetch" || call.name == "browser_open")
                                         {
                                             ++webPageReads;
@@ -9901,6 +9921,37 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                     else if (workspaceTool && call.name == "workspace_git" && arguments.value("action", std::string()) == "pull_request")
                                     {
                                         result = maya_agent_services::CreateGitHubPullRequest(arguments, g_agentToolHandle, g_cancelled);
+                                        succeeded = true;
+                                    }
+                                    else if (workspaceTool && call.name == "workspace_semantic")
+                                    {
+                                        result = maya_agent_semantic::Execute(arguments, harnessSettings.value("workspace", std::string()),
+                                                                              g_agentToolHandle, g_cancelled);
+                                        succeeded = true;
+                                    }
+                                    else if (workspaceTool && call.name == "workspace_transcribe")
+                                    {
+                                        const auto root = maya_agent_workspace::CanonicalWorkspaceRoot(harnessSettings.value("workspace", std::string()));
+                                        const auto file = maya_agent_workspace::ResolveWorkspacePath(root, arguments.at("path").get<std::string>(), false);
+                                        if (maya_agent_workspace::LowerAscii(file.extension().string()) != ".wav")
+                                            throw std::runtime_error("Select a PCM WAV file.");
+                                        const auto [exe, model] = CompanionWhisperPaths();
+                                        auto samples = maya_agent_audio::ReadPcmWave(file);
+                                        auto transcription = maya_voice::Transcribe(exe, model, samples, g_cancelled);
+                                        if (!samples.empty()) SecureZeroMemory(samples.data(), samples.size() * sizeof(int16_t));
+                                        if (!transcription.error.empty()) throw std::runtime_error(transcription.error);
+                                        result = maya_agent_workspace::RedactCredentialLines(transcription.text);
+                                        succeeded = true;
+                                    }
+                                    else if (workspaceTool && call.name == "workspace_sqlite")
+                                    {
+                                        const auto root = maya_agent_workspace::CanonicalWorkspaceRoot(harnessSettings.value("workspace", std::string()));
+                                        const auto file = maya_agent_workspace::ResolveWorkspacePath(root, arguments.at("path").get<std::string>(), false);
+                                        if (!maya_agent_workspace::IsSqliteFile(file)) throw std::runtime_error("Select a SQLite database file.");
+                                        const auto reply = RunWorker(g_worker, root, L"sqlite-query", 15000, file, arguments.dump(), 131072);
+                                        if (!reply.contains("text") || !reply["text"].is_string())
+                                            throw std::runtime_error(reply.contains("status") && reply["status"].is_string() ? reply["status"].get<std::string>() : "SQLite query failed.");
+                                        result = reply["text"].get<std::string>();
                                         succeeded = true;
                                     }
                                     else if (workspaceTool && call.name == "workspace_read" &&

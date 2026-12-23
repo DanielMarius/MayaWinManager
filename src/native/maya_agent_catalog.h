@@ -43,7 +43,7 @@ inline bool RequiresPerCallApproval(Kind kind, const std::string &name = {}) noe
             name == "huggingface_model_card" || name == "huggingface_file_download" ||
             name == "huggingface_repo_create" || name == "huggingface_file_upload" || name == "huggingface_space_action")) ||
            (kind == Kind::web && (name == "browser_click" || name == "browser_type")) ||
-             (kind == Kind::workspace && (name == "workspace_edit" || name == "workspace_create" || name == "workspace_run" || name == "workspace_shell" ||
+           (kind == Kind::workspace && (name == "workspace_edit" || name == "workspace_create" || name == "workspace_run" || name == "workspace_shell" || name == "workspace_sqlite" || name == "workspace_transcribe" || name == "workspace_semantic" ||
                                            (name == "workspace_git" /* status is also reviewed in normal mode */) ||
                                            name.rfind("mail_archive_", 0) == 0));
 }
@@ -96,14 +96,14 @@ inline const std::vector<PluginCatalogEntry> &PluginCatalog()
          "Maya Win-Manager source", "0.0.8-dev", "No separate plugin payload; compiled into the Manager executable.",
          "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
          "Windows x64", {"Maya Engine API", "public search service", "WebView2 Runtime for interactive browser"},
-         {"web_search", "weather_forecast", "web_fetch", "browser_open", "image_search", "browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot"},
+         {"web_search", "weather_forecast", "web_fetch", "web_fetch_many", "browser_open", "image_search", "browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot"},
          {"public web query", "city or place sent to Open-Meteo", "public HTTPS page text", "approved browser clicks and typing"}, true, false},
         {"maya.workspace", "Selected workspace tools", PluginKind::nativeTool,
          "List, search and read selected workspace files. Edit files, run development commands and PowerShell with approval.",
          "Maya Win-Manager source", "0.0.8-dev", "Compiled into the Manager executable; no external payload.",
          "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
          "Windows x64", {"user-selected workspace folder"},
-         {"workspace_info", "workspace_list", "workspace_search", "workspace_read", "workspace_tail", "workspace_edit", "workspace_create", "workspace_run", "workspace_git", "workspace_shell"},
+         {"workspace_info", "workspace_list", "workspace_search", "workspace_read", "workspace_sqlite", "workspace_transcribe", "workspace_semantic", "workspace_tail", "workspace_edit", "workspace_create", "workspace_run", "workspace_git", "workspace_shell"},
          {"workspace read access and individually approved edits and development commands"}, false, true},
         {"maya.mail-archive", "Mail archive",
          PluginKind::nativeTool, "Read and search exported EML messages in the selected workspace with approval.",
@@ -419,6 +419,10 @@ public:
         const bool reminder = hasWord("reminder") || hasWord("reminders");
         const bool screen = hasWord("screenshot") || hasWord("screen") || hasWord("desktop");
         const bool shell = hasWord("shell") || hasWord("powershell") || hasWord("terminal") || hasWord("command") || hasWord("commands");
+        const bool sqlite = hasWord("sqlite") || hasWord("database") || hasWord("databases") || hasWord("sql");
+        const bool bulkWeb = hasWord("crawl") || hasWord("bulk") || hasWord("concurrent");
+        const bool transcribe = hasWord("transcribe") || hasWord("transcription") || hasWord("whisper");
+        const bool semantic = hasWord("semantic") || hasWord("embeddings");
         const bool send = hasWord("send"), draft = hasWord("draft"), read = hasWord("read"), create = hasWord("create");
 
         std::vector<std::pair<int, const Tool *>> ranked;
@@ -460,6 +464,10 @@ public:
             if (reminder && name.rfind("reminder_", 0) == 0) capabilityScore += 20;
             if (screen && name == "desktop_screenshot") capabilityScore += 20;
             if (shell && name == "workspace_shell") capabilityScore += 20;
+            if (sqlite && name == "workspace_sqlite") capabilityScore += 30;
+            if (bulkWeb && name == "web_fetch_many") capabilityScore += 30;
+            if (transcribe && name == "workspace_transcribe") capabilityScore += 30;
+            if (semantic && name == "workspace_semantic") capabilityScore += 30;
             if (create && (name == "workspace_create" || name == "calendar_create" ||
                            name == "outlook_calendar_create")) capabilityScore += 8;
             // A specific capability should not be answered with an unrelated

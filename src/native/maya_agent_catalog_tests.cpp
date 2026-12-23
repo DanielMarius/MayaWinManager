@@ -114,7 +114,7 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
     const auto *registered = catalog.Find("mcp__drakula__browser_click");
     assert(registered && registered->kind == Kind::externalMcp &&
            registered->server == "drakula" && registered->remoteName == "browser.click");
-    assert(catalog.ApiSchemas().size() == 14);
+    assert(catalog.ApiSchemas().size() == 17);
     assert(MayaAgentToolSearchArgumentsValid(Json{{"query", "browser click"}}));
     assert(MayaAgentToolSearchArgumentsValid(Json{{"query", "browser"}, {"max_results", 8}}));
     assert(!MayaAgentToolSearchArgumentsValid(Json{{"query", "x"}}));
@@ -178,7 +178,7 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
         crowdedBrowserCatalog, "Open this website and inspect the page with the browser.", {}) ==
         "mcp__drakula__browser_click");
     const auto initialSchemas = MayaAgentFilterToolSchemas(catalog.ApiSchemas(), initialTools);
-    assert(initialSchemas.size() == 13);
+    assert(initialSchemas.size() == 16);
     const auto explicitBrowserTools = MayaAgentInitialToolNames(catalog, "mcp__drakula__browser_click");
     assert(explicitBrowserTools.count("mcp__drakula__browser_click"));
     const auto discovered = catalog.SearchTools("browser click", 5, std::set<std::string>{});
@@ -283,7 +283,7 @@ for (const char *name : {"browser_navigate", "browser_snapshot", "browser_click"
     const auto expanded = MayaAgentAvailableVisibleToolNames(
         expandedVisible, std::set<std::string>(catalog.Names().begin(), catalog.Names().end()));
     const auto expandedSchemas = MayaAgentFilterToolSchemas(catalog.ApiSchemas(), expanded);
-    assert(expanded.count("mcp__drakula__browser_click") && expandedSchemas.size() == 14);
+    assert(expanded.count("mcp__drakula__browser_click") && expandedSchemas.size() == 17);
     MayaAgentToolCallAccumulator workspaceCall;
     assert(workspaceCall.Add(NativeChatToolCallDelta{0, "workspace-call", "workspace_read",
         "{\"path\":\"README.md\"}"}));

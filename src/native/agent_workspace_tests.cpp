@@ -1,4 +1,5 @@
 #include "agent_workspace.h"
+#include "agent_sqlite.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -29,7 +30,34 @@ int main(int argc, char **argv)
     Write(root / "image.png", std::string("\x89PNG\0binary", 11));
 
     const auto schemas = maya_agent_workspace::ToolSchemas();
-    assert(schemas.is_array() && schemas.size() == 10);
+    assert(schemas.is_array() && schemas.size() == 13);
+    assert(maya_agent_workspace::ToolArgumentsValid("workspace_semantic", Json{{"action","search"},{"account","test"},{"model","test/model"},{"query","fixture"}}));
+    assert(!maya_agent_workspace::ToolArgumentsValid("workspace_semantic", Json{{"action","index"},{"account","test"},{"model","test/model"},{"paths",{"../outside.txt"}}}));
+    assert(maya_agent_workspace::ToolArgumentsValid("workspace_sqlite", Json{{"path", "test.db"}, {"query", "SELECT 1"}}));
+    assert(!maya_agent_workspace::ToolArgumentsValid("workspace_sqlite", Json{{"path", "../test.db"}, {"query", "SELECT 1"}}));
+    {
+        const auto databasePath = root / "fixture.sqlite";
+        assert(!fs::exists(databasePath));
+        HMODULE library = LoadLibraryExW(L"winsqlite3.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        assert(library);
+        const auto open = reinterpret_cast<decltype(&sqlite3_open_v2)>(GetProcAddress(library, "sqlite3_open_v2"));
+        const auto execute = reinterpret_cast<decltype(&sqlite3_exec)>(GetProcAddress(library, "sqlite3_exec"));
+        const auto close = reinterpret_cast<decltype(&sqlite3_close)>(GetProcAddress(library, "sqlite3_close"));
+        assert(open && execute && close);
+        const auto filename = databasePath.u8string();
+        sqlite3 *database = nullptr;
+        assert(open(filename.c_str(), &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) == SQLITE_OK);
+        assert(execute(database, "CREATE TABLE items(name TEXT, count INTEGER); INSERT INTO items VALUES('alpha', 7);",
+                       nullptr, nullptr, nullptr) == SQLITE_OK);
+        assert(close(database) == SQLITE_OK);
+        FreeLibrary(library);
+        assert(maya_agent_sqlite::Query(databasePath, "SELECT name, count FROM items").find("alpha | 7") != std::string::npos);
+        for (const auto *query : {"DELETE FROM items", "PRAGMA user_version", "SELECT 1; SELECT 2", "ATTACH 'other.db' AS other"}) {
+            bool rejected = false;
+            try { (void)maya_agent_sqlite::Query(databasePath, query); } catch (const std::exception &) { rejected = true; }
+            assert(rejected);
+        }
+    }
     assert(maya_agent_workspace::ExecuteTool("workspace_info", Json::object(), root.string())
                .find("Selected workspace:") != std::string::npos);
     assert(!maya_agent_workspace::ToolArgumentsValid("workspace_info", Json{{"path", "other"}}));
@@ -38,7 +66,7 @@ int main(int argc, char **argv)
     assert(listing.find("src/") != std::string::npos);
     assert(listing.find(".env") == std::string::npos);
     assert(listing.find("credentials.json") == std::string::npos);
-    assert(listing.find("image.png") == std::string::npos);
+    assert(listing.find("image.png") != std::string::npos);
     const auto sourceListing = maya_agent_workspace::ExecuteTool("workspace_list",
         Json{{"path", "src"}}, root.string());
     assert(sourceListing.find("tokenizer.cpp") != std::string::npos);

@@ -85,6 +85,12 @@ inline bool IsTextFile(const fs::path &path)
     return allowed.count(ext) != 0;
 }
 
+inline bool IsSqliteFile(const fs::path &path)
+{
+    const auto ext = LowerAscii(path.extension().string());
+    return !IsSensitiveName(path) && (ext == ".sqlite" || ext == ".sqlite3" || ext == ".db");
+}
+
 inline bool IsReparsePoint(const fs::path &path)
 {
     const DWORD attributes = GetFileAttributesW(path.c_str());
@@ -207,8 +213,22 @@ inline Json ToolSchemas()
     readProperties["path"] = Json{{"type", "string"}, {"minLength", 1}, {"maxLength", MaxRelativePathBytes},
                                    {"description", "File path relative to the selected workspace."}};
     addSchema("workspace_read",
-        "Use to inspect source, configuration, documentation, PDF, DOCX, XLSX or PPTX files in the selected workspace. Office files use Windows XML support; PDFs use a Windows text filter or Windows OCR. Read is bounded and credential-like lines are redacted.",
+        "Use to inspect source, configuration, documentation, PDF, DOCX, XLSX, CSV, PPTX, or text in PNG/JPEG/BMP images in the selected workspace. Office files use Windows XML support; PDFs and images can use Windows OCR. Read is bounded and credential-like lines are redacted.",
         std::move(readProperties), Json::array({"path"}));
+    addSchema("workspace_sqlite",
+        "Query an existing SQLite database in the selected workspace. Only one read-only SELECT is allowed. Results are limited to 100 rows and credential-like lines are redacted. Requires approval.",
+        Json{{"path", {{"type", "string"}, {"maxLength", MaxRelativePathBytes}}},
+             {"query", {{"type", "string"}, {"minLength", 1}, {"maxLength", 4000}}}}, Json::array({"path", "query"}));
+    addSchema("workspace_transcribe",
+        "Transcribe a local 16 kHz mono 16-bit PCM WAV of up to 120 seconds using the configured local Whisper executable and model. Requires approval.",
+        Json{{"path", {{"type", "string"}, {"maxLength", MaxRelativePathBytes}}}}, Json::array({"path"}));
+    addSchema("workspace_semantic",
+        "Index up to 20 selected workspace text files or search their encrypted local semantic index. Requires a saved Hugging Face account and embedding model. Sends redacted excerpts or the query to Hugging Face and may incur charges. Use action index with paths, or search with query. Rebuild after files change.",
+        Json{{"action", {{"type", "string"}, {"enum", Json::array({"index", "search"})}}},
+             {"account", {{"type", "string"}, {"maxLength", 48}}},
+             {"model", {{"type", "string"}, {"maxLength", 128}}},
+             {"paths", {{"type", "array"}, {"minItems", 1}, {"maxItems", 20}, {"items", {{"type", "string"}, {"maxLength", MaxRelativePathBytes}}}}},
+             {"query", {{"type", "string"}, {"maxLength", 1000}}}}, Json::array({"action", "account", "model"}));
     addSchema("workspace_tail", "Read the last lines of a workspace log or text file. Large files are read from the end. Credential-like lines are redacted.",
         Json{{"path", {{"type", "string"}, {"maxLength", MaxRelativePathBytes}}},
              {"lines", {{"type", "integer"}, {"minimum", 1}, {"maximum", 200}}}}, Json::array({"path"}));
@@ -291,10 +311,40 @@ inline bool ToolArgumentsValid(const std::string &name, const Json &arguments, s
     }
     if (name == "workspace_list")
         return arguments.size() <= 1 && validPath(true) ? true : fail("workspace_list accepts only an optional relative path.");
-    if (name == "workspace_read")
+    if (name == "workspace_read" || name == "workspace_transcribe")
         return arguments.size() == 1 && arguments.contains("path") && arguments["path"].is_string() &&
             SafeRelativePath(arguments["path"].get<std::string>(), false)
             ? true : fail("workspace_read requires one safe relative file path.");
+    if (name == "workspace_sqlite")
+    {
+        if (arguments.size() != 2 || !arguments.contains("path") || !validPath(false) ||
+            !arguments.contains("query") || !arguments["query"].is_string())
+            return fail("Provide a safe relative database path and a read-only SQL query.");
+        const auto &query = arguments["query"].get_ref<const std::string &>();
+        return (!query.empty() && query.size() <= 4000 && query.find('\0') == std::string::npos) ||
+            fail("SQL must be a nonempty string of at most 4000 bytes.");
+    }
+    if (name == "workspace_semantic")
+    {
+        if (arguments.size() != 4 || !arguments.contains("action") || !arguments["action"].is_string() ||
+            !arguments.contains("account") || !arguments["account"].is_string() ||
+            !arguments.contains("model") || !arguments["model"].is_string())
+            return fail("Provide action, account, model, and either paths or query.");
+        const auto &account = arguments["account"].get_ref<const std::string &>();
+        const auto &model = arguments["model"].get_ref<const std::string &>();
+        if (account.empty() || account.size() > 48 || model.empty() || model.size() > 128 ||
+            account.find_first_of("\r\n") != std::string::npos || model.find_first_of("\r\n") != std::string::npos)
+            return fail("Invalid account or embedding model.");
+        if (arguments["action"] == "search")
+            return (arguments.contains("query") && arguments["query"].is_string() &&
+                !arguments["query"].get_ref<const std::string &>().empty() &&
+                arguments["query"].get_ref<const std::string &>().size() <= 1000) || fail("Provide a bounded search query.");
+        if (arguments["action"] != "index" || !arguments.contains("paths") || !arguments["paths"].is_array() ||
+            arguments["paths"].empty() || arguments["paths"].size() > 20) return fail("Provide one to twenty paths for indexing.");
+        for (const auto &path : arguments["paths"])
+            if (!path.is_string() || !SafeRelativePath(path.get<std::string>(), false)) return fail("Invalid workspace path.");
+        return true;
+    }
     if (name == "workspace_tail")
         return (arguments.size() >= 1 && arguments.size() <= 2 && arguments.contains("path") && validPath(false) &&
             (arguments.size() == 1 || (arguments.contains("lines") && arguments["lines"].is_number_integer() &&
@@ -443,7 +493,8 @@ inline std::string ListFiles(const fs::path &root, const std::string &pathText)
             if (!itemError && !IsSkippedDirectory(item)) entries.push_back(RelativeName(root, item) + "/");
             continue;
         }
-        if (!itemError && it->is_regular_file(itemError) && !itemError && (IsTextFile(item) || maya_agent_document::Supported(item)))
+        if (!itemError && it->is_regular_file(itemError) && !itemError && (IsTextFile(item) || IsSqliteFile(item) ||
+            LowerAscii(item.extension().string()) == ".wav" || maya_agent_document::Supported(item)))
         {
             const auto size = it->file_size(itemError);
             if (!itemError && size <= (maya_agent_document::Supported(item) ? 16 * 1024 * 1024 : MaxReadBytes)) entries.push_back(RelativeName(root, item));

@@ -24,7 +24,8 @@ Write-Package 'sample.docx' @{
 Write-Package 'sample.xlsx' @{
     '[Content_Types].xml' = $types + '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'
     '_rels/.rels' = $rels + 'xl/worksheets/sheet1.xml"/></Relationships>'
-    'xl/worksheets/sheet1.xml' = '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c t="inlineStr"><is><t>Document fixture alpha</t></is></c></row></sheetData></worksheet>'
+    'xl/sharedStrings.xml' = '<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>Document fixture alpha</t></si></sst>'
+    'xl/worksheets/sheet1.xml' = '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="B1"><v>42</v></c></row></sheetData></worksheet>'
 }
 Write-Package 'sample.pptx' @{
     '[Content_Types].xml' = $types + '<Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>'
@@ -43,3 +44,14 @@ $xref = $pdf.Length; $pdf += "xref`n0 6`n0000000000 65535 f `n"
 foreach ($offset in $offsets[1..5]) { $pdf += ('{0:0000000000} 00000 n ' -f $offset) + "`n" }
 $pdf += "trailer`n<< /Size 6 /Root 1 0 R >>`nstartxref`n$xref`n%%EOF`n"
 [IO.File]::WriteAllText((Join-Path $Directory 'sample.pdf'), $pdf, [Text.Encoding]::ASCII)
+$csv = 'name,value' + "`r`n" + '"Document fixture alpha","a,""b"""' + "`r`n"
+[IO.File]::WriteAllText((Join-Path $Directory 'sample.csv'), $csv, [Text.UTF8Encoding]::new($false))
+Add-Type -AssemblyName System.Drawing
+$bitmap = [Drawing.Bitmap]::new(700, 160)
+$graphics = [Drawing.Graphics]::FromImage($bitmap)
+$font = [Drawing.Font]::new('Arial', 36, [Drawing.FontStyle]::Bold)
+try {
+    $graphics.Clear([Drawing.Color]::White)
+    $graphics.DrawString('Document fixture alpha', $font, [Drawing.Brushes]::Black, 12, 35)
+    $bitmap.Save((Join-Path $Directory 'sample.png'), [Drawing.Imaging.ImageFormat]::Png)
+} finally { $font.Dispose(); $graphics.Dispose(); $bitmap.Dispose() }

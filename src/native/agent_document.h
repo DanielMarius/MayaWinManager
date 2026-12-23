@@ -9,6 +9,8 @@
 #include <stdexcept>
 #include "agent_office_document.h"
 #include "agent_pdf_ocr.h"
+#include "agent_image_ocr.h"
+#include "agent_csv.h"
 
 namespace maya_agent_document
 {
@@ -16,7 +18,7 @@ inline bool Supported(const std::filesystem::path &path)
 {
     auto ext = path.extension().wstring();
     for (auto &ch : ext) if (ch >= L'A' && ch <= L'Z') ch += L'a' - L'A';
-    return ext == L".pdf" || ext == L".docx" || ext == L".xlsx" || ext == L".pptx";
+    return ext == L".pdf" || ext == L".docx" || ext == L".xlsx" || ext == L".pptx" || ext == L".csv" || ImageSupported(path);
 }
 
 // Run in the bounded Worker process because Windows filter handlers are in-process COM DLLs.
@@ -29,11 +31,13 @@ inline std::wstring Read(const std::filesystem::path &path)
     std::error_code ec;
     if (std::filesystem::file_size(path, ec) > 16 * 1024 * 1024 || ec)
         throw std::runtime_error("Document exceeds the 16 MiB limit.");
+    if (ImageSupported(path)) return ReadImageOcr(path);
+    auto ext = path.extension().wstring();
+    for (auto &ch : ext) if (ch >= L'A' && ch <= L'Z') ch += L'a' - L'A';
+    if (ext == L".csv") return ReadCsv(path);
     const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(initialized)) throw std::runtime_error("Could not initialize document filtering.");
     struct Com { ~Com() { CoUninitialize(); } } com;
-    auto ext = path.extension().wstring();
-    for (auto &ch : ext) if (ch >= L'A' && ch <= L'Z') ch += L'a' - L'A';
     if (ext != L".pdf") return ReadOffice(path);
     HMODULE query = LoadLibraryExW(L"query.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!query) return ReadPdfOcr(path);
