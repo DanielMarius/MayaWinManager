@@ -22,20 +22,26 @@ final class Diagnostics {
         format.setTimeZone(TimeZone.getTimeZone("UTC")); return format.format(new Date());
     }
     synchronized void event(String operation, String outcome, long elapsed, Throwable error) {
+        event(operation, outcome, elapsed, -1, -1, error);
+    }
+    // Numeric transport metadata only. Never include a response body or URL.
+    synchronized void event(String operation, String outcome, long elapsed, int httpStatus, long frames, Throwable error) {
         try {
             if (!directory.isDirectory() && !directory.mkdirs()) return;
             JSONObject item = new JSONObject().put("time", timestamp()).put("operation", operation)
                 .put("outcome", outcome).put("elapsed_ms", Math.max(0, elapsed));
+            if (httpStatus >= 100 && httpStatus <= 599) item.put("http_status", httpStatus);
+            if (frames >= 0) item.put("frames", frames);
             if (error != null) {
                 Throwable cause = error;
                 for (int i = 0; i < 5 && cause.getCause() != null && cause.getCause() != cause; i++) cause = cause.getCause();
                 item.put("error", cause.getClass().getSimpleName());
-                org.json.JSONArray frames = new org.json.JSONArray();
+                org.json.JSONArray stack = new org.json.JSONArray();
                 for (StackTraceElement frame : cause.getStackTrace()) {
-                    if (frame.getClassName().startsWith("org.danielmarius.maya.") && frames.length() < 5)
-                        frames.put(frame.getClassName() + "." + frame.getMethodName() + ":" + frame.getLineNumber());
+                    if (frame.getClassName().startsWith("org.danielmarius.maya.") && stack.length() < 5)
+                        stack.put(frame.getClassName() + "." + frame.getMethodName() + ":" + frame.getLineNumber());
                 }
-                item.put("frames", frames);
+                item.put("stack", stack);
             }
             byte[] line = (item.toString() + "\n").getBytes(StandardCharsets.UTF_8);
             for (int i = 0; i < 32; i++) {

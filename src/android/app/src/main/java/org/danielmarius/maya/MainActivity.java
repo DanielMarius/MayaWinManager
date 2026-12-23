@@ -72,6 +72,7 @@ public final class MainActivity extends Activity {
     private volatile AudioRecord recorder;
     private Thread audioThread;
     private String micPermissionChat = "";
+    private boolean voiceBusy;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!foreground || destroyed) return;
@@ -164,6 +165,7 @@ public final class MainActivity extends Activity {
         });
         mic.setOnClickListener(v -> microphone()); stop.setOnClickListener(v -> stopCurrent());
         send.setOnClickListener(v -> {
+            if (voiceBusy) return;
             if (chatRunning) interruptAndSend(input.getText().toString().trim());
             else action("send", input.getText().toString().trim());
         });
@@ -266,12 +268,17 @@ public final class MainActivity extends Activity {
         status.setText("Maya is working…");
         network.execute(() -> {
             long start = android.os.SystemClock.elapsedRealtime();
+            final long[] frames = {0};
+            final long[] firstContent = {-1};
             try {
                 JSONObject request = op("stream").put("id", chat).put("run", run).put("index", index)
                     .put("text_offset", textOffset).put("reasoning_offset", thoughtOffset);
-                stream.read(target.host, target.port, target.pin, target.token, request.toString(), frame -> {
+                boolean completed = stream.read(target.host, target.port, target.pin, target.token, request.toString(), frame -> {
                     StreamFrame delta = new StreamFrame(frame);
                     String text = delta.text, reasoning = delta.reasoning, stage = delta.stage;
+                    frames[0]++;
+                    if (firstContent[0] < 0 && (!text.isEmpty() || !reasoning.isEmpty()))
+                        firstContent[0] = android.os.SystemClock.elapsedRealtime() - start;
                     boolean done = delta.done, needsApproval = delta.approvalPending;
                     ui.post(() -> {
                         if (destroyed || seq != generation || activeStream != stream) return;
@@ -287,9 +294,12 @@ public final class MainActivity extends Activity {
                     });
                     return done;
                 });
-                diagnostics.event("stream", "closed", android.os.SystemClock.elapsedRealtime() - start, null);
+                diagnostics.event("stream", completed ? "completed" : "closed", android.os.SystemClock.elapsedRealtime() - start,
+                    stream.httpStatus, frames[0], null);
+                if (firstContent[0] >= 0) diagnostics.event("stream_first_content", "received", firstContent[0], stream.httpStatus, frames[0], null);
             } catch (Exception e) {
-                diagnostics.event("stream", "failed", android.os.SystemClock.elapsedRealtime() - start, e);
+                diagnostics.event("stream", "failed", android.os.SystemClock.elapsedRealtime() - start,
+                    e instanceof PinnedHttps.HttpFailure ? ((PinnedHttps.HttpFailure)e).status : stream.httpStatus, frames[0], e);
                 ui.post(() -> {
                     if (!destroyed && activeStream == stream) {
                         closeStream(); failures++; error(e); rendered = "";
@@ -453,7 +463,7 @@ public final class MainActivity extends Activity {
         });
     }
     private void finishIntervention() {
-        send.setEnabled(true); input.setEnabled(true); attachment.setEnabled(true); mic.setEnabled(true);
+        send.setEnabled(!voiceBusy); input.setEnabled(true); attachment.setEnabled(true); mic.setEnabled(true);
     }
     private void stopCurrent() {
         if (!chatRunning || selected.isEmpty() || chatRun <= 0) return;
@@ -479,7 +489,7 @@ public final class MainActivity extends Activity {
                 if (response.has("error")) throw new Exception(response.optString("error"));
                 ui.post(() -> {
                     if (destroyed) return;
-                    send.setEnabled(true);
+                    send.setEnabled(!voiceBusy);
                     if ("send".equals(operation) && selected.equals(id)) {
                         if (input.getText().toString().trim().equals(text)) input.setText("");
                         if (image.equals(attached)) { image = ""; attachment.setText("+ Image"); }
@@ -492,7 +502,7 @@ public final class MainActivity extends Activity {
                     }
                     refresh();
                 });
-            } catch (Exception e) { ui.post(() -> { if (!destroyed) { send.setEnabled(true); error(e); } }); }
+            } catch (Exception e) { ui.post(() -> { if (!destroyed) { send.setEnabled(!voiceBusy); error(e); } }); }
         });
     }
     private void createChat() {
@@ -685,7 +695,8 @@ public final class MainActivity extends Activity {
         if (request == 31 && result == RESULT_OK && data != null && data.getData() != null) {
             try (java.io.OutputStream out = getContentResolver().openOutputStream(data.getData())) {
                 if (out == null) throw new java.io.IOException("Could not open the selected file.");
-                diagnostics.export(out, "0.0.10"); notice("Diagnostics exported.");
+                diagnostics.export(out, getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+                notice("Diagnostics exported.");
             } catch (Exception e) { error(e); }
             return;
         }
@@ -782,6 +793,7 @@ public final class MainActivity extends Activity {
     }
     private void microphone() {
         if (recording.get()) { recording.set(false); return; }
+        if (voiceBusy) return;
         if (connection.token.isEmpty()) { status.setText("Pair first, then configure Whisper on the PC."); return; }
         if (selected.isEmpty()) { status.setText("Open a chat before dictating."); return; }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -789,6 +801,7 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1); return;
         }
         final String recordingChat = selected;
+        voiceBusy = true; send.setEnabled(false);
         recording.set(true); mic.setText("Finish"); wave.setVisibility(View.VISIBLE);
         audioThread = new Thread(() -> {
             ByteArrayOutputStream pcm = new ByteArrayOutputStream();
@@ -824,12 +837,21 @@ public final class MainActivity extends Activity {
                             status.setText("Review the transcription before sending.");
                         } });
                     } catch (Exception e) { ui.post(() -> error(e)); }
-                    finally { java.util.Arrays.fill(audio, (byte)0); }
+                    finally {
+                        java.util.Arrays.fill(audio, (byte)0);
+                        ui.post(this::finishVoice);
+                    }
                 });
             } catch (Exception e) {
-                recording.set(false); ui.post(() -> { mic.setText("Mic"); wave.setVisibility(View.GONE); error(e); });
+                recording.set(false); ui.post(() -> { finishVoice(); error(e); });
             }
         }, "Maya microphone"); audioThread.start();
+    }
+    private void finishVoice() {
+        voiceBusy = false;
+        if (destroyed) return;
+        mic.setText("Mic"); wave.setVisibility(View.GONE);
+        send.setEnabled(!intervening.get());
     }
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);

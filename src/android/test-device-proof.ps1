@@ -169,6 +169,11 @@ try {
     }
     if (!$boot) { throw 'Isolated emulator did not boot within six minutes.' }
     Mark 'Emulator booted'
+    # This is the newly created isolated AVD, never the physical device.
+    & $adb -P $port -s "emulator-$console" shell input keyevent KEYCODE_WAKEUP
+    & $adb -P $port -s "emulator-$console" shell wm dismiss-keyguard
+    & $adb -P $port -s "emulator-$console" shell settings put global stay_on_while_plugged_in 7
+    Start-Sleep -Seconds 3
     $macro = Join-Path $sdk 'emulator\resources\macros\Walk_to_image_room'
     if (![IO.File]::Exists($macro)) { throw 'The emulator image-room macro is unavailable.' }
     $poster = & $adb -P $port -s "emulator-$console" emu virtualscene-image wall $qrPng 2>&1
@@ -203,7 +208,7 @@ try {
     # Collect bounded camera diagnostics and screenshots from this isolated package only.
     & $adb -P $port -s "emulator-$console" logcat -d -s 'MayaQrCamera:I' '*:S' |
         Set-Content -LiteralPath (Join-Path $out 'camera-diagnostics.log')
-    foreach ($name in @('pairing-dialog.png','scanner-private.png','paired-chat.png','full-message.png')) {
+    foreach ($name in @('pairing-dialog.png','scanner-private.png','paired-chat.png','voice-draft.png','voice-sent.png','full-message.png')) {
         $start = [Diagnostics.ProcessStartInfo]::new($adb, "-P $port -s emulator-$console exec-out run-as org.danielmarius.maya.deviceproof cat files/$name")
         $start.UseShellExecute = $false; $start.CreateNoWindow = $true; $start.RedirectStandardOutput = $true
         $child = [Diagnostics.Process]::Start($start)

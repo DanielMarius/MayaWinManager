@@ -143,18 +143,28 @@ int wmain(int argc, wchar_t **argv)
     const std::string text = std::string(24000, 'a') + "\xf0\x9f\x8c\x8d" + std::string(25000, 'b');
     const std::string reasoning(27000, 'r');
     bool sent = false; Json request;
+    const auto history = [&]() {
+        Json result = {{"messages", Json::array({{{"role", "user"}, {"text", "Hello"}, {"index", 0}},
+            maya_mobile::MobileTextPreview(text, reasoning, false)})}, {"proof", sent ? "sent" : "waiting"}, {"running", false}};
+        result["messages"][1]["role"] = "assistant"; result["messages"][1]["index"] = 1;
+        if (sent) {
+            result["messages"].push_back({{"role", "user"}, {"text", "Fixture transcription"}, {"index", 2}});
+            result["messages"].push_back({{"role", "assistant"}, {"text", "Voice draft delivered."}, {"index", 3}});
+        }
+        return result;
+    };
     while (ConnectBridge(pipe, pid) && ReadJson(pipe, request))
     {
         Json response = {{"error", "Unsupported fixture operation."}};
         const auto op = request.value("op", std::string());
         if (op == "list") response = {{"chats", Json::array({{{"id", "fixture"}, {"title", "Fixture"}}})}};
-        else if (op == "history") {
-            response = {{"messages", Json::array({{{"role", "user"}, {"text", "Hello"}, {"index", 0}},
-                maya_mobile::MobileTextPreview(text, reasoning, false)})}, {"proof", sent ? "sent" : "waiting"}, {"running", false}};
-            response["messages"][1]["role"] = "assistant"; response["messages"][1]["index"] = 1;
-        } else if (op == "text_page") response = maya_mobile::MobileTextPage(text, reasoning, request);
-        else if (op == "send" && request.value("text", std::string()) == "Device proof message")
-        { sent = true; response = {{"ok", true}}; }
+        else if (op == "sync") {
+            response = {{"chats", Json::array({{{"id", "fixture"}, {"title", "Fixture"}}})}};
+            if (!request.value("id", std::string()).empty()) response["history"] = history();
+        } else if (op == "history") response = history();
+        else if (op == "text_page") response = maya_mobile::MobileTextPage(text, reasoning, request);
+        else if (op == "send" && request.value("text", std::string()) == "Fixture transcription")
+        { sent = true; response = {{"ok", true}, {"history", history()}}; }
         else if (op == "transcribe") {
             std::vector<int16_t> samples; std::atomic_bool cancel{false};
             if (maya_mobile::AudioSamples(request.value("audio", std::string()), samples)) {

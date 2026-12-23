@@ -13,8 +13,8 @@ android {
         minSdk 26
         targetSdk 35
         testInstrumentationRunner 'org.danielmarius.maya.MobileAcceptance'
-        versionCode 16
-        versionName '0.0.10-rev31'
+        versionCode 17
+        versionName '0.0.10-rev32'
     }
     signingConfigs {
         release {

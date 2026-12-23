@@ -8,6 +8,8 @@ import android.os.Bundle;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ScrollView;
+import android.widget.LinearLayout;
 import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -162,6 +164,7 @@ public final class DeviceProof extends Instrumentation {
             phase = "transcription";
             JSONObject transcript = restored.request(op("transcribe").put("audio", audioFixture));
             check("Fixture transcription".equals(transcript.optString("text")), "Audio bridge failed.");
+            phase = "microphone";
             waitFor(() -> !((String)field(activity, "selected")).isEmpty(), "Chat did not load in the Android UI.");
             // Exercise AudioRecord with the emulator's silent virtual input. Host input stays disabled.
             getUiAutomation().grantRuntimePermission(getTargetContext().getPackageName(), Manifest.permission.RECORD_AUDIO);
@@ -177,15 +180,25 @@ public final class DeviceProof extends Instrumentation {
             });
             waitFor(() -> ((EditText)field(activity, "input")).getText().toString().contains("Fixture transcription"),
                 "Android microphone did not deliver audio to the transcription bridge.");
+            screenshot("voice-draft.png");
             runOnMainSync(() -> {
                 try {
-                    ((EditText)field(activity, "input")).setText("Device proof message");
+                    check(((EditText)field(activity, "input")).getText().toString().equals("Fixture transcription"),
+                        "Transcribed draft changed before sending.");
+                    check(((Button)field(activity, "send")).isEnabled(), "Send remained disabled after transcription.");
                     ((Button)field(activity, "send")).performClick();
                 } catch (Exception e) { throw new RuntimeException(e); }
             });
             waitFor(() -> ((EditText)field(activity, "input")).length() == 0, "Android send did not finish.");
             phase = "sent history";
             check(restored.request(op("history").put("id", "fixture")).getString("proof").equals("sent"), "Send did not reach the bridge.");
+            waitFor(() -> {
+                ScrollView scroll = (ScrollView)field(activity, "scroll");
+                LinearLayout messages = (LinearLayout)field(activity, "messages");
+                return messages.getChildCount() >= 4 && messages.getHeight() > scroll.getHeight() &&
+                    !scroll.canScrollVertically(1);
+            }, "The conversation did not follow the latest sent message.");
+            screenshot("voice-sent.png");
             phase = "full message UI";
             runOnMainSync(() -> {
                 try {
@@ -203,7 +216,18 @@ public final class DeviceProof extends Instrumentation {
                 return false;
             }, "Full message navigation did not work.");
             runOnMainSync(activity::finish);
-            result.putString("proof", "PASS: Android camera QR pairing UI, Keystore, pinned TLS, chat UI, text pages, AudioRecord, synthetic audio bridge");
+            // Android may display a crash dialog. Run this after all UI checks.
+            phase = "crash diagnostics";
+            getTargetContext().startService(new Intent(getTargetContext(), CrashProofService.class));
+            waitFor(() -> {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                new Diagnostics(getTargetContext()).export(out, "device-proof");
+                String report = new String(out.toByteArray(), StandardCharsets.UTF_8);
+                check(!report.contains("private-crash-marker"), "Crash message leaked into diagnostics.");
+                return report.contains("\"operation\":\"process\"") && report.contains("\"outcome\":\"uncaught\"") &&
+                    report.contains("IllegalStateException");
+            }, "Uncaught process crash was not recorded.");
+            result.putString("proof", "PASS: Android camera QR pairing UI, Keystore, pinned TLS, chat UI, text pages, AudioRecord, synthetic audio bridge, redacted crash diagnostics");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable e) {
             result.putString("proof", "FAIL at " + phase + ": " + e.getClass().getSimpleName() + ": " + e.getMessage());

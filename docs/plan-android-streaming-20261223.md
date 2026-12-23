@@ -1,5 +1,20 @@
 # Android streaming and diagnostics - 2026-12-23
 
+## Rev 32 follow-up
+
+- Record numeric HTTP status, frame counts, and time to first content in the redacted Android diagnostic export.
+- Keep Send disabled while voice is recording or transcribing. Preserve the draft for review and clear it after a successful send.
+- Build and install the APK with pairing preserved, run authenticated device acceptance, and verify voice and visual follow behavior where the A51 can be safely operated.
+- Record redacted uncaught exceptions and Android 11+ process exit reasons. Exercise a deliberate crash in the isolated test package.
+
+## Rev 32 verification
+
+- The signed Manager, Worker and mobile bridge were deployed through the Manager. The existing Maya engine process remained on port 8082.
+- The paired physical A51 received 22 content frames out of 23 total frames. The send acknowledgement took 268 ms and first content arrived in 1,963 ms. A rejected request produced a redacted diagnostic report. These are individual samples, and latency varies.
+- Physical testing exposed a new-chat failure when the Manager reused an empty conversation. The mobile bridge now accepts that successful reuse. The authenticated A51 test passed after the fix.
+- Isolated Android instrumentation passed camera QR pairing, Keystore and pinned TLS, chat positioning, text pages, AudioRecord, synthetic voice transcription and sending, and redacted crash reporting. The screenshot confirms the sent user message and Maya response are visible at the bottom with an empty composer.
+- Physical spoken input and an optical scan of the actual Windows-branded QR remain unverified. The isolated camera test used a fixture QR. Export diagnostics from Android connection details to share a redacted report.
+
 ## Goal
 
 Repair live Android chat and pairing presentation, preserve useful diagnostics locally, and verify on the physical A51. Keep the paired LAN transport encrypted and authenticated.

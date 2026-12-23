@@ -1,5 +1,13 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 32 - Android diagnostics and voice
+
+- Record HTTP status, frame counts, and time to first content in redacted Android diagnostics.
+- Keep Send disabled while voice is recording or transcribing so the draft can be reviewed and cleared after sending.
+- Verify rejected credentials and diagnostic redaction in Android acceptance tests.
+- Record redacted uncaught exceptions and, on Android 11 or later, relevant prior process exits. Test crash reporting in a separate app process.
+- Accept a reused empty conversation when creating a chat from Android.
+
 ## 0.0.10 Rev 31 - Workspace and web tools
 
 - Install the Android Rev 31 debug build with the existing pairing retained. Verify authenticated streaming and diagnostic export on the A51.

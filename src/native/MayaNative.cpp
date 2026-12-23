@@ -6230,7 +6230,7 @@ void RefreshChatList()
         addRow(title, index, -1, chatSnippet(index));
     }
 }
-void NewChat(bool background = false)
+bool NewChat(bool background = false)
 {
     const bool hasCurrentChat = g_chat >= 0 && g_chat < (int)g_chats.size();
     const Json defaultHarnessSettings = NormalizeHarnessChatSettings(g_harnessPrefs);
@@ -6244,7 +6244,7 @@ void NewChat(bool background = false)
     {
         ShowPage(CHAT);
         SetFocus(g_input);
-        return;
+        return true;
     }
     Chat c;
     c.id = NewId();
@@ -6260,12 +6260,12 @@ void NewChat(bool background = false)
     HANDLE f = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
                            nullptr);
     if (f == INVALID_HANDLE_VALUE)
-        return;
+        return false;
     CloseHandle(f);
     SaveChatMetadata(c);
     g_chats.insert(g_chats.begin(), std::move(c));
     g_chat = 0;
-    if (background) return;
+    if (background) return true;
     SaveCurrentChatSelection();
     SetWindowTextW(g_chatSearch, L"");
     RefreshChatList();
@@ -6273,6 +6273,7 @@ void NewChat(bool background = false)
     RenderChat();
     ScheduleContextMeter();
     SetFocus(g_input);
+    return true;
 }
 struct PromptState
 {
@@ -16438,9 +16439,8 @@ Json HandleMobileRequest(const Json &input)
     {
         if (g_busy != J_NONE || GetWindowTextLengthW(g_input) || !g_attachments.empty() || g_editMessage >= 0)
             return {{"error", "Finish the current action and preserve the local draft first."}};
-        const auto previous = g_chat >= 0 ? g_chats[g_chat].id : std::wstring();
-        NewChat();
-        if (g_chat < 0 || g_chats[g_chat].id == previous) return {{"error", "Could not create a new chat."}};
+        // Reusing an empty desktop chat is also a successful Mobile result.
+        if (!NewChat() || g_chat < 0) return {{"error", "Could not create a new chat."}};
         return {{"id", U(g_chats[g_chat].id)}};
     }
     const auto id = W(input.value("id", std::string()));

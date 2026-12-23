@@ -70,7 +70,8 @@ final class Connection {
                 diagnostics.event(op, "server_error", android.os.SystemClock.elapsedRealtime() - start, null);
             return reply;
         } catch (Exception e) {
-            if (diagnostics != null) diagnostics.event(op, "failed", android.os.SystemClock.elapsedRealtime() - start, e);
+            if (diagnostics != null) diagnostics.event(op, "failed", android.os.SystemClock.elapsedRealtime() - start,
+                e instanceof PinnedHttps.HttpFailure ? ((PinnedHttps.HttpFailure)e).status : -1, -1, e);
             throw e;
         }
     }

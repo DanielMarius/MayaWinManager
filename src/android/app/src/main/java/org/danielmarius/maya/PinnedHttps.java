@@ -21,6 +21,14 @@ import javax.net.ssl.X509TrustManager;
 final class PinnedHttps {
     private PinnedHttps() {}
 
+    static final class HttpFailure extends java.io.IOException {
+        final int status;
+        HttpFailure(int status) {
+            super("Bridge returned HTTP " + status + ". Check pairing and the Manager.");
+            this.status = status;
+        }
+    }
+
     private static HttpsURLConnection open(String host, int port, String pin, String token, String payload, int readTimeout) throws Exception {
         if (pin == null || !pin.matches("[0-9A-F]{64}")) throw new Exception("Pairing details are missing.");
         new Endpoint(host, port, pin); // Reject public addresses even for previously saved pairings.
@@ -62,7 +70,7 @@ final class PinnedHttps {
         try {
             try (OutputStream out = connection.getOutputStream()) { out.write(bytes); }
             int status = connection.getResponseCode();
-            if (status != 200) throw new Exception("Bridge returned HTTP " + status + ". Check pairing and the Manager.");
+            if (status != 200) throw new HttpFailure(status);
             return connection;
         } catch (Exception e) { connection.disconnect(); throw e; }
     }
@@ -87,16 +95,18 @@ final class PinnedHttps {
     static final class TurnStream {
         private volatile boolean closed;
         private volatile HttpsURLConnection connection;
+        volatile int httpStatus = -1;
         void close() {
             closed = true;
             HttpsURLConnection current = connection;
             if (current != null) current.disconnect();
         }
-        void read(String host, int port, String pin, String token, String payload, FrameReceiver receiver) throws Exception {
+        boolean read(String host, int port, String pin, String token, String payload, FrameReceiver receiver) throws Exception {
             HttpsURLConnection current = open(host, port, pin, token, payload, 15000);
+            httpStatus = 200;
             connection = current;
             try {
-                if (closed) return;
+                if (closed) return false;
                 try (BufferedReader in = new BufferedReader(new InputStreamReader(current.getInputStream(), StandardCharsets.UTF_8))) {
                     StringBuilder line = new StringBuilder();
                     int c; boolean done = false;
@@ -112,6 +122,7 @@ final class PinnedHttps {
                         }
                     }
                     if (!closed && !done) throw new java.io.EOFException("Stream ended before completion.");
+                    return done;
                 }
             } finally { connection = null; current.disconnect(); }
         }

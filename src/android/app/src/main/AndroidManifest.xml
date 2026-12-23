@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
-    <application android:label="Maya Mobile" android:icon="@drawable/maya_icon" android:allowBackup="false"
+    <application android:name=".MayaApplication" android:label="Maya Mobile" android:icon="@drawable/maya_icon" android:allowBackup="false"
         android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name=".PairQrActivity" android:exported="false"/>
         <activity android:name=".MainActivity" android:exported="true"
