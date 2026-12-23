@@ -8,6 +8,7 @@
 - Read text from local PNG, JPEG and BMP images through Windows OCR.
 - Transcribe approved local PCM WAV files using the configured Whisper installation.
 - Add opt-in semantic indexing and search using Hugging Face embeddings. Store each index encrypted with Windows DPAPI.
+- Verify the live agent's SQLite, parallel web fetch, image OCR, local speech transcription and opt-in semantic search tools against synthetic fixtures. Verify the framed scanner on the A51.
 - Resolve spreadsheet shared strings and report cell addresses and numeric values. Parse UTF-8 CSV fields, including quoted values.
 
 ## 0.0.10 Rev 30 - Android live chat and agent tools
