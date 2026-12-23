@@ -68,7 +68,14 @@ internal static class MayaMobileBridgeTests
                         Port = Convert.ToInt32(message["port"]);
                     }
                     // Exercise multiple TLS records through the same bridge as Android.
-                    if (message.ContainsKey("large"))
+                    if ((string)message["op"] == "stream_delta")
+                    {
+                        int offset = Convert.ToInt32(message["text_offset"]);
+                        WriteFrame(pipe, Json.Serialize(new { text = offset == 0 ? "first " : "last",
+                            reasoning = "", text_offset = offset == 0 ? 6 : 10, reasoning_offset = 0,
+                            stage = "Writing", done = offset != 0 }));
+                    }
+                    else if (message.ContainsKey("large"))
                         WriteFrame(pipe, Json.Serialize(new { ok = true, text = new string('x', 48000) }));
                     else WriteFrame(pipe, "{\"ok\":true}");
                     Check(pipe.ReadByte() == 0xA5, "Missing reply acknowledgement.");
@@ -165,6 +172,12 @@ internal static class MayaMobileBridgeTests
             Check(token.Length == 64, "Invalid bearer token.");
             Call(Json.Serialize(new { op = "pair", code = Code }), null, Fingerprint, 403);
             Check(Call("{\"op\":\"list\"}", token, Fingerprint, 200).Contains("ok"), "List did not reach Manager.");
+            Call("{\"op\":\"stream\"}", null, Fingerprint, 401);
+            string stream = Call(Json.Serialize(new { op = "stream", id = "fixture", run = 1, index = 1,
+                text_offset = 0, reasoning_offset = 0 }), token, Fingerprint, 200);
+            string[] frames = stream.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            Check(frames.Length == 2 && frames[0].Contains("first ") && frames[1].Contains("last") &&
+                frames[1].Contains("\"done\":true"), "Live stream frames were incomplete.");
             Call("{\"op\":\"history\",\"id\":\"fixture\"}", token, Fingerprint, 200);
             Check(Call("{\"op\":\"text_page\",\"id\":\"fixture\"}", token, Fingerprint, 200).Contains("ok"), "Text page did not reach Manager.");
             Call("{\"op\":\"text_page\"}", null, Fingerprint, 401);

@@ -80,4 +80,29 @@ inline Json MobileTextPage(const std::string &text, const std::string &reasoning
     return {{"text", text.substr(to, te - to)}, {"reasoning", reasoning.substr(ro, re - ro)},
             {"text_offset", te}, {"reasoning_offset", re}, {"revision", revision}};
 }
+
+// Offsets are UTF-8 byte positions. Each frame ends on a code point boundary.
+inline Json MobileStreamDelta(const std::string &text, const std::string &reasoning,
+                              const Json &input, bool finished)
+{
+    size_t to, ro;
+    if (!MobileTextNumber(input, "text_offset", to) ||
+        !MobileTextNumber(input, "reasoning_offset", ro) ||
+        to > text.size() || ro > reasoning.size() ||
+        TextBoundary(text, to) != to || TextBoundary(reasoning, ro) != ro)
+        return {{"error", "Stream position changed. Reopen this chat."}};
+    const auto te = TextBoundary(text, to + std::min(TextPageBytes, text.size() - to));
+    const auto re = TextBoundary(reasoning, ro + std::min(TextPageBytes, reasoning.size() - ro));
+    return {{"text", text.substr(to, te - to)}, {"reasoning", reasoning.substr(ro, re - ro)},
+            {"text_offset", te}, {"reasoning_offset", re},
+            {"done", finished && te == text.size() && re == reasoning.size()}};
+}
+
+inline Json MobileLatestText(const std::string &text, const std::string &reasoning)
+{
+    constexpr size_t limit = 65536;
+    return {{"text", text.substr(0, TextBoundary(text, limit))},
+            {"reasoning", reasoning.substr(0, TextBoundary(reasoning, limit))},
+            {"text_size", text.size()}, {"reasoning_size", reasoning.size()}};
+}
 }

@@ -5,12 +5,15 @@ namespace maya_pair_qr
 {
 inline HWND window{};
 inline HWND detailBox{}, copyButton{};
+inline HICON logo{};
+constexpr int LogoModules = 7, LogoBackingModules = 9;
 inline std::unique_ptr<qrcodegen::QrCode> code;
 inline std::wstring address, details;
 inline LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
     if (m == WM_CREATE)
     {
+        logo = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
         detailBox = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", details.c_str(),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL,
             0, 0, 0, 0, h, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -56,6 +59,14 @@ inline LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             HBRUSH black=(HBRUSH)GetStockObject(BLACK_BRUSH);
             for(int j=0;j<n;++j) for(int i=0;i<n;++i) if(code->getModule(i,j))
             { RECT p{x+i*scale,y+j*scale,x+(i+1)*scale,y+(j+1)*scale}; FillRect(dc,&p,black); }
+            if (logo && scale >= 2)
+            {
+                const int centerX = x + n * scale / 2, centerY = y + n * scale / 2;
+                const int pad = LogoBackingModules * scale / 2, icon = LogoModules * scale;
+                RECT backing{centerX-pad, centerY-pad, centerX+pad, centerY+pad};
+                FillRect(dc, &backing, (HBRUSH)GetStockObject(WHITE_BRUSH));
+                DrawIconEx(dc, centerX-icon/2, centerY-icon/2, logo, icon, icon, 0, nullptr, DI_NORMAL);
+            }
             SetBkMode(dc,TRANSPARENT); SetTextColor(dc,RGB(28,38,58));
             const auto label=L"Scan in Maya Mobile · "+address;
             RECT text{8,r.bottom-185,r.right-8,r.bottom-154};
@@ -64,7 +75,7 @@ inline LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         EndPaint(h,&ps); return 0;
     }
     if(m==WM_CLOSE) { DestroyWindow(h); return 0; }
-    if(m==WM_NCDESTROY) { window=nullptr; detailBox=nullptr; copyButton=nullptr; code.reset(); address.clear(); details.clear(); }
+    if(m==WM_NCDESTROY) { window=nullptr; detailBox=nullptr; copyButton=nullptr; if(logo) DestroyIcon(logo); logo=nullptr; code.reset(); address.clear(); details.clear(); }
     return DefWindowProcW(h,m,w,l);
 }
 inline bool Show(HWND owner, HINSTANCE inst, const std::wstring &host, int port,
@@ -72,7 +83,7 @@ inline bool Show(HWND owner, HINSTANCE inst, const std::wstring &host, int port,
 {
     const auto ascii = Payload(host, port, pin, secret);
     if (ascii.empty()) return false;
-    try { code=std::make_unique<qrcodegen::QrCode>(qrcodegen::QrCode::encodeText(ascii.c_str(),qrcodegen::QrCode::Ecc::MEDIUM)); }
+    try { code=std::make_unique<qrcodegen::QrCode>(qrcodegen::QrCode::encodeText(ascii.c_str(),qrcodegen::QrCode::Ecc::HIGH)); }
     catch (...) { return false; }
     address=host;
     details=L"PC LAN IPv4: " + host + L"    Port: " + std::to_wstring(port) +

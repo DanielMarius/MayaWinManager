@@ -156,6 +156,15 @@ if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\agent_expanded_tests.exe" "$runRoot\expanded-fixture"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PSScriptRoot\document_fixtures.ps1" -Directory "$runRoot\document-fixture"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Fo"$objectRoot\\" src\native\agent_document_tests.cpp /Fe"$objectRoot\agent_document_tests.exe" /link ole32.lib
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\agent_document_tests.exe" "$runRoot\document-fixture"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_outlook_tests.cpp /Fe"$objectRoot\maya_agent_outlook_tests.exe" /link $libraries
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
@@ -268,4 +277,4 @@ exit /b %errorlevel%
         }
     }
 }
-Write-Output "Win-Manager native regression fixtures passed (19). Output: $runRoot"
+Write-Output "Win-Manager native regression fixtures passed (20). Output: $runRoot"

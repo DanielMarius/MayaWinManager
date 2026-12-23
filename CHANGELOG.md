@@ -1,5 +1,24 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 30 - Android live chat and agent tools
+
+- Open the live stream from the send acknowledgement, follow the newest message, and preserve unsent drafts on failure.
+- Keep Android diagnostics locally and export a redacted report. Improve the QR scanner frame and retain the Maya-branded Windows QR.
+- Expand workspace document reading to PDF with Windows OCR fallback and Office XML text; add recurring reminders and configured messaging tools.
+- Add an optional isolated signed-in browser profile for authenticated browsing. Provider credentials and browser sign-in are configured separately.
+## 0.0.10 Rev 29 - Android chat and agent tools
+
+- Format assistant messages on Android, preserve the reading position, and add a jump-to-latest control.
+- Add workspace document tools, recurring local reminders, and configurable Slack, Discord and Telegram sending.
+- Add an opt-in, separate signed-in browser profile. Configure it under Web research settings and close the sign-in browser before agent use.
+- Retain Rev 28 encrypted streaming, pairing QR branding, and redacted Android diagnostic export.
+
+## 0.0.10 Rev 28 - Android live chat and diagnostics
+
+- Stream incremental chat text and reasoning over the authenticated, pinned TLS LAN bridge.
+- Keep the latest messages in view, distinguish chat participants, and export redacted Android diagnostics.
+- Add a Maya icon to the Windows pairing QR and a framed Android scanner.
+
 ## 0.0.10 Rev 27 - Android pairing
 
 - Keep the mobile bridge pipe open until its reply is read, and handle startup notifications from older Managers.

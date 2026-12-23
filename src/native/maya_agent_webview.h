@@ -1,6 +1,6 @@
 #pragma once
 
-// A private, signed-out WebView2 browser used only by the native Maya Agent.
+// A private WebView2 browser used only by the native Maya Agent.
 // All WebView2 objects live on one STA thread. The Manager UI stays native.
 #include "maya_agent_web.h"
 #include "../../Broker/src/broker_paths.h"
@@ -154,22 +154,45 @@ public:
     Session &operator=(const Session &) = delete;
 
     maya_agent_mcp::ToolResult Execute(const std::string &name, const Json &args, const fs::path &root,
-                                     const std::atomic_bool &cancelled, bool vision)
+                                     const std::atomic_bool &cancelled, bool vision, bool signedIn = false)
     {
         std::string failure;
         if (!ArgumentsValid(name, args, &failure)) throw std::runtime_error(failure);
         if (!thread_.joinable()) thread_ = std::thread([this] { Run(); });
         auto task = std::make_shared<std::packaged_task<maya_agent_mcp::ToolResult()>>(
-            [this, name, args, root, &cancelled, vision] {
+            [this, name, args, root, &cancelled, vision, signedIn] {
                 cancelled_ = &cancelled;
                 Check();
-                EnsureStarted(root);
+                EnsureStarted(root, signedIn, false);
                 return ExecuteOnThread(name, args, vision);
             });
         auto result = task->get_future();
         { std::lock_guard<std::mutex> lock(mutex_); queue_.push_back([task] { (*task)(); }); }
         SetEvent(wake_);
         return result.get();
+    }
+
+    // The sign-in window has its own STA and holds the same profile lock as the
+    // agent. The user closes it before the agent can use that profile.
+    void OpenSignIn(const fs::path &root, const std::wstring &url)
+    {
+        if (!thread_.joinable()) thread_ = std::thread([this] { Run(); });
+        auto task = std::make_shared<std::packaged_task<void()>>([this, root, url] {
+            cancelled_ = nullptr;
+            if (!PublicUrl(url)) throw std::runtime_error("Enter a public HTTPS sign-in address.");
+            try
+            {
+                EnsureStarted(root, true, true);
+                if (FAILED(web_->Navigate(url.c_str()))) throw std::runtime_error("Could not open the sign-in page.");
+            }
+            catch (...) { CloseBrowser(); throw; }
+            ShowWindow(window_, SW_SHOW);
+            SetForegroundWindow(window_);
+        });
+        auto result = task->get_future();
+        { std::lock_guard<std::mutex> lock(mutex_); queue_.push_back([task] { (*task)(); }); }
+        SetEvent(wake_);
+        result.get();
     }
 
 private:
@@ -179,7 +202,8 @@ private:
     std::deque<std::function<void()>> queue_;
     bool stopping_ = false, comReady_ = false, ready_ = false, attempted_ = false, navWaiting_ = false, navDone_ = false, navOk_ = false, navStarted_ = false;
     UINT64 navId_ = 0;
-    HWND window_ = nullptr;
+    HWND window_ = nullptr, address_ = nullptr, go_ = nullptr;
+    bool interactive_ = false, closeRequested_ = false;
     ComPtr<ICoreWebView2Environment> environment_;
     ComPtr<ICoreWebView2Controller> controller_;
     ComPtr<ICoreWebView2> web_;
@@ -217,6 +241,7 @@ private:
         {
             MsgWaitForMultipleObjectsEx(1, &wake_, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             Dispatch();
+            if (closeRequested_) CloseBrowser();
             std::function<void()> task;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
@@ -226,11 +251,51 @@ private:
             }
             if (task) task();
         }
+        CloseBrowser();
+        if (comReady_) CoUninitialize();
+    }
+    void CloseBrowser()
+    {
         if (controller_) controller_->Close();
         web_.Reset(); controller_.Reset(); environment_.Reset();
-        if (window_) DestroyWindow(window_);
+        const auto window = window_;
+        window_ = address_ = go_ = nullptr;
+        if (window) DestroyWindow(window);
         if (profileLock_ != INVALID_HANDLE_VALUE) CloseHandle(profileLock_);
-        if (comReady_) CoUninitialize();
+        profileLock_ = INVALID_HANDLE_VALUE;
+        ready_ = attempted_ = interactive_ = signedIn_ = closeRequested_ = false;
+        host_.clear(); hasSnapshot_ = false;
+    }
+    void LayoutSignIn()
+    {
+        if (!interactive_ || !window_) return;
+        RECT r{}; GetClientRect(window_, &r);
+        const int width = (std::max)(0L, r.right - r.left);
+        if (address_) MoveWindow(address_, 8, 8, (std::max)(0, width - 84), 26, TRUE);
+        if (go_) MoveWindow(go_, (std::max)(8, width - 68), 8, 60, 26, TRUE);
+        if (controller_) { RECT b{0, 42, r.right, r.bottom}; controller_->put_Bounds(b); }
+    }
+    static LRESULT CALLBACK SignInWindowProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
+    {
+        auto *self = reinterpret_cast<Session *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (msg == WM_NCCREATE)
+        {
+            self = static_cast<Session *>(reinterpret_cast<CREATESTRUCTW *>(l)->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+        }
+        if (self && msg == WM_SIZE) self->LayoutSignIn();
+        if (self && msg == WM_CLOSE)
+        {
+            self->closeRequested_ = true; ShowWindow(hwnd, SW_HIDE); PostMessageW(hwnd, WM_NULL, 0, 0); return 0;
+        }
+        if (self && msg == WM_COMMAND && LOWORD(w) == 1 && self->web_ && self->address_)
+        {
+            wchar_t address[2049]{}; GetWindowTextW(self->address_, address, 2049);
+            if (self->PublicUrl(address)) self->web_->Navigate(address);
+            else MessageBoxW(hwnd, L"Enter a public HTTPS address.", L"Maya browser", MB_OK | MB_ICONWARNING);
+            return 0;
+        }
+        return DefWindowProcW(hwnd, msg, w, l);
     }
     bool PublicUrl(const std::wstring &url)
     {
@@ -251,9 +316,15 @@ private:
         ComPtr<ICoreWebView2Environment> environment;
         ComPtr<ICoreWebView2Controller> controller;
     };
-    void EnsureStarted(const fs::path &root)
+    bool signedIn_ = false;
+    void EnsureStarted(const fs::path &root, bool signedIn, bool interactive)
     {
-        if (ready_) return;
+        if (ready_)
+        {
+            if (signedIn_ != signedIn || interactive_ != interactive)
+                throw std::runtime_error("Close the active browser before changing its profile.");
+            return;
+        }
         if (attempted_) throw std::runtime_error("The private browser failed to initialize.");
         attempted_ = true;
         if (!comReady_ || !root.is_absolute()) throw std::runtime_error("The private browser could not initialize.");
@@ -261,14 +332,33 @@ private:
         profileLock_ = CreateFileW((dir / L"session.lock").c_str(), GENERIC_READ | GENERIC_WRITE, 0,
                                     nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (profileLock_ == INVALID_HANDLE_VALUE) throw std::runtime_error("The private browser is already in use.");
-        window_ = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"Maya Agent Browser", WS_POPUP | WS_VISIBLE,
-                                  -30000, -30000, 1024, 768, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        signedIn_ = signedIn; interactive_ = interactive;
+        if (interactive)
+        {
+            WNDCLASSW cls{}; cls.lpfnWndProc = SignInWindowProc; cls.hInstance = GetModuleHandleW(nullptr);
+            cls.hCursor = LoadCursorW(nullptr, IDC_ARROW); cls.lpszClassName = L"MayaAgentSignInWindow";
+            if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+                throw std::runtime_error("Could not register the sign-in window.");
+            window_ = CreateWindowExW(0, cls.lpszClassName, L"Maya Agent sign-in", WS_OVERLAPPEDWINDOW,
+                                      CW_USEDEFAULT, CW_USEDEFAULT, 1050, 800, nullptr, nullptr, cls.hInstance, this);
+            if (window_)
+            {
+                address_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                            0, 0, 0, 0, window_, nullptr, cls.hInstance, nullptr);
+                go_ = CreateWindowExW(0, L"BUTTON", L"Go", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                       0, 0, 0, 0, window_, reinterpret_cast<HMENU>(1), cls.hInstance, nullptr);
+                if (!address_ || !go_) throw std::runtime_error("Could not create the sign-in address bar.");
+                LayoutSignIn();
+            }
+        }
+        else window_ = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"Maya Agent Browser", WS_POPUP | WS_VISIBLE,
+                                      -30000, -30000, 1024, 768, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (!window_) throw std::runtime_error("Could not create the private browser window.");
         const auto init = std::make_shared<Initialization>();
         const HWND window = window_;
         const HRESULT started = CreateCoreWebView2EnvironmentWithOptions(nullptr, dir.c_str(), nullptr,
             Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-                [init, window](HRESULT hr, ICoreWebView2Environment *env) -> HRESULT {
+                [init, window, signedIn](HRESULT hr, ICoreWebView2Environment *env) -> HRESULT {
                     if (init->abandoned) return S_OK;
                     if (FAILED(hr) || !env) { init->status = FAILED(hr) ? hr : E_FAIL; init->done = true; return S_OK; }
                     init->environment = env;
@@ -276,7 +366,7 @@ private:
                     ComPtr<ICoreWebView2ControllerOptions> options;
                     hr = env->QueryInterface(IID_PPV_ARGS(&env10));
                     if (SUCCEEDED(hr)) hr = env10->CreateCoreWebView2ControllerOptions(&options);
-                    if (SUCCEEDED(hr)) hr = options->put_IsInPrivateModeEnabled(TRUE);
+                    if (SUCCEEDED(hr)) hr = options->put_IsInPrivateModeEnabled(signedIn ? FALSE : TRUE);
                     if (SUCCEEDED(hr)) hr = env10->CreateCoreWebView2ControllerWithOptions(window, options.Get(),
                         Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                             [init](HRESULT result, ICoreWebView2Controller *controller) -> HRESULT {
@@ -295,7 +385,7 @@ private:
         if (FAILED(controller_->get_CoreWebView2(&web_)) || !web_)
             throw std::runtime_error("The private WebView2 controller is unavailable.");
         RECT bounds{0, 0, 1024, 768};
-        controller_->put_Bounds(bounds);
+        if (interactive) LayoutSignIn(); else controller_->put_Bounds(bounds);
         controller_->put_IsVisible(TRUE);
         ComPtr<ICoreWebView2Settings> settings;
         if (SUCCEEDED(web_->get_Settings(&settings)) && settings)
@@ -313,6 +403,7 @@ private:
                 const std::wstring url = raw ? raw : L""; CoTaskMemFree(raw);
                 if (url != L"about:blank" && !PublicUrl(url)) { args->put_Cancel(TRUE); return S_OK; }
                 host_ = Host(url); hasSnapshot_ = false;
+                if (interactive_ && address_) SetWindowTextW(address_, url.c_str());
                 if (navWaiting_) { navStarted_ = true; args->get_NavigationId(&navId_); }
                 return S_OK;
             }).Get(), &token);
@@ -359,6 +450,7 @@ private:
                     const std::wstring method = rawMethod ? rawMethod : L""; CoTaskMemFree(rawMethod);
                     const bool localData = url.rfind(L"data:", 0) == 0 || url.rfind(L"blob:", 0) == 0 || url == L"about:blank";
                     const bool sameOrigin = !host_.empty() && Host(url) == host_;
+                    if (interactive_ && PublicUrl(url)) return S_OK;
                     if (localData && (context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE ||
                                       context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA ||
                                       context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT)) return S_OK;
@@ -478,4 +570,10 @@ private:
         return out;
     }
 };
+
+inline void OpenSignIn(const fs::path &root, const std::wstring &url)
+{
+    static Session signIn;
+    signIn.OpenSignIn(root, url);
+}
 } // namespace maya_agent_browser

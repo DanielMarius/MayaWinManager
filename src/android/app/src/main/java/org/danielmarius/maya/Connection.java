@@ -15,9 +15,13 @@ import javax.crypto.spec.GCMParameterSpec;
 final class Connection {
     private static final String ALIAS = "maya.mobile.pairing";
     private final Context context;
+    private final Diagnostics diagnostics;
     volatile String host = "", pin = "", token = "";
     volatile int port;
-    Connection(Context context) { this.context = context == null ? null : context.getApplicationContext(); }
+    Connection(Context context) {
+        this.context = context == null ? null : context.getApplicationContext();
+        diagnostics = context == null ? null : new Diagnostics(context);
+    }
     private SecretKey key() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
@@ -58,6 +62,16 @@ final class Connection {
         return request(payload, 200000);
     }
     JSONObject request(JSONObject payload, int readTimeout) throws Exception {
-        return new JSONObject(PinnedHttps.request(host, port, pin, token, payload.toString(), readTimeout));
+        String op = payload.optString("op", "unknown");
+        long start = android.os.SystemClock.elapsedRealtime();
+        try {
+            JSONObject reply = new JSONObject(PinnedHttps.request(host, port, pin, token, payload.toString(), readTimeout));
+            if (reply.has("error") && diagnostics != null)
+                diagnostics.event(op, "server_error", android.os.SystemClock.elapsedRealtime() - start, null);
+            return reply;
+        } catch (Exception e) {
+            if (diagnostics != null) diagnostics.event(op, "failed", android.os.SystemClock.elapsedRealtime() - start, e);
+            throw e;
+        }
     }
 }

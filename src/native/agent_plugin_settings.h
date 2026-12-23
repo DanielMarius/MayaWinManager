@@ -166,6 +166,7 @@ inline std::vector<Card> Cards(const Json &settings, const std::vector<maya_agen
             p.id == "maya.desktop" ? settings.value("desktop", false) :
             p.id == "maya.local-assistant" ? settings.value("local_tools", false) :
             p.id == "maya.outlook" ? settings.value("outlook", false) :
+            p.id == "maya.messaging" ? settings.value("messaging", false) :
             p.id == "maya.adguard" ? settings.value("adguard", false) :
             p.id == "maya.mail-archive" ? settings.value("mail_archive", false) && !settings.value("workspace", std::string()).empty() :
             p.id == "maya.broker-media" ? settings.value("mcp", false) : true;

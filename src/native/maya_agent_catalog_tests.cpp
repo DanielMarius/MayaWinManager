@@ -22,7 +22,9 @@ int main()
     using namespace maya_agent_catalog;
     std::string failure;
     const auto &plugins = PluginCatalog();
-    assert(plugins.size() == 13);
+    assert(plugins.size() == 14);
+    assert(FindPluginCatalogEntry("maya.messaging"));
+    assert(RequiresPerCallApproval(Kind::catalog, "message_send"));
     assert(FindPluginCatalogEntry("maya.outlook"));
     assert(FindPluginCatalogEntry("maya.mail-archive"));
     assert(RequiresPerCallApproval(Kind::workspace, "mail_archive_read"));

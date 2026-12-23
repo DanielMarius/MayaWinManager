@@ -143,5 +143,12 @@ int main(int argc, char **argv)
     local::Execute("calendar_create", Json{{"title","Fixture event"},{"start",static_cast<int64_t>(std::time(nullptr))+7200}}, nullptr, root);
     const auto after = Json::parse(local::Execute("calendar_list", Json::object(), nullptr, root));
     assert(after.at("reminders").at(0).at("state") == "cancelled" && after.at("events").size() == 1);
+    assert(local::NextRecurringDue(1000, 1000, 60) == 1060);
+    assert(local::NextRecurringDue(1000, 1181, 60) == 1240);
+    assert(local::NextRecurringDue(1000, 1181, 0) == 0);
+    assert(Rejects([&] { local::Validate("reminder_create", Json{{"message","Test"},{"delay_seconds",1},{"repeat_seconds",59}}); }));
+    local::Execute("reminder_create", Json{{"message","Weekly"},{"delay_seconds",3600},{"repeat_seconds",604800}}, nullptr, root);
+    const auto recurring = Json::parse(local::Execute("calendar_list", Json::object(), nullptr, root));
+    assert(recurring.at("reminders").back().at("repeat_seconds") == 604800);
     std::cout << "Expanded tool fixtures passed: schemas, permissions, path validation, PNG encoding, DPAPI, memory and calendar.\n";
 }

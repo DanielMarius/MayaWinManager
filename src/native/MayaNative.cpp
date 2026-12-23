@@ -42,6 +42,7 @@
 #include "maya_agent_public_catalog.h"
 #include "maya_agent_huggingface.h"
 #include "maya_agent_local.h"
+#include "maya_agent_messaging.h"
 #include "maya_agent_outlook.h"
 #include "maya_agent_services.h"
 #include "agent_workspace.h"
@@ -9286,6 +9287,14 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                     if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::outlook, "outlook", {}, &failure))
                         throw std::runtime_error("Outlook catalog rejected a schema: " + failure);
                 }
+            if (toolsAllowed && maya_plugin_settings::Allowed(harnessSettings, "maya.messaging") &&
+                harnessSettings.value("messaging", false))
+                for (const auto &schema : maya_agent_messaging::ToolSchemas())
+                {
+                    std::string failure;
+                    if (!agentToolCatalog.AddOpenAi(schema, maya_agent_catalog::Kind::catalog, "messaging", {}, &failure))
+                        throw std::runtime_error("Messaging catalog rejected a schema: " + failure);
+                }
             if (toolsAllowed && harnessSettings.value("adguard", false) &&
                 maya_plugin_settings::Allowed(harnessSettings, "maya.adguard") &&
                 !harnessSettings.value("adguard_url", std::string()).empty())
@@ -9673,13 +9682,15 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (webTool && maya_agent_services::IsTool(call.name) && !arguments.is_object())
                             result = "AdGuard arguments must be an object.";
+                        else if (webTool && maya_agent_messaging::IsTool(call.name) && !arguments.is_object())
+                            result = "Messaging arguments must be an object.";
                         else if (webTool && maya_agent_huggingface::IsTool(call.name) && !arguments.is_object())
                             result = "Hugging Face arguments must be an object.";
                         else if (webTool && maya_agent_public_catalog::IsTool(call.name) && !maya_agent_public_catalog::ArgumentsValid(call.name, arguments, &validationFailure))
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (webTool && !maya_agent_services::IsTool(call.name) && !maya_agent_huggingface::IsTool(call.name) && !maya_agent_public_catalog::IsTool(call.name) && maya_agent_browser::IsTool(call.name) && !maya_agent_browser::ArgumentsValid(call.name, arguments, &validationFailure))
                             result = "Tool arguments rejected: " + validationFailure;
-                        else if (webTool && !maya_agent_services::IsTool(call.name) && !maya_agent_huggingface::IsTool(call.name) && !maya_agent_public_catalog::IsTool(call.name) && !maya_agent_browser::IsTool(call.name) && !MayaAgentWebToolArgumentsValid(call.name, arguments, &validationFailure))
+                        else if (webTool && !maya_agent_services::IsTool(call.name) && !maya_agent_messaging::IsTool(call.name) && !maya_agent_huggingface::IsTool(call.name) && !maya_agent_public_catalog::IsTool(call.name) && !maya_agent_browser::IsTool(call.name) && !MayaAgentWebToolArgumentsValid(call.name, arguments, &validationFailure))
                             result = "Tool arguments rejected: " + validationFailure;
                         else if (call.name == "weather_forecast" && completedWeatherRequests.count(MayaAgentWeatherRequestKey(arguments)))
                             result = "This forecast was already retrieved. Use the existing result or request a different place or duration.";
@@ -9771,6 +9782,11 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                             harnessSettings.value("adguard_url", std::string()), g_agentToolHandle, g_cancelled);
                                         succeeded = true;
                                     }
+                                    else if (webTool && maya_agent_messaging::IsTool(call.name))
+                                    {
+                                        result = maya_agent_messaging::Execute(arguments, g_agentToolHandle, g_cancelled);
+                                        succeeded = true;
+                                    }
                                     else if (webTool && maya_agent_huggingface::IsTool(call.name))
                                     {
                                         auto hf = maya_agent_huggingface::Execute(call.name, arguments,
@@ -9801,7 +9817,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                     {
                                         if (!browserSession) browserSession = std::make_unique<maya_agent_browser::Session>();
                                         auto browserResult = browserSession->Execute(call.name, arguments,
-                                            maya_broker::BrokerWritableDataRoot(g_managerRoot), g_cancelled, health.value("images", false));
+                                            maya_broker::BrokerWritableDataRoot(g_managerRoot), g_cancelled, health.value("images", false),
+                                            harnessSettings.value("browser_signed_in", false));
                                         result = std::move(browserResult.text);
                                         resultContent = std::move(browserResult.apiContent);
                                         succeeded = !browserResult.isError;
@@ -9884,6 +9901,17 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                     else if (workspaceTool && call.name == "workspace_git" && arguments.value("action", std::string()) == "pull_request")
                                     {
                                         result = maya_agent_services::CreateGitHubPullRequest(arguments, g_agentToolHandle, g_cancelled);
+                                        succeeded = true;
+                                    }
+                                    else if (workspaceTool && call.name == "workspace_read" &&
+                                             maya_agent_document::Supported(fs::path(W(arguments.at("path").get<std::string>()))))
+                                    {
+                                        const auto root = maya_agent_workspace::CanonicalWorkspaceRoot(harnessSettings.value("workspace", std::string()));
+                                        const auto file = maya_agent_workspace::ResolveWorkspacePath(root, arguments.at("path").get<std::string>(), false);
+                                        const auto reply = RunWorker(g_worker, root, L"document-read", 15000, file, {}, 131072);
+                                        if (!reply.contains("text") || !reply["text"].is_string())
+                                            throw std::runtime_error(reply.contains("status") && reply["status"].is_string() ? reply["status"].get<std::string>() : "Document extraction failed.");
+                                        result = "Workspace document: " + arguments.at("path").get<std::string>() + "\n" + reply["text"].get<std::string>();
                                         succeeded = true;
                                     }
                                     else if (workspaceTool)
@@ -16344,6 +16372,17 @@ Json HandleMobileRequest(const Json &input)
                             {"running", g_busy == J_CHAT && chat.id == g_jobChatId}});
         return {{"chats", list}};
     }
+    if (op == "sync")
+    {
+        Json result = HandleMobileRequest(Json{{"op", "list"}});
+        if (input.contains("id") && input["id"].is_string() && !input["id"].get<std::string>().empty())
+        {
+            Json history = input;
+            history["op"] = "history";
+            result["history"] = HandleMobileRequest(history);
+        }
+        return result;
+    }
     if (op == "new")
     {
         if (g_busy != J_NONE || GetWindowTextLengthW(g_input) || !g_attachments.empty() || g_editMessage >= 0)
@@ -16356,6 +16395,23 @@ Json HandleMobileRequest(const Json &input)
     const auto id = W(input.value("id", std::string()));
     auto it = std::find_if(g_chats.begin(), g_chats.end(), [&](const Chat &c) { return c.id == id; });
     if (it == g_chats.end()) return {{"error", "Chat not found."}};
+    if (op == "stream_delta")
+    {
+        size_t index = 0;
+        if (!maya_mobile::MobileTextNumber(input, "index", index) ||
+            !maya_mobile::MobileRunMatches(input, "run", id == g_jobChatId, g_mobileChatRun))
+            return {{"error", "This response has changed. Reopen the chat."}};
+        const bool live = g_busy == J_CHAT && index == it->messages.size();
+        const Message *message = live ? &g_answer :
+            index < it->messages.size() && it->messages[index].role == "assistant" ? &it->messages[index] : nullptr;
+        if (!message) return {{"error", "This response is no longer available. Reopen the chat."}};
+        Json delta = maya_mobile::MobileStreamDelta(message->text, message->reasoning, input, !live);
+        delta["stage"] = live ? U(g_agentStage) : "Complete";
+        delta["approval_pending"] = live && g_mobileApproval && g_harnessPrefs.value("mobile_approval", false) &&
+            g_mobileApproval->Matches(U(id), g_mobileApproval->nonce);
+        if (!live && !message->error.empty()) delta["response_error"] = message->error;
+        return delta;
+    }
     if (op == "reasoning")
     {
         const auto effort = input.value("effort", std::string());
@@ -16415,15 +16471,18 @@ Json HandleMobileRequest(const Json &input)
         for (size_t i = first; i < end; ++i)
         {
             const auto &m = it->messages[i];
-            Json item = maya_mobile::MobileTextPreview(m.text, m.reasoning, false);
+            Json item = i + 1 == end ? maya_mobile::MobileLatestText(m.text, m.reasoning) :
+                maya_mobile::MobileTextPreview(m.text, m.reasoning, false);
             item["role"] = m.role; item["index"] = i; item["images"] = mobileImages(m).size();
+            if (!m.error.empty()) item["error"] = m.error;
             messages.push_back(std::move(item));
         }
         bool running = g_busy == J_CHAT && id == g_jobChatId;
         if (running && end == it->messages.size())
         {
-            auto item = maya_mobile::MobileTextPreview(g_answer.text, g_answer.reasoning, true);
+            auto item = maya_mobile::MobileLatestText(g_answer.text, g_answer.reasoning);
             item["role"] = "assistant"; item["index"] = it->messages.size(); item["live"] = true;
+            item["stage"] = U(g_agentStage);
             messages.push_back(std::move(item));
         }
         const auto efforts = ChatSamplingEffortsForHealth(g_health);
@@ -16478,7 +16537,9 @@ Json HandleMobileRequest(const Json &input)
             SetWindowTextW(g_input, L""); g_attachments.clear(); g_attachmentSnapshots.clear();
             return {{"error", "Could not start the chat request. Check Manager status."}};
         }
-        return {{"ok", true}};
+        // Return the live cursor with the acknowledgement so Mobile can open
+        // the stream immediately without another TLS connection for history.
+        return {{"ok", true}, {"history", HandleMobileRequest(Json{{"op", "history"}, {"id", U(id)}})}};
     }
     return {{"error", "Unsupported operation."}};
 }

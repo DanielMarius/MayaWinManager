@@ -3,6 +3,7 @@
 #include <winsock2.h>
 #include "../config.h"
 #include "maya_agent_mcp_stdio.h"
+#include "agent_document.h"
 #include <atomic>
 #include <algorithm>
 #include <cctype>
@@ -206,7 +207,7 @@ inline Json ToolSchemas()
     readProperties["path"] = Json{{"type", "string"}, {"minLength", 1}, {"maxLength", MaxRelativePathBytes},
                                    {"description", "File path relative to the selected workspace."}};
     addSchema("workspace_read",
-        "Use to inspect a specific source, configuration, or documentation file in the user-selected local project. Read is bounded and stays inside the selected folder; credential-like lines are redacted and binary, oversized, or reparse-point files are rejected.",
+        "Use to inspect source, configuration, documentation, PDF, DOCX, XLSX or PPTX files in the selected workspace. Office files use Windows XML support; PDFs use a Windows text filter or Windows OCR. Read is bounded and credential-like lines are redacted.",
         std::move(readProperties), Json::array({"path"}));
     addSchema("workspace_tail", "Read the last lines of a workspace log or text file. Large files are read from the end. Credential-like lines are redacted.",
         Json{{"path", {{"type", "string"}, {"maxLength", MaxRelativePathBytes}}},
@@ -442,10 +443,10 @@ inline std::string ListFiles(const fs::path &root, const std::string &pathText)
             if (!itemError && !IsSkippedDirectory(item)) entries.push_back(RelativeName(root, item) + "/");
             continue;
         }
-        if (!itemError && it->is_regular_file(itemError) && !itemError && IsTextFile(item))
+        if (!itemError && it->is_regular_file(itemError) && !itemError && (IsTextFile(item) || maya_agent_document::Supported(item)))
         {
             const auto size = it->file_size(itemError);
-            if (!itemError && size <= MaxReadBytes) entries.push_back(RelativeName(root, item));
+            if (!itemError && size <= (maya_agent_document::Supported(item) ? 16 * 1024 * 1024 : MaxReadBytes)) entries.push_back(RelativeName(root, item));
         }
         (void)name;
     }

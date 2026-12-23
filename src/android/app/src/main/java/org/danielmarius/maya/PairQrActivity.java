@@ -46,13 +46,15 @@ public final class PairQrActivity extends Activity {
     private ImageReader images;
     private Preview preview;
     private final MultiFormatReader reader = new MultiFormatReader();
+    private Diagnostics diagnostics;
     private volatile int generation;
-    private boolean resumed, done;
+    private boolean resumed, done, invalidCodeSeen;
     private int rotation, frames;
     private long lastFrame;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        diagnostics = new Diagnostics(this);
         thread = new HandlerThread("Maya QR camera");
         thread.start(); handler = new Handler(thread.getLooper());
         EnumMap<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
@@ -60,10 +62,31 @@ public final class PairQrActivity extends Activity {
         reader.setHints(hints);
         FrameLayout root = new FrameLayout(this);
         preview = new Preview(); root.addView(preview, new FrameLayout.LayoutParams(-1, -1));
-        TextView hint = new TextView(this); hint.setText("Point at the pairing QR on your PC");
-        hint.setGravity(Gravity.CENTER); hint.setTextColor(Color.WHITE); hint.setBackgroundColor(0xe0101320);
-        root.addView(hint, new FrameLayout.LayoutParams(-1, Math.round(54 * getResources().getDisplayMetrics().density), Gravity.BOTTOM));
+        root.addView(new ScanGuide(), new FrameLayout.LayoutParams(-1, -1));
+        TextView hint = new TextView(this); hint.setText("Scan Maya pairing code");
+        hint.setTextSize(20); hint.setGravity(Gravity.CENTER); hint.setTextColor(Color.WHITE);
+        hint.setBackgroundColor(0xcc101320); hint.setPadding(16, 16, 16, 16);
+        root.addView(hint, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         setContentView(root);
+    }
+
+    private final class ScanGuide extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ScanGuide() { super(PairQrActivity.this); setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); }
+        @Override protected void onDraw(Canvas c) {
+            float density = getResources().getDisplayMetrics().density;
+            float size = Math.min(getWidth() * .76f, getHeight() * .57f);
+            float l = (getWidth()-size)/2, t = (getHeight()-size)/2, r = l+size, b = t+size;
+            p.setColor(0x880b1020); p.setStyle(Paint.Style.FILL);
+            c.drawRect(0,0,getWidth(),t,p); c.drawRect(0,b,getWidth(),getHeight(),p);
+            c.drawRect(0,t,l,b,p); c.drawRect(r,t,getWidth(),b,p);
+            p.setColor(0xff75baff); p.setStrokeWidth(3*density); p.setStyle(Paint.Style.STROKE);
+            float corner = 24*density;
+            for (float x : new float[]{l,r}) for (float y : new float[]{t,b}) {
+                float dx = x == l ? corner : -corner, dy = y == t ? corner : -corner;
+                c.drawLine(x,y,x+dx,y,p); c.drawLine(x,y,x,y+dy,p);
+            }
+        }
     }
 
     private final class Preview extends View {
@@ -98,7 +121,7 @@ public final class PairQrActivity extends Activity {
         if (code == 21) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
                 if (resumed) startCamera();
-            } else finish();
+            } else { diagnostics.event("qr_camera", "permission_denied", 0, null); finish(); }
         }
     }
     @Override protected void onPause() {
@@ -119,6 +142,7 @@ public final class PairQrActivity extends Activity {
     private void fail(int request, String reason) {
         if (request != generation) return;
         cameraState = reason; Log.w(TAG, reason);
+        diagnostics.event("qr_camera", reason, 0, null);
         closeCamera();
         runOnUiThread(() -> {
             if (request != generation || !resumed || done) return;
@@ -227,12 +251,18 @@ public final class PairQrActivity extends Activity {
                     new PlanarYUVLuminanceSource(luminance, width, height, 0, 0, width, height, false)))).getText();
                 PairingQr.parse(payload);
                 cameraState = "validated QR"; Log.i(TAG, "Validated pairing QR");
+                diagnostics.event("qr_scan", "validated", 0, null);
                 runOnUiThread(() -> {
                     if (request != generation || done || !resumed) return;
                     done = true; setResult(RESULT_OK, new Intent().putExtra("pairing", payload)); finish();
                 });
-            } catch (com.google.zxing.ReaderException | IllegalArgumentException ignored) {
-                // Keep scanning until a valid Maya pairing code appears.
+            } catch (IllegalArgumentException ignored) {
+                if (!invalidCodeSeen) {
+                    invalidCodeSeen = true;
+                    diagnostics.event("qr_scan", "not_maya_code", 0, null);
+                }
+            } catch (com.google.zxing.ReaderException ignored) {
+                // Keep scanning until a QR code appears.
             } finally { reader.reset(); }
         } catch (IllegalStateException | IndexOutOfBoundsException ignored) {
             // A camera may close while a final frame is in flight.

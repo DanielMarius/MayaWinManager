@@ -1,3 +1,4 @@
+#include <winsock2.h>
 #include "runtime.h"
 #include "authenticode.h"
 #include "manager_release_policy.h"
@@ -9,6 +10,8 @@
 #include "native/broker_process.h"
 #include "native/broker_update_policy.h"
 #include "native/manager_root_discovery.h"
+#include "native/agent_workspace.h"
+#include "native/agent_document.h"
 #include "../Broker/src/broker_paths.h"
 #include "../Broker/src/broker_policy.h"
 #include "../Broker/src/stale_recovery_policy.h"
@@ -2015,6 +2018,16 @@ int wmain(int argc,wchar_t** argv) {
         if(argc!=4) throw std::runtime_error("Invalid controller request.");
         std::filesystem::path root=argv[2],profile=argv[3]; std::wstring action=argv[1],message;
         result["operation"]=Utf8(action);
+        if(action==L"document-read") {
+            const auto workspace=maya_agent_workspace::CanonicalWorkspaceRoot(Utf8(root.wstring()));
+            if(!profile.is_absolute() || !maya_agent_workspace::IsWithinRoot(workspace,profile,false))
+                throw std::runtime_error("Document is outside the selected workspace.");
+            const auto relative=Utf8(profile.lexically_relative(workspace).wstring());
+            const auto file=maya_agent_workspace::ResolveWorkspacePath(workspace,relative,false);
+            const auto text=maya_agent_workspace::RedactCredentialLines(Utf8(maya_agent_document::Read(file)));
+            result["text"]=text; result["status"]="Document text extracted.";
+            std::cout<<result.dump(); return 0;
+        }
         if(action==L"comfy-check") {
             const auto preflight=NativeCheckComfyPackage();
             result["ready"]=preflight.ready;

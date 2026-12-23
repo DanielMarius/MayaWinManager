@@ -4,6 +4,7 @@
 #include "chat_attachments.h"
 #include "maya_agent_public_catalog.h"
 #include "maya_agent_mail_archive.h"
+#include "maya_agent_messaging.h"
 #include "maya_voice.h"
 #include "maya_mobile.h"
 #include "maya_mobile_overview.h"
@@ -16,6 +17,13 @@
 
 int wmain(int argc, wchar_t **argv)
 {
+    assert(maya_agent_messaging::ValidCredential("slack", "https://hooks.slack.com/services/T123/B123/abc_123"));
+    assert(!maya_agent_messaging::ValidCredential("slack", "https://hooks.slack.com.evil/services/a/b/c"));
+    assert(maya_agent_messaging::ValidCredential("discord", "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyz"));
+    assert(maya_agent_messaging::ValidCredential("telegram", "123456789:abcdefghijklmnopqrstuvwxyz"));
+    assert(maya_agent_messaging::ValidChat("-1001234567890") && !maya_agent_messaging::ValidChat("https://example.com"));
+    maya_agent_messaging::Validate(Json{{"provider","slack"},{"text","fixture"}});
+    assert(maya_agent_catalog::RequiresPerCallApproval(maya_agent_catalog::Kind::catalog, "message_send"));
     assert(argc == 4);
     using namespace maya_agent_skills;
     const auto initial = LoadFromRoots({std::filesystem::path(argv[1])}, Json::array());
@@ -266,6 +274,20 @@ int wmain(int argc, wchar_t **argv)
     assert(maya_mobile::MobileTextPage(changed, thought, range).contains("error"));
     range["text_offset"] = 24001;
     assert(maya_mobile::MobileTextPage(longText, thought, range).contains("error"));
+    Json cursor = {{"text_offset", 0}, {"reasoning_offset", 0}};
+    std::string streamedText, streamedThought;
+    for (int i = 0; i < 30; ++i)
+    {
+        const auto frame = maya_mobile::MobileStreamDelta(longText, thought, cursor, true);
+        assert(!frame.contains("error"));
+        streamedText += frame["text"].get<std::string>();
+        streamedThought += frame["reasoning"].get<std::string>();
+        cursor["text_offset"] = frame["text_offset"]; cursor["reasoning_offset"] = frame["reasoning_offset"];
+        if (frame["done"].get<bool>()) break;
+    }
+    assert(streamedText == longText && streamedThought == thought);
+    assert(maya_mobile::MobileStreamDelta("", "", Json{{"text_offset", 1}, {"reasoning_offset", 0}}, false).contains("error"));
+    assert(maya_mobile::MobileStreamDelta(longText, thought, Json{{"text_offset", 24001}, {"reasoning_offset", 0}}, false).contains("error"));
     std::atomic_bool cancel{false};
     const auto transcript = maya_voice::Transcribe(argv[2], argv[2], pcm, cancel);
     assert(transcript.error.empty() && transcript.text == "Fixture transcription");

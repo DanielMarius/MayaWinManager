@@ -21,7 +21,7 @@ int wmain(int argc, wchar_t **argv)
     assert(!payload.empty());
     std::ofstream text(argv[2], std::ios::binary);
     text << payload; text.close();
-    const auto qr = qrcodegen::QrCode::encodeText(payload.c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
+    const auto qr = qrcodegen::QrCode::encodeText(payload.c_str(), qrcodegen::QrCode::Ecc::HIGH);
     constexpr int scale = 5, border = 4;
     const int size = (qr.getSize() + border * 2) * scale;
     const int stride = (size * 3 + 3) & ~3;
@@ -36,7 +36,9 @@ int wmain(int argc, wchar_t **argv)
         for (int x = 0; x < size; ++x)
         {
             const int col = x / scale - border, row = (size - 1 - y) / scale - border;
-            const char v = col >= 0 && row >= 0 && col < qr.getSize() && row < qr.getSize() &&
+            const int center = qr.getSize() / 2;
+            const bool backing = col >= center - 4 && col <= center + 4 && row >= center - 4 && row <= center + 4;
+            const char v = !backing && col >= 0 && row >= 0 && col < qr.getSize() && row < qr.getSize() &&
                            qr.getModule(col, row) ? 0 : static_cast<char>(255);
             image.write(&v, 1); image.write(&v, 1); image.write(&v, 1);
         }

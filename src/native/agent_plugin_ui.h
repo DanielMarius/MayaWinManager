@@ -699,7 +699,22 @@ normal_command:
                 }
                 auto settings = g_harnessPrefs;
                 settings["searxng_url"] = Utf8(*endpoint);
-                if (Save(settings)) SetText(g_status, L"Web research settings saved.");
+                const auto choice = MessageBoxW(g_hwnd,
+                    L"Enable the separate signed-in browser profile for Maya Agent? The agent can read pages in this profile. Browser actions require approval in Normal access.",
+                    L"Signed-in browsing", MB_YESNOCANCEL | MB_ICONWARNING);
+                if (choice == IDCANCEL) return true;
+                settings["browser_signed_in"] = choice == IDYES;
+                if (!Save(settings)) return true;
+                if (choice == IDYES && MessageBoxW(g_hwnd,
+                    L"Open the dedicated browser now so you can sign in? Close it before using the agent browser.",
+                    L"Browser sign-in", MB_YESNO | MB_ICONQUESTION) == IDYES)
+                {
+                    auto address = PromptText(g_hwnd, L"Browser sign-in", L"Public HTTPS sign-in page address.", L"https://", false);
+                    if (!address) return true;
+                    try { maya_agent_browser::OpenSignIn(maya_broker::BrokerWritableDataRoot(g_managerRoot), *address); }
+                    catch (const std::exception &e) { MessageBoxW(g_hwnd, W(e.what()).c_str(), L"Browser sign-in", MB_ICONWARNING); }
+                }
+                SetText(g_status, L"Web research settings saved.");
             }
             else if (c.id == "maya.desktop")
                 MessageBoxW(g_hwnd, L"Use the individual switches on this page to choose which Windows controls Maya Agent can offer. "
@@ -727,6 +742,30 @@ normal_command:
                     L"Every mail and calendar action is reviewed in Normal access. Sending mail is permanent. "
                     L"New Outlook and web Outlook do not expose this automation interface.",
                     L"Outlook mail and calendar", MB_OK | MB_ICONINFORMATION);
+            else if (c.id == "maya.messaging")
+            {
+                auto provider = PromptText(g_hwnd, L"Messaging", L"Provider: slack, discord, or telegram", L"", false);
+                if (!provider) return true;
+                const auto name = Utf8(*provider);
+                if (name != "slack" && name != "discord" && name != "telegram") {
+                    MessageBoxW(g_hwnd, L"Choose slack, discord, or telegram.", L"Messaging", MB_ICONWARNING); return true;
+                }
+                auto secret = PromptText(g_hwnd, L"Messaging credential",
+                    name == "telegram" ? L"Enter the Telegram bot token." : L"Enter the provider's incoming webhook URL.", L"", false, {}, true);
+                if (!secret) return true;
+                const bool valid = maya_agent_messaging::ValidCredential(name, Utf8(*secret));
+                const bool saved = valid && maya_agent_mcp_config::WriteCredential(maya_agent_messaging::CredentialTarget(name), *secret);
+                SecureZeroMemory(secret->data(), secret->size() * sizeof(wchar_t));
+                if (!saved) { MessageBoxW(g_hwnd, L"Invalid credential or Windows Credential Manager could not save it.", L"Messaging", MB_ICONWARNING); return true; }
+                if (name == "telegram") {
+                    auto chat = PromptText(g_hwnd, L"Telegram chat", L"Enter the destination chat ID or channel username.", L"", false);
+                    if (!chat) return true;
+                    const bool ok = maya_agent_messaging::ValidChat(Utf8(*chat)) &&
+                        maya_agent_mcp_config::WriteCredential(maya_agent_messaging::CredentialTarget("telegram-chat"), *chat);
+                    if (!ok) { MessageBoxW(g_hwnd, L"Invalid or unsaved Telegram chat ID.", L"Messaging", MB_ICONWARNING); return true; }
+                }
+                SetText(g_status, L"Messaging configuration saved in Windows Credential Manager.");
+            }
             else if (c.id == "maya.huggingface")
             {
                 try
@@ -828,6 +867,7 @@ normal_command:
             if (c.id == "maya.mail-archive") settings["mail_archive"] = !c.enabled;
             if (c.id == "maya.local-assistant") settings["local_tools"] = !c.enabled;
             if (c.id == "maya.outlook") settings["outlook"] = !c.enabled;
+            if (c.id == "maya.messaging") settings["messaging"] = !c.enabled;
             if (c.id == "maya.adguard") {
                 if (!c.enabled && settings.value("adguard_url", std::string()).empty()) {
                     MessageBoxW(g_hwnd, L"Configure the AdGuard address in this plugin's Settings first.", L"AdGuard Home", MB_ICONINFORMATION);

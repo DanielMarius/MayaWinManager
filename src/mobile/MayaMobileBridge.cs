@@ -177,6 +177,47 @@ internal static class MayaMobileBridge
     }
     static string Field(Dictionary<string, object> obj, string key)
     { object value; return obj.TryGetValue(key, out value) ? value as string : null; }
+    // A close-delimited NDJSON response keeps one pinned TLS connection open for
+    // the turn. The Manager remains the sole owner of chat data and run state.
+    static void StreamTurn(Stream tls, Dictionary<string, object> body)
+    {
+        byte[] head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+        tls.Write(head, 0, head.Length); tls.Flush();
+        body["op"] = "stream_delta";
+        long start = System.Diagnostics.Stopwatch.GetTimestamp(), last = start;
+        string previousStatus = null;
+        try
+        {
+            while (System.Diagnostics.Stopwatch.GetTimestamp() - start < System.Diagnostics.Stopwatch.Frequency * 1800L)
+            {
+                string reply = Manager(body);
+                var frame = Object(reply);
+                if (frame.ContainsKey("error")) { WriteStreamFrame(tls, reply); return; }
+                object text, reasoning, done, to, ro;
+                if (!frame.TryGetValue("text", out text) || !frame.TryGetValue("reasoning", out reasoning) ||
+                    !frame.TryGetValue("done", out done) || !frame.TryGetValue("text_offset", out to) ||
+                    !frame.TryGetValue("reasoning_offset", out ro)) throw new InvalidDataException();
+                body["text_offset"] = to; body["reasoning_offset"] = ro;
+                bool changed = !String.IsNullOrEmpty(text as string) || !String.IsNullOrEmpty(reasoning as string);
+                object stage, approval;
+                frame.TryGetValue("stage", out stage); frame.TryGetValue("approval_pending", out approval);
+                string status = Convert.ToString(stage) + "|" + Convert.ToString(approval);
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (changed || status != previousStatus || (done is bool && (bool)done) || now - last >= System.Diagnostics.Stopwatch.Frequency * 3L)
+                { WriteStreamFrame(tls, reply); last = now; previousStatus = status; }
+                if (done is bool && (bool)done) return;
+                if (!changed) Thread.Sleep(200);
+            }
+            WriteStreamFrame(tls, "{\"error\":\"Stream expired. Reconnect to the chat.\"}");
+        }
+        catch (IOException) { /* Client closed the stream. */ }
+    }
+    static void WriteStreamFrame(Stream tls, string json)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(json + "\n");
+        if (bytes.Length > 65536) throw new InvalidDataException();
+        tls.Write(bytes, 0, bytes.Length); tls.Flush();
+    }
     static void Handle(TcpClient client, MayaMobileTls server)
     {
         try
@@ -214,7 +255,8 @@ internal static class MayaMobileBridge
                         }
                     }
                     lock (PairLock) if (Token == null || !Equal(Token, bearer)) { Reply(tls, 401, "{}"); return; }
-                    if (op != "list" && op != "history" && op != "image" && op != "text_page" && op != "send" && op != "stop" &&
+                    if (op == "stream") { StreamTurn(tls, body); return; }
+                    if (op != "list" && op != "sync" && op != "history" && op != "image" && op != "text_page" && op != "send" && op != "stop" &&
                         op != "transcribe" && op != "new" && op != "overview" && op != "reasoning" &&
                         op != "approval" && op != "approve" && op != "skills" && op != "skill_set" &&
                         op != "interrupt" && op != "followup")

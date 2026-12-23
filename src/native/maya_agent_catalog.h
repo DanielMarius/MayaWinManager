@@ -37,7 +37,7 @@ inline bool RequiresPerCallApproval(Kind kind, const std::string &name = {}) noe
 {
     return kind == Kind::broker || kind == Kind::externalMcp || kind == Kind::desktop || kind == Kind::outlook ||
            (kind == Kind::local && name != "local_clock" && name != "calendar_list") ||
-           (kind == Kind::catalog && name.rfind("adguard_", 0) == 0) ||
+           (kind == Kind::catalog && (name.rfind("adguard_", 0) == 0 || name == "message_send")) ||
            (kind == Kind::catalog && (name == "huggingface_inference" || name == "huggingface_accounts" ||
             name == "huggingface_repositories" || name == "huggingface_file_read" ||
             name == "huggingface_model_card" || name == "huggingface_file_download" ||
@@ -119,6 +119,12 @@ inline const std::vector<PluginCatalogEntry> &PluginCatalog()
          "Windows x64, classic Outlook", {"running classic Outlook with a configured account"},
          {"outlook_mail_list", "outlook_mail_read", "outlook_mail_draft", "outlook_mail_send", "outlook_calendar_list", "outlook_calendar_create"},
          {"individually approved access to Outlook mail and calendar; sending changes external state"}, false, true},
+        {"maya.messaging", "Slack, Discord and Telegram", PluginKind::nativeTool,
+         "Send approved text to configured Slack and Discord webhooks or a Telegram bot chat.",
+         "Maya Win-Manager source", "0.0.10", "Compiled into the Manager executable.",
+         "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
+         "Windows x64", {"configured webhook or Telegram bot credentials"},
+         {"message_send"}, {"approved outbound messages to configured destinations"}, false, true},
         {"maya.vision", "Maya Vision", PluginKind::nativeTool,
          "Allow Maya Agent image and video attachments when the selected Maya model reports matching Vision capabilities.",
          "Maya Engine API", "engine-provided", "No separate plugin payload; capability is provided by Maya Engine.",
@@ -406,6 +412,8 @@ public:
             return (" " + words + " ").find(" " + std::string(word) + " ") != std::string::npos;
         };
         const bool mail = hasWord("email") || hasWord("emails") || hasWord("mail") || hasWord("outlook") || hasWord("inbox");
+        const bool messaging = hasWord("slack") || hasWord("discord") || hasWord("telegram") ||
+                               (hasWord("send") && hasWord("message"));
         const bool memory = hasWord("memory") || hasWord("remember") || hasWord("preferences") || hasWord("notes");
         const bool calendar = hasWord("calendar") || hasWord("schedule") || hasWord("appointment") || hasWord("appointments");
         const bool reminder = hasWord("reminder") || hasWord("reminders");
@@ -447,6 +455,7 @@ public:
                     (read && (name == "outlook_mail_read" || name == "mail_archive_read"))) capabilityScore += 12;
             }
             if (memory && name.rfind("memory_", 0) == 0) capabilityScore += 20;
+            if (messaging && name == "message_send") capabilityScore += 20;
             if (calendar && (name.rfind("calendar_", 0) == 0 || name.rfind("outlook_calendar_", 0) == 0)) capabilityScore += 20;
             if (reminder && name.rfind("reminder_", 0) == 0) capabilityScore += 20;
             if (screen && name == "desktop_screenshot") capabilityScore += 20;
@@ -455,7 +464,7 @@ public:
                            name == "outlook_calendar_create")) capabilityScore += 8;
             // A specific capability should not be answered with an unrelated
             // catalog entry merely because its description shares a word.
-            if ((mail || memory || calendar || reminder || screen || shell) && capabilityScore == 0 &&
+            if ((mail || messaging || memory || calendar || reminder || screen || shell) && capabilityScore == 0 &&
                 !(screen && name == "browser_screenshot" && hasWord("browser"))) continue;
             score += capabilityScore;
             if (!normalizedQuery.empty() && schemaName.find(normalizedQuery) != std::string::npos) score += 12;

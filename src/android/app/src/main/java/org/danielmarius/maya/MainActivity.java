@@ -20,6 +20,7 @@ import android.os.Looper;
 import android.content.Intent;
 import android.net.Uri;
 import android.text.InputType;
+import android.text.Html;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
@@ -46,7 +47,7 @@ public final class MainActivity extends Activity {
     private Spinner chats;
     private EditText input;
     private TextView status;
-    private Button mic, stop, send, attachment, older, approval;
+    private Button mic, stop, send, attachment, older, approval, latest;
     private String image = "";
     private int before = -1, nextBefore;
     private Wave wave;
@@ -57,6 +58,12 @@ public final class MainActivity extends Activity {
     private String currentReasoning = "";
     private volatile boolean foreground;
     private boolean polling, changing, destroyed, pairingPending;
+    private boolean followLatest = true;
+    private volatile PinnedHttps.TurnStream activeStream;
+    private String streamKey = "";
+    private TextView liveText, liveThought;
+    private Diagnostics diagnostics;
+    private int failures;
     private long noticeUntil;
     private boolean chatRunning;
     private long chatRun;
@@ -68,8 +75,8 @@ public final class MainActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!foreground || destroyed) return;
-            if (!connection.token.isEmpty() && !polling) refresh();
-            ui.postDelayed(this, 1500);
+            if (!connection.token.isEmpty() && !polling && activeStream == null) refresh();
+            ui.postDelayed(this, activeStream != null ? 3000 : Math.min(10000, 2000 + failures * 1500));
         }
     };
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
@@ -84,17 +91,27 @@ public final class MainActivity extends Activity {
     }
     private Button button(String text) {
         Button b = new Button(this); b.setText(text); b.setAllCaps(false); b.setTextColor(TEXT);
-        b.setBackground(shape(CARD, 14, BLUE)); b.setMinHeight(dp(38)); b.setMinimumHeight(dp(38)); return b;
+        b.setBackground(shape(CARD, 14, BLUE)); b.setMinHeight(dp(36)); b.setMinimumHeight(dp(36));
+        b.setPadding(dp(9), dp(3), dp(9), dp(3)); return b;
+    }
+    private void toolbarButton(LinearLayout bar, Button button) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, dp(40)); p.leftMargin = dp(4);
+        bar.addView(button, p);
+    }
+    private void messageText(TextView view, String text, boolean user) {
+        if (user) view.setText(text);
+        else view.setText(Html.fromHtml(ChatMarkdown.html(text), Html.FROM_HTML_MODE_COMPACT));
     }
     @Override public void onCreate(Bundle state) {
-        super.onCreate(state); connection = new Connection(this); connection.load();
+        super.onCreate(state); connection = new Connection(this); connection.load(); diagnostics = new Diagnostics(this);
         root = column(); root.setBackgroundColor(BG); root.setPadding(dp(12), dp(12), dp(12), dp(10));
         LinearLayout bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = label("Maya Mobile", 23, TEXT); title.setTypeface(Typeface.DEFAULT_BOLD);
+        TextView title = label("Maya", 23, TEXT); title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setContentDescription("Maya Mobile");
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        Button create = button("New"); bar.addView(create); create.setOnClickListener(v -> createChat());
-        Button pair = button("Pair"); bar.addView(pair); pair.setOnClickListener(v -> pairing());
-        Button details = button("Details"); bar.addView(details); details.setOnClickListener(v -> details());
+        Button create = button("New"); toolbarButton(bar, create); create.setOnClickListener(v -> createChat());
+        Button pair = button("Pair"); toolbarButton(bar, pair); pair.setOnClickListener(v -> pairing());
+        Button details = button("Details"); toolbarButton(bar, details); details.setOnClickListener(v -> details());
         root.addView(bar);
         chats = new Spinner(this); chats.setBackground(shape(CARD, 12, BLUE));
         root.addView(chats, new LinearLayout.LayoutParams(-1, dp(44)));
@@ -102,15 +119,31 @@ public final class MainActivity extends Activity {
             public void onNothingSelected(AdapterView<?> a) {}
             public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
                 if (!changing && pos < ids.size() && !ids.get(pos).equals(selected)) {
-                    selected = ids.get(pos); before = -1; generation++; chatRunning = false; chatRun = 0;
+                    closeStream(); selected = ids.get(pos); before = -1; generation++; chatRunning = false; chatRun = 0; followLatest = true;
                     stop.setEnabled(false); send.setText("Send"); showMessages(new JSONArray()); refresh();
                 }
             }
         });
-        older = button("Older messages"); root.addView(older); older.setEnabled(false);
+        older = button("Older messages"); root.addView(older); older.setVisibility(View.GONE);
         older.setOnClickListener(v -> { before = before < 0 ? nextBefore : -1; generation++; refresh(); });
         scroll = new ScrollView(this); messages = column(); messages.setPadding(0, dp(10), 0, dp(10)); scroll.addView(messages);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        FrameLayout conversation = new FrameLayout(this);
+        conversation.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        latest = button("Latest ↓"); latest.setVisibility(View.GONE);
+        FrameLayout.LayoutParams latestPos = new FrameLayout.LayoutParams(-2, dp(36), Gravity.END | Gravity.BOTTOM);
+        latestPos.setMargins(0, 0, dp(8), dp(8)); conversation.addView(latest, latestPos);
+        latest.setOnClickListener(v -> { followLatest = true; scroll.scrollTo(0, messages.getHeight()); latest.setVisibility(View.GONE); });
+        scroll.setOnScrollChangeListener((View v, int x, int y, int oldX, int oldY) -> {
+            followLatest = messages.getHeight() - v.getHeight() - y < dp(64);
+            latest.setVisibility(followLatest ? View.GONE : View.VISIBLE);
+        });
+        // TextView layout can finish after a stream frame is posted. Follow the
+        // measured content, including wrapped lines and the final formatted reply.
+        messages.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (followLatest && b - t != oldB - oldT)
+                scroll.post(() -> { if (followLatest) scroll.scrollTo(0, messages.getHeight()); });
+        });
+        root.addView(conversation, new LinearLayout.LayoutParams(-1, 0, 1));
         approval = button("Review pending tool request"); approval.setVisibility(View.GONE); root.addView(approval);
         approval.setOnClickListener(v -> reviewApproval());
         status = label("Pair with Maya Win-Manager to begin.", 13, MUTED); root.addView(status);
@@ -140,28 +173,32 @@ public final class MainActivity extends Activity {
         super.onResume(); foreground = true; ui.removeCallbacks(tick); ui.post(tick); resumeMicrophone();
     }
     @Override protected void onPause() {
-        foreground = false; ui.removeCallbacks(tick); recording.set(false);
+        foreground = false; ui.removeCallbacks(tick); recording.set(false); closeStream();
         super.onPause();
     }
-    @Override protected void onDestroy() { destroyed = true; network.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() { destroyed = true; closeStream(); network.shutdownNow(); super.onDestroy(); }
     private void notice(String message) {
         if (destroyed) return;
         status.setText(message); noticeUntil = android.os.SystemClock.elapsedRealtime() + 15000;
     }
-    private void error(Exception e) { notice(e.getMessage() == null ? "Connection failed." : e.getMessage()); }
+    private void error(Exception e) {
+        diagnostics.event("ui", "failed", 0, e);
+        notice((e.getMessage() == null ? "Connection failed." : e.getMessage()) + " · Details → Export diagnostics");
+    }
     private JSONObject op(String operation) throws Exception { return new JSONObject().put("op", operation); }
     private void refresh() {
         if (connection.token.isEmpty() || polling) return;
         polling = true; final String id = selected; final int seq = generation, pageBefore = before;
         network.execute(() -> {
             try {
-                JSONObject list = connection.request(op("list"));
-                JSONObject history = id.isEmpty() ? null : connection.request(op("history").put("id", id).put("before", pageBefore));
+                JSONObject list = connection.request(op("sync").put("id", id).put("before", pageBefore), 15000);
+                JSONObject history = list.optJSONObject("history");
+                if (list.has("error")) throw new Exception(list.optString("error"));
                 if (history != null && history.has("error")) throw new Exception(history.optString("error"));
                 ui.post(() -> {
                     if (destroyed) return;
                     polling = false;
-                    if (seq != generation) return;
+                    if (seq != generation) { refresh(); return; }
                     JSONArray arr = list.optJSONArray("chats");
                     ArrayList<String> newIds = new ArrayList<>(), newTitles = new ArrayList<>();
                     if (arr != null) for (int i = 0; i < arr.length(); i++) {
@@ -176,28 +213,95 @@ public final class MainActivity extends Activity {
                         if (index < 0 && !ids.isEmpty()) { selected = ids.get(0); generation++; index = 0; }
                         if (index >= 0) chats.setSelection(index);
                         changing = false;
+                        if (!id.equals(selected)) { refresh(); return; }
                     }
-                    if (history != null) {
-                        currentReasoning = history.optString("reasoning"); reasoningOptions.clear();
-                        JSONArray choices = history.optJSONArray("reasoning_options");
-                        if (choices != null) for (int i = 0; i < choices.length(); i++) reasoningOptions.add(choices.optString(i));
-                        nextBefore = history.optInt("before", 0);
-                        older.setText(pageBefore < 0 ? "Older messages" : "Back to latest");
-                        older.setEnabled(pageBefore >= 0 || nextBefore > 0);
-                        showMessages(history.optJSONArray("messages"));
-                        chatRunning = history.optBoolean("running"); chatRun = history.optLong("run", 0);
-                        stop.setEnabled(chatRunning); send.setText(chatRunning ? "Interrupt & send" : "Send");
-                        approval.setVisibility(history.optBoolean("approval_pending") ? View.VISIBLE : View.GONE);
-                    }
-                    if (android.os.SystemClock.elapsedRealtime() >= noticeUntil)
+                    if (history != null) applyHistory(history, id, pageBefore);
+                    failures = 0;
+                    if (android.os.SystemClock.elapsedRealtime() >= noticeUntil && !chatRunning)
                         status.setText("Connected to Maya Win-Manager");
                 });
-            } catch (Exception e) { ui.post(() -> { polling = false; error(e); }); }
+            } catch (Exception e) { ui.post(() -> { polling = false; failures++; if (!destroyed) error(e); }); }
         });
     }
-    private String rendered = "";
+    private void applyHistory(JSONObject history, String id, int pageBefore) {
+        currentReasoning = history.optString("reasoning"); reasoningOptions.clear();
+        JSONArray choices = history.optJSONArray("reasoning_options");
+        if (choices != null) for (int i = 0; i < choices.length(); i++) reasoningOptions.add(choices.optString(i));
+        nextBefore = history.optInt("before", 0);
+        older.setText(pageBefore < 0 ? "Older messages" : "Back to latest");
+        older.setEnabled(pageBefore >= 0 || nextBefore > 0);
+        older.setVisibility(pageBefore >= 0 || nextBefore > 0 ? View.VISIBLE : View.GONE);
+        JSONArray entries = history.optJSONArray("messages");
+        chatRunning = history.optBoolean("running"); chatRun = history.optLong("run", 0);
+        JSONObject last = entries == null || entries.length() == 0 ? null : entries.optJSONObject(entries.length() - 1);
+        String liveKey = chatRunning && pageBefore < 0 && last != null && last.optBoolean("live")
+            ? id + ":" + chatRun + ":" + last.optInt("index", -1) : "";
+        // Keep live views attached while a status refresh is in flight.
+        if (activeStream == null || !liveKey.equals(streamKey)) {
+            if (activeStream != null) closeStream();
+            showMessages(entries);
+        }
+        stop.setEnabled(chatRunning); send.setText(chatRunning ? "Interrupt & send" : "Send");
+        approval.setVisibility(history.optBoolean("approval_pending") ? View.VISIBLE : View.GONE);
+        if (!liveKey.isEmpty()) startStream(id, chatRun, last);
+    }
+    private String rendered = "", renderedChat = "";
+    private void closeStream() {
+        PinnedHttps.TurnStream stream = activeStream;
+        activeStream = null; streamKey = "";
+        if (stream != null) stream.close();
+    }
+    private static int utf8Length(String s) { return s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length; }
+    private void startStream(String chat, long run, JSONObject message) {
+        int index = message.optInt("index", -1);
+        String key = chat + ":" + run + ":" + index;
+        if (run == 0 || index < 0 || liveText == null || liveThought == null || key.equals(streamKey)) return;
+        closeStream();
+        final PinnedHttps.TurnStream stream = new PinnedHttps.TurnStream();
+        activeStream = stream; streamKey = key;
+        final int seq = generation;
+        final TextView answer = liveText, thought = liveThought;
+        final Connection target = connection;
+        final int textOffset = utf8Length(message.optString("text")), thoughtOffset = utf8Length(message.optString("reasoning"));
+        status.setText("Maya is working…");
+        network.execute(() -> {
+            long start = android.os.SystemClock.elapsedRealtime();
+            try {
+                JSONObject request = op("stream").put("id", chat).put("run", run).put("index", index)
+                    .put("text_offset", textOffset).put("reasoning_offset", thoughtOffset);
+                stream.read(target.host, target.port, target.pin, target.token, request.toString(), frame -> {
+                    StreamFrame delta = new StreamFrame(frame);
+                    String text = delta.text, reasoning = delta.reasoning, stage = delta.stage;
+                    boolean done = delta.done, needsApproval = delta.approvalPending;
+                    ui.post(() -> {
+                        if (destroyed || seq != generation || activeStream != stream) return;
+                        if (!text.isEmpty()) answer.append(text);
+                        if (!reasoning.isEmpty()) thought.append(reasoning);
+                        if (!stage.isEmpty()) status.setText(stage);
+                        approval.setVisibility(needsApproval ? View.VISIBLE : View.GONE);
+                        if (followLatest && (!text.isEmpty() || !reasoning.isEmpty()))
+                            scroll.post(() -> scroll.scrollTo(0, messages.getHeight()));
+                        if (done) {
+                            closeStream(); rendered = ""; refresh();
+                        }
+                    });
+                    return done;
+                });
+                diagnostics.event("stream", "closed", android.os.SystemClock.elapsedRealtime() - start, null);
+            } catch (Exception e) {
+                diagnostics.event("stream", "failed", android.os.SystemClock.elapsedRealtime() - start, e);
+                ui.post(() -> {
+                    if (!destroyed && activeStream == stream) {
+                        closeStream(); failures++; error(e); rendered = "";
+                        ui.postDelayed(this::refresh, Math.min(8000, failures * 1500));
+                    }
+                });
+            }
+        });
+    }
     private String preview(JSONObject message, String field) {
         String head = message.optString(field, ""), tail = message.optString(field + "_tail", "");
+        if (message.optBoolean("live")) return head;
         long length = message.optLong(field + "_size", head.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
         int headBytes = head.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         int tailBytes = tail.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
@@ -205,19 +309,26 @@ public final class MainActivity extends Activity {
     }
     private void showMessages(JSONArray arr) {
         String signature = arr == null ? "" : arr.toString();
-        if (signature.equals(rendered)) return; rendered = signature;
-        boolean follow = scroll.getChildAt(0).getHeight() - scroll.getHeight() - scroll.getScrollY() < dp(50);
+        if (signature.equals(rendered) && renderedChat.equals(selected)) return;
+        boolean follow = followLatest || !renderedChat.equals(selected);
+        int previousScroll = scroll.getScrollY();
+        rendered = signature; renderedChat = selected;
         messages.removeAllViews();
+        liveText = liveThought = null;
         if (arr != null) for (int i = 0; i < arr.length(); i++) {
             JSONObject o = arr.optJSONObject(i); if (o == null) continue;
-            LinearLayout card = column(); card.setPadding(dp(12), dp(10), dp(12), dp(10));
-            boolean user = "user".equals(o.optString("role")); card.setBackground(shape(user ? 0xff232943 : CARD, 16, 0xff34486c));
-            card.addView(label(user ? "You" : "Maya", 13, BLUE));
+            boolean user = "user".equals(o.optString("role"));
+            LinearLayout row = new LinearLayout(this); row.setGravity(user ? Gravity.END : Gravity.START);
+            LinearLayout card = column(); card.setPadding(dp(14), dp(10), dp(14), dp(10));
+            card.setBackground(shape(user ? 0xff30365c : 0xff1a2037, 18, user ? 0xff6968bc : 0xff34486c));
+            TextView author = label(user ? "You" : "Maya", 13, user ? 0xffb6a8ff : BLUE);
+            author.setTypeface(Typeface.DEFAULT_BOLD); card.addView(author);
             String thought = preview(o, "reasoning");
-            if (!thought.isEmpty()) {
+            if (!thought.isEmpty() || o.optBoolean("live")) {
                 final String key = selected + ":" + o.optInt("index", i);
                 Button show = button(expandedThoughts.contains(key) ? "Hide thoughts" : "Show thoughts");
                 TextView reasoning = label(thought, 14, MUTED); reasoning.setTextIsSelectable(true);
+                if (o.optBoolean("live")) liveThought = reasoning;
                 reasoning.setVisibility(expandedThoughts.contains(key) ? View.VISIBLE : View.GONE);
                 show.setOnClickListener(v -> {
                     boolean open = expandedThoughts.add(key);
@@ -227,7 +338,10 @@ public final class MainActivity extends Activity {
                 });
                 card.addView(show); card.addView(reasoning);
             }
-            TextView body = label(preview(o, "text"), 16, TEXT); body.setTextIsSelectable(true); card.addView(body);
+            TextView body = label("", 16, TEXT); messageText(body, preview(o, "text"), user || o.optBoolean("live"));
+            body.setTextIsSelectable(true); body.setPadding(0, dp(4), 0, 0); card.addView(body);
+            if (o.optBoolean("live")) liveText = body;
+            if (o.has("error")) card.addView(label("Response failed: " + o.optString("error"), 13, 0xffffa0a0));
             long textSize = o.optLong("text_size", 0), reasoningSize = o.optLong("reasoning_size", 0);
             if (textSize > o.optString("text", "").getBytes(java.nio.charset.StandardCharsets.UTF_8).length ||
                 reasoningSize > o.optString("reasoning", "").getBytes(java.nio.charset.StandardCharsets.UTF_8).length) {
@@ -241,9 +355,13 @@ public final class MainActivity extends Activity {
                 Button show = button("View image " + (j + 1));
                 show.setOnClickListener(v -> showImage(messageIndex, imageIndex)); card.addView(show);
             }
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2); p.bottomMargin = dp(8); messages.addView(card, p);
+            int width = Math.min(getResources().getDisplayMetrics().widthPixels - dp(44),
+                                 (int)(getResources().getDisplayMetrics().widthPixels * 0.88f));
+            row.addView(card, new LinearLayout.LayoutParams(Math.max(dp(120), width), -2));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2); p.bottomMargin = dp(8); messages.addView(row, p);
         }
-        if (follow || arr == null || arr.length() < 2) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        if (follow) scroll.post(() -> scroll.scrollTo(0, messages.getHeight()));
+        else scroll.post(() -> scroll.scrollTo(0, previousScroll));
     }
     private void fullMessage(String chat, int index, long textSize, long reasoningSize) {
         LinearLayout box = column(); box.setPadding(dp(16), dp(12), dp(16), dp(8));
@@ -351,6 +469,7 @@ public final class MainActivity extends Activity {
     }
     private void action(String operation, String text) {
         if (selected.isEmpty() || ("send".equals(operation) && text.isEmpty() && image.isEmpty())) return;
+        send.setEnabled(false);
         final String id = selected; status.setText("Sending request…");
         final String attached = image;
         network.execute(() -> {
@@ -360,13 +479,20 @@ public final class MainActivity extends Activity {
                 if (response.has("error")) throw new Exception(response.optString("error"));
                 ui.post(() -> {
                     if (destroyed) return;
-                    if ("send".equals(operation) && input.getText().toString().trim().equals(text)) {
-                        input.setText(""); if (image.equals(attached)) { image = ""; attachment.setText("+ Image"); }
-                        before = -1; generation++;
+                    send.setEnabled(true);
+                    if ("send".equals(operation) && selected.equals(id)) {
+                        if (input.getText().toString().trim().equals(text)) input.setText("");
+                        if (image.equals(attached)) { image = ""; attachment.setText("+ Image"); }
+                        before = -1; generation++; followLatest = true;
+                        JSONObject history = response.optJSONObject("history");
+                        if (history != null && !history.has("error")) {
+                            applyHistory(history, id, -1);
+                            return;
+                        }
                     }
                     refresh();
                 });
-            } catch (Exception e) { ui.post(() -> error(e)); }
+            } catch (Exception e) { ui.post(() -> { if (!destroyed) { send.setEnabled(true); error(e); } }); }
         });
     }
     private void createChat() {
@@ -411,10 +537,17 @@ public final class MainActivity extends Activity {
         });
     }
     private void details() {
-        if (connection.token.isEmpty()) { status.setText("Pair with Win-Manager first."); return; }
         new AlertDialog.Builder(this).setTitle("Chat details")
-            .setItems(new String[]{"Monitor, models and usage", "Reasoning · " + (currentReasoning.isEmpty() ? "unavailable" : currentReasoning), "Plugins and skills"},
-                (dialog, which) -> { if (which == 0) overview(); else if (which == 1) reasoning(); else skills(); }).show();
+            .setItems(new String[]{"Monitor, models and usage", "Reasoning", "Plugins and skills", "Export diagnostics"},
+                (dialog, which) -> {
+                    if (which == 3) {
+                        Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
+                            .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "maya-mobile-diagnostics.jsonl");
+                        startActivityForResult(save, 31);
+                    } else if (connection.token.isEmpty()) notice("Pair with Maya Win-Manager first.");
+                    else if (which == 0) overview(); else if (which == 1) reasoning(); else skills();
+                }).show();
+        return;
     }
     private void skills() {
         status.setText("Loading plugins and skills…");
@@ -549,6 +682,13 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == 31 && result == RESULT_OK && data != null && data.getData() != null) {
+            try (java.io.OutputStream out = getContentResolver().openOutputStream(data.getData())) {
+                if (out == null) throw new java.io.IOException("Could not open the selected file.");
+                diagnostics.export(out, "0.0.10"); notice("Diagnostics exported.");
+            } catch (Exception e) { error(e); }
+            return;
+        }
         if (request == 22) {
             if (result == RESULT_OK && data != null) pairFromQr(data.getStringExtra("pairing"));
             return;

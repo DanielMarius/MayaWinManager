@@ -37,8 +37,9 @@ inline Json ToolSchemas()
         Json{{"key", key}, {"value", text}}, Json::array({"key", "value"}));
     add("notify_user", "Show a Windows notification to the user.",
         Json{{"message", text}}, Json::array({"message"}));
-    add("reminder_create", "Schedule a Windows notification after a delay in seconds while Maya Manager is running.",
-        Json{{"message", text}, {"delay_seconds", seconds}}, Json::array({"message", "delay_seconds"}));
+    const Json repeat{{"type", "integer"}, {"minimum", 60}, {"maximum", 31536000}};
+    add("reminder_create", "Schedule a Windows notification while Maya Manager is running. Optional repeat_seconds repeats at a fixed interval; cancel by ID.",
+        Json{{"message", text}, {"delay_seconds", seconds}, {"repeat_seconds", repeat}}, Json::array({"message", "delay_seconds"}));
     add("reminder_cancel", "Cancel a pending reminder by its exact ID.",
         Json{{"id", key}}, Json::array({"id"}));
     add("calendar_create", "Add a local calendar event with a Unix start time and optional notification.",
@@ -222,11 +223,18 @@ inline std::string Execute(const std::string &name, const Json &args, HWND windo
         if (due < now) throw std::runtime_error("The requested time is in the past.");
         list.push_back(Json{{"id", id}, {"message", args.at(event ? "title" : "message")}, {"due", due},
                             {"state", event && !args.value("remind", false) ? "scheduled" : "pending"}});
+        if (!event && args.contains("repeat_seconds")) list.back()["repeat_seconds"] = args.at("repeat_seconds");
         Save(directory, doc);
         return "Created " + std::string(event ? "calendar event " : "reminder ") + id + ".";
     }
     Save(directory, doc);
     return "Local agent data updated.";
+}
+inline int64_t NextRecurringDue(int64_t due, int64_t now, int64_t interval)
+{
+    if (due < 0 || now < due || interval < 60 || interval > 31536000 || now > 4102444800LL) return 0;
+    const auto next = due + ((now - due) / interval + 1) * interval;
+    return next <= 4102444800LL ? next : 0;
 }
 inline void Poll(HWND window, const fs::path &directory)
 {
@@ -234,10 +242,17 @@ inline void Poll(HWND window, const fs::path &directory)
     if (GetFileAttributesW((directory / L"preferences.dat").c_str()) == INVALID_FILE_ATTRIBUTES) return;
     auto doc = Load(directory);
     bool changed = false;
+    const auto now = static_cast<int64_t>(std::time(nullptr));
     for (const char *key : {"events", "reminders"}) for (auto &item : doc[key])
         if (item.is_object() && item.value("state", std::string()) == "pending" &&
-            item.value("due", int64_t(0)) <= static_cast<int64_t>(std::time(nullptr)) &&
-            Notify(window, item.value("message", std::string()))) { item["state"] = "notified"; changed = true; }
+            item.value("due", int64_t(0)) <= now &&
+            Notify(window, item.value("message", std::string()))) {
+            const auto next = NextRecurringDue(item.value("due", int64_t(0)), now, item.value("repeat_seconds", int64_t(0)));
+            item["last_notified"] = now;
+            if (next) item["due"] = next;
+            else item["state"] = "notified";
+            changed = true;
+        }
     if (changed) Save(directory, doc);
 }
 } // namespace maya_agent_local
