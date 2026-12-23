@@ -14,6 +14,9 @@
 - Physical testing exposed a new-chat failure when the Manager reused an empty conversation. The mobile bridge now accepts that successful reuse. The authenticated A51 test passed after the fix.
 - Isolated Android instrumentation passed camera QR pairing, Keystore and pinned TLS, chat positioning, text pages, AudioRecord, synthetic voice transcription and sending, and redacted crash reporting. The screenshot confirms the sent user message and Maya response are visible at the bottom with an empty composer.
 - Physical spoken input and an optical scan of the actual Windows-branded QR remain unverified. The isolated camera test used a fixture QR. Export diagnostics from Android connection details to share a redacted report.
+- The final Rev 32 APK passed a second authenticated A51 run with 8 content frames out of 9, a 143 ms send acknowledgement and 1,226 ms to first content. The exact revision is included in diagnostic exports. The debug APK is available under `builds/android-app/20261223-175332195-84608776/apk-output/app/outputs/apk/debug/`.
+- The native QR fixture with the production Maya icon drawn using the same Windows icon API and dimensions decoded with the Android ZXing parser. This verifies the generated image, while physical camera scanning of the live Windows QR remains unverified.
+- All 20 native regression groups and the private desktop UI fixtures passed on Rev 32. The final authenticated A51 check ran while a chat was active and completed without interrupting it.
 
 ## Goal
 
