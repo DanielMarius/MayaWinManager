@@ -1,5 +1,9 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 44 - Legacy build retention
+
+- Retire old named Manager executables in mixed legacy build folders while preserving other files.
+
 ## 0.0.10 Rev 43 - Build storage maintenance
 
 - Retain the ten newest complete Manager builds after successful builds. Protect active processes and unrecognized output.

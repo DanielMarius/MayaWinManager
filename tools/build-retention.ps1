@@ -56,6 +56,8 @@ $generatedFiles = @('compile.cmd','compile.stderr.log','compile.stdout.log','May
     'MayaNative.rc','MayaManagerWorker.rc','MayaNative.res','MayaManagerWorker.res','IconBuilder.exe',
     'MayaNative.exe','MayaManagerWorker.exe','MayaMobileBridge.exe','DeepSeek.ico','Maya.ico',
     'GLM.ico','Hy4.ico','MiniMax.ico','Qwen.ico','InclusionAI.ico','ThinkingMachines.ico')
+$legacyExecutables = 0
+$legacyRemoved = 0
 $planned = 0
 $removed = 0
 $skipped = 0
@@ -82,7 +84,26 @@ foreach ($build in $builds) {
             } elseif ($generatedFiles -notcontains $entry.Name) { $safe = $false; break }
         }
     } catch { $safe = $false }
-    if (!$safe) { $skipped++; continue }
+    if (!$safe) {
+        # Older builds may contain unrelated test fixtures or source. Retire only
+        # the named Manager executables in these mixed directories.
+        $legacy = @("MayaNative.exe", "MayaManagerWorker.exe") | ForEach-Object { Join-Path $target $_ }
+        if (@($legacy | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }).Count -eq 2) {
+            foreach ($exe in $legacy) {
+                $item = Get-Item -LiteralPath $exe -Force
+                if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LastWriteTimeUtc -gt [DateTime]::UtcNow.AddMinutes(-30)) { continue }
+                $stream = [IO.File]::OpenRead($exe)
+                try { $a = $stream.ReadByte(); $b = $stream.ReadByte() } finally { $stream.Dispose() }
+                if ($a -ne 0x4d -or $b -ne 0x5a) { continue }
+                $legacyExecutables++
+                if ($Apply -and $PSCmdlet.ShouldProcess($exe, "Remove old Manager executable")) {
+                    Remove-Item -LiteralPath $exe -Force
+                    $legacyRemoved++
+                }
+            }
+        }
+        $skipped++; continue
+    }
     $planned++
     if ($Apply -and $PSCmdlet.ShouldProcess($target, 'Remove old generated build')) {
         Remove-Item -LiteralPath $target -Recurse -Force
@@ -107,4 +128,4 @@ foreach ($dir in $objectDirs) {
         }
     }
 }
-Write-Output "Build retention: $($keep.Count) builds protected, $planned eligible, $removed removed, $skipped unrecognized or active; $objects compiler objects eligible, $objectsRemoved removed."
+Write-Output "Build retention: $($keep.Count) builds protected, $planned eligible, $removed removed, $skipped unrecognized or active; $objects compiler objects eligible, $objectsRemoved removed; $legacyExecutables legacy executables eligible, $legacyRemoved removed."
