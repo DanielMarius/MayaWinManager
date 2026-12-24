@@ -58,6 +58,10 @@ GitHub Actions publishes unsigned x64 ZIP and installer packages for version tag
 
 For a local build, install Visual Studio 2022 C++ x64 tools and the Windows SDK, place the source under the Maya root and prepare your local code-signing certificate. Run **.\build.ps1 -CandidateOnly -KeepBuildScratch** to build a signed candidate without replacing a running Manager. Build Broker with **.\Broker\build.ps1 -CandidateOnly** when needed. See [Installation and building](docs/wiki/Installation-and-building.md) for details. The current locally signed executables are published directly in the WinManager directory. Open MayaNative.exe there to launch the latest Manager. The matching MayaManagerWorker.exe and MayaMobileBridge.exe belong beside it. The default production build publishes to this directory. Use -CandidateOnly only for staging and verify the signed outputs before publishing.
 
+## Build storage
+
+Successful Windows builds retain the ten newest complete Manager builds. The retention script protects active and unrecognized output. Run tools/build-retention.ps1 to preview, or add -Apply to remove eligible output. See [builds/README.md](builds/README.md).
+
 ## Code signing policy
 
 Local builds use the self-signed **Maya Win-Manager Local Publisher** certificate. Build scripts sign the Manager, Worker and Broker and verify their signatures. The application requires a valid Authenticode signature and the matching certificate with a private key in the current user's Personal store. The build checks the certificate in the current user's Root and TrustedPublisher stores as well. Protect the private key and never commit or share it.

@@ -290,7 +290,16 @@ foreach ($name in $outputs) {
     }
 }
 
+function Invoke-MayaBuildRetention {
+    $retention = Join-Path $root 'tools\build-retention.ps1'
+    $builds = [IO.Path]::GetFullPath((Join-Path $root 'builds')).TrimEnd('\') + '\'
+    if (!$build.StartsWith($builds, [StringComparison]::OrdinalIgnoreCase)) { return }
+    if (!(Test-Path -LiteralPath $retention -PathType Leaf)) { throw 'Build retention helper is missing.' }
+    & $retention -Apply -PreservePath $build -Confirm:$false
+}
+
 if ($CandidateOnly) {
+    Invoke-MayaBuildRetention
     $candidateTrust = if ($signingCertificate) { 'locally signed and verified' } else { 'unsigned CI packaging artifact only' }
     Write-Output "Candidate build complete: Maya Win-Manager v$version (x64), $candidateTrust. Production files were not replaced. Compiler scratch retained at $build"
     return
@@ -338,9 +347,6 @@ foreach ($name in $outputs) {
     Write-Output "$name | $($info.FileVersion) | $((Get-Item -LiteralPath $target).Length) bytes"
 }
 
-if ($KeepBuildScratch) {
-    Write-Output "Compiler scratch retained: $build"
-} else {
-    Remove-Item -LiteralPath $build -Recurse -Force
-}
+Invoke-MayaBuildRetention
+Write-Output "Build retained: $build"
 Write-Output "Build complete: Maya Win-Manager v$version (x64). Tests were not run."

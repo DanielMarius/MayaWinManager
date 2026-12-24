@@ -13,7 +13,7 @@ Assert-MayaWinManagerReleaseLane -Version $version -Channel $channel -RefName $e
 
 $rootFiles = @(
     'MayaNative.exe', 'MayaManagerWorker.exe', 'MayaMobileBridge.exe', 'VERSION', 'CHANNEL', 'REVISION', 'LICENSE',
-    'README.md', 'CHANGELOG.md', 'REQUIREMENTS.md', 'tools/install-instant-companion.ps1', 'tools/test-instant-companion.ps1'
+    'README.md', 'CHANGELOG.md', 'REQUIREMENTS.md', 'tools/install-instant-companion.ps1', 'tools/test-instant-companion.ps1', 'tools/build-retention.ps1'
 )
 $packageEntries = [System.Collections.Generic.List[object]]::new()
 foreach ($relative in $rootFiles) {

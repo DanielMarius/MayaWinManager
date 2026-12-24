@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 43 - Build storage maintenance
+
+- Retain the ten newest complete Manager builds after successful builds. Protect active processes and unrecognized output.
+- Remove old verified compiler objects from generated build output. Preview with tools/build-retention.ps1 before applying.
+
 ## 0.0.10 Rev 42 - Agent continuity and storage
 
 - Continue productive tool rounds without a fixed turn or web-search budget. Stop repeated identical failures and respect explicit single-search requests.
