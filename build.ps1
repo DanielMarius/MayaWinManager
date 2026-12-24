@@ -279,7 +279,9 @@ foreach ($name in $outputs) {
             $signature.SignerCertificate.Thumbprint -ne $signingCertificate.Thumbprint) {
             throw "Windows did not validate the expected local publisher signature: $candidate"
         }
-        Set-MayaSignedExecutableIntegrity $candidate
+        # Candidate builds stay in the build tree. Windows can deny a medium label
+        # in a low-integrity workspace; production installation still requires it.
+        if (!$CandidateOnly) { Set-MayaSignedExecutableIntegrity $candidate }
         Write-Output "$name | signature verified before installation"
     }
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate)

@@ -2053,6 +2053,17 @@ inline std::string MayaAgentOpenMeteoForecast(const std::string &location, int d
     return MayaAgentFormatWeatherForecast(place, forecast);
 }
 
+inline std::string MayaAgentWebSearchQueryKey(std::string query)
+{
+    const auto first = query.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    const auto last = query.find_last_not_of(" \t\r\n");
+    query = query.substr(first, last - first + 1);
+    std::transform(query.begin(), query.end(), query.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    return query;
+}
 inline std::vector<std::string> MayaAgentWebSearchQueries(const Json &arguments)
 {
     std::vector<std::string> queries;
@@ -2073,10 +2084,7 @@ inline std::vector<std::string> MayaAgentWebSearchQueries(const Json &arguments)
         if (first == std::string::npos) continue;
         const auto last = query.find_last_not_of(" \t\r\n");
         query = query.substr(first, last - first + 1);
-        auto key = query;
-        std::transform(key.begin(), key.end(), key.begin(), [](unsigned char ch) {
-            return static_cast<char>(std::tolower(ch));
-        });
+        auto key = MayaAgentWebSearchQueryKey(query);
         if (std::find(normalized.begin(), normalized.end(), key) != normalized.end()) continue;
         normalized.push_back(std::move(key));
         distinct.push_back(std::move(query));
@@ -2104,7 +2112,7 @@ inline bool MayaAgentWebToolArgumentsValid(const std::string &name, const Json &
         if (hasQueries)
         {
             const auto &items = arguments["queries"];
-            if (!items.is_array() || items.empty() || items.size() > MayaAgentMaxWebQueriesPerTurn)
+            if (!items.is_array() || items.empty() || items.size() > MayaAgentMaxWebQueriesPerBatch)
                 return fail("web_search queries must contain one to three search strings.");
             for (const auto &item : items)
             {

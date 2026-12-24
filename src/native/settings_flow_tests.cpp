@@ -1141,6 +1141,32 @@ int main()
     assert(!MayaUpdateExistingPathConflict(updatePathRoot, {"occupied.txt"}).empty());
     assert(!MayaUpdateExistingPathConflict(updatePathRoot, {"occupied-dir"}).empty());
     assert(MayaUpdateExistingPathConflict(updatePathRoot, {"new-file.txt"}).empty());
+    std::filesystem::create_directories(updatePathRoot / L".github");
+    { std::ofstream file(updatePathRoot / L".github" / L"pull_request_template.md"); file << "tracked"; }
+    std::vector<std::string> collisionFiles;
+    assert(MayaUpdateExistingPathConflict(updatePathRoot, {".github/PULL_REQUEST_TEMPLATE.md"},
+        {".github/pull_request_template.md"}, &collisionFiles).empty() && collisionFiles.empty());
+    assert(MayaUpdateExistingPathConflict(updatePathRoot, {"occupied.txt"}, {}, &collisionFiles).empty());
+    assert(collisionFiles.size() == 1 && MayaUpdateSamePath(collisionFiles[0], "occupied.txt"));
+    assert(MayaUpdateExistingPathConflict(updatePathRoot, {"occupied.txt"}, {}, &collisionFiles).empty() && collisionFiles.size() == 1);
+    assert(!MayaUpdateExistingPathConflict(updatePathRoot, {"occupied-dir"}, {}, &collisionFiles).empty());
+    assert(!MayaUpdateExistingPathConflict(updatePathRoot, {"missing/../../escape"}, {}, &collisionFiles).empty());
+    assert(!MayaUpdateExistingPathConflict(updatePathRoot, {".git/config"}, {}, &collisionFiles).empty());
+    assert(!MayaUpdateExistingPathConflict(updatePathRoot, {"file:stream"}, {}, &collisionFiles).empty());
+    const std::string contentMerge = std::string(40, 'a') + '\0' + "serve/attach.py" + '\0' + '\0' +
+        "1" + '\0' + "serve/attach.py" + '\0' + "CONFLICT (contents)" + '\0' + "message\n" + '\0';
+    std::vector<std::string> mergePaths;
+    assert(MayaUpdateContentConflicts(contentMerge, mergePaths) && mergePaths == std::vector<std::string>{"serve/attach.py"});
+    auto unsafeMerge = contentMerge;
+    unsafeMerge.replace(unsafeMerge.find("CONFLICT (contents)"), 19, "CONFLICT (rename/delete)");
+    assert(!MayaUpdateContentConflicts(unsafeMerge, mergePaths));
+    assert(!MayaUpdateContentConflicts("truncated", mergePaths));
+    assert(!MayaUpdateSafeRelativePath("missing/../../escape"));
+    auto collisionPreflight = preservedUpdate;
+    collisionPreflight["update"]["local_merge_conflicts"] = Json::array({"serve/attach.py"});
+    assert(MayaUpdatePreflightText(collisionPreflight).find("release versions will be installed") != std::string::npos);
+    collisionPreflight["update"]["local_collision_files"] = size_t(1);
+    assert(MayaUpdatePreflightText(collisionPreflight).find("local file(s) will be backed up") != std::string::npos);
     const Json freshReady{{"mode", "fresh"}, {"installed", false}, {"ready", true}, {"dependency_ok", true},
                           {"dependency_report", "Python and build prerequisites passed."}};
     const auto freshText = MayaFreshInstallPreflightText(freshReady);

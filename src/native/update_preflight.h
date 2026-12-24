@@ -248,6 +248,17 @@ inline std::string MayaUpdatePreflightText(const Json &result)
                (boolean(update, "preserve_source_files_in_place")
                     ? " locally changed Maya source files will be left in place.\n"
                     : " locally changed files will be backed up and reapplied.\n");
+    if (update.contains("local_merge_conflicts") && update["local_merge_conflicts"].is_array() &&
+        !update["local_merge_conflicts"].empty())
+    {
+        out += "Conflicting local files will be saved in the verified backup and Git stash; release versions will be installed:\n";
+        for (const auto &path : update["local_merge_conflicts"])
+            if (path.is_string()) out += "  " + MayaBoundedUtf8(path.get<std::string>(), 250) + "\n";
+    }
+    if (update.contains("local_collision_files") && update["local_collision_files"].is_number_unsigned() &&
+        update["local_collision_files"].get<size_t>() != 0)
+        out += std::to_string(update["local_collision_files"].get<size_t>()) +
+               " local file(s) will be backed up before installing the release.\n";
     if (boolean(update, "normalized_version"))
         out += "The local VERSION value will follow the Maya release; its previous file is backed up.\n";
     if (!ready)

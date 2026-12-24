@@ -30,7 +30,11 @@ int main(int argc, char **argv)
     Write(root / "image.png", std::string("\x89PNG\0binary", 11));
 
     const auto schemas = maya_agent_workspace::ToolSchemas();
-    assert(schemas.is_array() && schemas.size() == 13);
+    assert(schemas.is_array() && schemas.size() == 14);
+    assert(maya_agent_workspace::ToolArgumentsValid("workspace_video_frames", Json{{"path", "clip.mp4"}, {"count", 4}, {"start_seconds", 1.0}, {"end_seconds", 5.0}}));
+    assert(!maya_agent_workspace::ToolArgumentsValid("workspace_video_frames", Json{{"path", "../clip.mp4"}}));
+    assert(!maya_agent_workspace::ToolArgumentsValid("workspace_video_frames", Json{{"path", "clip.mp4"}, {"count", 9}}));
+    assert(!maya_agent_workspace::ToolArgumentsValid("workspace_video_frames", Json{{"path", "clip.mp4"}, {"start_seconds", 5}, {"end_seconds", 2}}));
     assert(maya_agent_workspace::ToolArgumentsValid("workspace_semantic", Json{{"action","search"},{"account","test"},{"model","test/model"},{"query","fixture"}}));
     assert(!maya_agent_workspace::ToolArgumentsValid("workspace_semantic", Json{{"action","index"},{"account","test"},{"model","test/model"},{"paths",{"../outside.txt"}}}));
     assert(maya_agent_workspace::ToolArgumentsValid("workspace_sqlite", Json{{"path", "test.db"}, {"query", "SELECT 1"}}));

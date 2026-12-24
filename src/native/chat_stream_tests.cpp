@@ -1,6 +1,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "http.h"
+#include "chat_attachments.h"
 #include "chat_stream_delta.h"
 #include "composer_layout.h"
 #include "maya_agent.h"
@@ -139,6 +140,24 @@ static void ReplyChunkedPrefix(SOCKET socket, const std::string &body)
 
 int main(int argc, char **argv)
 {
+    {
+        MayaAttachmentCache<std::string> cache;
+        std::string out;
+        cache.Store("one", "first", 5);
+        for (int i = 0; i < 63; ++i) cache.Store(std::to_string(i), "value", 5);
+        assert(cache.Find("one", out) && out == "first");
+        out = "modified";
+        cache.Store("new", "last", 4);
+        assert(!cache.Find("0", out));
+        assert(cache.Find("one", out) && out == "first");
+        cache.Store("oversized", "ignored", (64ULL << 20) + 1);
+        assert(!cache.Find("oversized", out));
+        assert(MayaAttachmentHash(std::string("a\0b", 3)) != MayaAttachmentHash("a"));
+        assert(MayaAttachmentDataUrl("abc", L"image/png") == "data:image/png;base64,YWJj");
+        assert(MayaAttachmentDataUrl("abc", L"image/jpeg") == "data:image/jpeg;base64,YWJj");
+        const std::string utf16("\xff\xfeH\0i\0", 6);
+        assert(MayaDecodeTextBytes(utf16) == "Hi" && MayaDecodeTextBytes(utf16) == "Hi");
+    }
     assert(ThoughtSummaryLabel(12.5) == L"Thoughts · 12.5 s");
     assert(ThoughtHeadingLabel(0, true) == L"Thinking · live");
     assert(ThoughtDisclosureLabel(4.0, false, false) == L"▸ Show thoughts");
@@ -513,6 +532,18 @@ int main(int argc, char **argv)
     assert(unknownTool.Add({0, "call-unknown", "terminal", "{}"}));
     assert(!unknownTool.Valid(&agentCallFailure) && agentCallFailure == "Maya Agent requested an unregistered tool.");
     assert(argc == 2);
+    {
+        const auto a = std::filesystem::path(argv[1]).parent_path() / L"attachment-cache-a.bin";
+        const auto b = std::filesystem::path(argv[1]).parent_path() / L"attachment-cache-b.bin";
+        assert(!std::filesystem::exists(a) && !std::filesystem::exists(b));
+        { std::ofstream out(a, std::ios::binary); out.write("first", 5); assert(out); }
+        { std::ofstream out(b, std::ios::binary); out.write("other", 5); assert(out); }
+        std::string data;
+        assert(MayaReadCachedAttachmentBytes(a, 5, data) && data == "first");
+        assert(MayaReadCachedAttachmentBytes(a, 5, data) && data == "first");
+        assert(MayaReadCachedAttachmentBytes(b, 5, data) && data == "other");
+        assert(!MayaReadCachedAttachmentBytes(a, 4, data) && data.empty());
+    }
     const auto harnessDefaults = NormalizeHarnessChatSettings();
     assert(harnessDefaults["runtime"] == "maya-agent" && harnessDefaults["tool_approval"] == "ask" &&
            !harnessDefaults["mcp"].get<bool>() && harnessDefaults["web_search"].get<bool>());
@@ -1341,7 +1372,16 @@ int main(int argc, char **argv)
         const auto report = api.Request(L"GET", L"/api/report");
         assert(report.status == 200 && report.body == "Maya report fixture");
         std::atomic_bool cancelled{false};
-        const auto attachment = api.ExtractAttachment("report%20caf%C3%A9.pdf", std::string("PDF\0bytes", 9), active, cancelled);
+        const std::string attachmentBytes("PDF\0bytes", 9);
+        const auto attachment = api.ExtractAttachment("report%20caf%C3%A9.pdf", attachmentBytes, active, cancelled, "fixture-model");
+        const auto reusedAttachment = api.ExtractAttachment("report%20caf%C3%A9.pdf", attachmentBytes, active, cancelled, "fixture-model");
+        assert(reusedAttachment == attachment);
+        cancelled.store(true);
+        bool refusedCancelled = false;
+        try { api.ExtractAttachment("report%20caf%C3%A9.pdf", attachmentBytes, active, cancelled, "fixture-model"); }
+        catch (const std::runtime_error &) { refusedCancelled = true; }
+        assert(refusedCancelled);
+        cancelled.store(false);
         assert(attachment.is_object() && attachment.value("kind", std::string()) == "text" &&
                attachment.value("text", std::string()) == "attachment fixture");
         assert(active.load() == nullptr);

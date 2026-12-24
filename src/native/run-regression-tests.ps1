@@ -32,7 +32,9 @@ $objectRoot = Join-Path $runRoot 'obj'
 $tempRoot = Join-Path $buildsRoot ('native-test-temp-' + $stamp)
 $fixtureRoot = Join-Path $runRoot 'fixture'
 $workspaceFixtureRoot = Join-Path $runRoot 'workspace-fixture'
-New-Item -ItemType Directory -Path $objectRoot, $tempRoot, $fixtureRoot, $workspaceFixtureRoot -Force | Out-Null
+$hostFixtureRoot = Join-Path $buildsRoot ('h-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
+$expandedFixtureRoot = Join-Path $buildsRoot ('x-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
+New-Item -ItemType Directory -Path $objectRoot, $tempRoot, $fixtureRoot, $workspaceFixtureRoot, $hostFixtureRoot -Force | Out-Null
 
 $profilePath = Join-Path $fixtureRoot 'maya-ds4.json'
 $profileJson = '{"host":"127.0.0.1","model_name":"fixture","port":8082,"api_key":""}'
@@ -45,7 +47,7 @@ $mobileTlsSdk = Join-Path $runRoot 'mobile-tls'
 $commandPath = Join-Path $runRoot 'run-regressions.cmd'
 $stdout = Join-Path $runRoot 'stdout.log'
 $stderr = Join-Path $runRoot 'stderr.log'
-$libraries = 'winhttp.lib advapi32.lib crypt32.lib ole32.lib oleaut32.lib shell32.lib ws2_32.lib bcrypt.lib wbemuuid.lib iphlpapi.lib comctl32.lib urlmon.lib shlwapi.lib user32.lib gdi32.lib'
+$libraries = 'winhttp.lib advapi32.lib crypt32.lib ole32.lib oleaut32.lib shell32.lib ws2_32.lib bcrypt.lib wbemuuid.lib wintrust.lib iphlpapi.lib comctl32.lib urlmon.lib shlwapi.lib user32.lib gdi32.lib'
 # Exercise the same Java TLS code used on Android when a JDK is available.
 $java = Get-Command java.exe -ErrorAction SilentlyContinue | Select-Object -First 1
 $javac = Get-Command javac.exe -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -144,6 +146,30 @@ if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\maya_agent_roundtrip_tests.exe" "$fixtureRoot"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_host_tests.cpp /Fe"$objectRoot\maya_agent_host_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\maya_agent_host_tests.exe" "$hostFixtureRoot"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_jobs_tests.cpp /Fe"$objectRoot\maya_agent_jobs_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\maya_agent_jobs_tests.exe" "$hostFixtureRoot"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_agent_log_watch_tests.cpp /Fe"$objectRoot\maya_agent_log_watch_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\maya_agent_log_watch_tests.exe" "$hostFixtureRoot"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\agent_video_tests.cpp /Fe"$objectRoot\agent_video_tests.exe" /link $libraries
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\agent_video_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\agent_workspace_tests.cpp /Fe"$objectRoot\agent_workspace_tests.exe" /link $libraries
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
@@ -153,7 +179,7 @@ if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\agent_expanded_tests.cpp /Fe"$objectRoot\agent_expanded_tests.exe" /link $libraries
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
-"$objectRoot\agent_expanded_tests.exe" "$runRoot\expanded-fixture"
+"$objectRoot\agent_expanded_tests.exe" "$expandedFixtureRoot"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PSScriptRoot\document_fixtures.ps1" -Directory "$runRoot\document-fixture"
@@ -277,4 +303,4 @@ exit /b %errorlevel%
         }
     }
 }
-Write-Output "Win-Manager native regression fixtures passed (20). Output: $runRoot"
+Write-Output "Win-Manager native regression fixtures passed (21). Output: $runRoot"

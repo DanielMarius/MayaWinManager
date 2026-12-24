@@ -394,7 +394,10 @@ int main(int argc, char **argv)
         {"content", "Read this page: https://example.com/CaseSensitive/Release"}}});
     assert(MayaAgentRequiredBuiltInToolArguments(caseSensitiveUrl, "browser_open")["url"] ==
            "https://example.com/CaseSensitive/Release");
-    assert(MayaAgentMaxWebQueriesPerTurn == 3);
+    assert(MayaAgentMaxWebQueriesPerBatch == 3);
+    assert(MayaAgentWebSearchQueryKey("  Maya Release  ") == MayaAgentWebSearchQueryKey("maya release"));
+    assert(MayaAgentWebSearchQueryKey("rain") == "rain");
+    assert(MayaAgentWebSearchQueryKey(" \tcurrent\n") == "current");
     const Json batchedSearch{{"queries", Json::array({" Maya release ", "maya release", "current CUDA runtime"})},
                              {"max_results", 5}};
     assert(MayaAgentWebToolArgumentsValid("web_search", batchedSearch));
@@ -408,24 +411,19 @@ int main(int argc, char **argv)
     assert(!MayaAgentWebToolArgumentsValid("browser_open", Json{{"url", "https://example.com/guide"}, {"click", "submit"}}));
     const auto exactSearchPolicyBefore = Json::array({Json{{"role", "system"}, {"content", "Base policy."}}});
     auto exactSearchPolicy = exactSearchPolicyBefore;
-    MayaAgentAppendSearchCompletedPolicy(exactSearchPolicy, false, 1, true);
-    const auto exactSearchPolicyText = exactSearchPolicy.front()["content"].get<std::string>();
+    MayaAgentAppendSearchCompletedPolicy(exactSearchPolicy, true);
+    const auto exactSearchPolicyText = exactSearchPolicy.back()["content"].get<std::string>();
     assert(exactSearchPolicyText.find("Do not call web_search again this turn") != std::string::npos);
-    MayaAgentAppendSearchCompletedPolicy(exactSearchPolicy, false, 1, true);
-    assert(exactSearchPolicy.front()["content"].get<std::string>() == exactSearchPolicyText);
+    MayaAgentAppendSearchCompletedPolicy(exactSearchPolicy, true);
+    assert(exactSearchPolicy.back()["content"].get<std::string>() == exactSearchPolicyText);
     const auto generalSearchPolicy = Json::array({Json{{"role", "system"}, {"content", "Base policy."}}});
     auto generalSearchPolicyCopy = generalSearchPolicy;
-    MayaAgentAppendSearchCompletedPolicy(generalSearchPolicyCopy, false, 1, false);
-    const auto firstSearchPolicyText = generalSearchPolicyCopy.front()["content"].get<std::string>();
-    assert(firstSearchPolicyText.find("up to 2 additional distinct, targeted queries in one web_search call") != std::string::npos);
-    MayaAgentAppendSearchCompletedPolicy(generalSearchPolicyCopy, false, 2, false);
-    const auto secondSearchPolicyText = generalSearchPolicyCopy.front()["content"].get<std::string>();
-    assert(secondSearchPolicyText.find("up to 1 additional distinct, targeted queries in one web_search call") != std::string::npos);
-    MayaAgentAppendSearchCompletedPolicy(generalSearchPolicyCopy, false, 3, false);
-    const auto thirdSearchPolicyText = generalSearchPolicyCopy.front()["content"].get<std::string>();
-    assert(thirdSearchPolicyText.find("Do not call web_search again this turn") != std::string::npos);
-    assert(thirdSearchPolicyText.find("completed (3/3 queries)") != std::string::npos);
-    assert(firstSearchPolicyText != secondSearchPolicyText && secondSearchPolicyText != thirdSearchPolicyText);
+    MayaAgentAppendSearchCompletedPolicy(generalSearchPolicyCopy);
+    const auto generalPolicyText = generalSearchPolicyCopy.back()["content"].get<std::string>();
+    assert(generalPolicyText.find("distinct details") != std::string::npos);
+    for (int i = 0; i < 20; ++i) MayaAgentAppendSearchCompletedPolicy(generalSearchPolicyCopy);
+    assert(generalSearchPolicyCopy.size() == 2);
+    assert(generalSearchPolicyCopy.back()["content"].get<std::string>() == generalPolicyText);
     const auto filteredWebTools = MayaAgentFilterToolSchemas(MayaAgentWebToolSchemas(), {"web_fetch", "weather_forecast"});
     assert(filteredWebTools.size() == 2);
     assert(filteredWebTools[0]["function"]["name"] == "weather_forecast");

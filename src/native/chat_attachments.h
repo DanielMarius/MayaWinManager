@@ -62,6 +62,11 @@ inline std::string MayaAttachmentDataUrl(const std::string &bytes, const std::ws
 {
     if (bytes.size() > std::numeric_limits<DWORD>::max())
         throw std::runtime_error("Attachment is too large to encode.");
+    static MayaAttachmentCache<std::string> cache;
+    const auto digest = MayaAttachmentHash(bytes);
+    const auto key = digest.empty() ? std::string() : Utf8(mime) + ":" + digest;
+    std::string cached;
+    if (cache.Find(key, cached)) return cached;
     const auto *data = reinterpret_cast<const BYTE *>(bytes.data());
     const DWORD length = static_cast<DWORD>(bytes.size());
     constexpr DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
@@ -72,7 +77,9 @@ inline std::string MayaAttachmentDataUrl(const std::string &bytes, const std::ws
     if (!CryptBinaryToStringA(data, length, flags, encoded.data(), &chars) || chars > encoded.size())
         throw std::runtime_error("Could not encode attachment as base64.");
     encoded.resize(chars);
-    return "data:" + Utf8(mime) + ";base64," + encoded;
+    auto result = "data:" + Utf8(mime) + ";base64," + encoded;
+    cache.Store(key, result, result.size());
+    return result;
 }
 
 inline Json MayaMediaContentPart(MayaAttachmentKind kind, const std::string &url)
@@ -130,6 +137,10 @@ inline void MayaAppendServerAttachment(const std::string &name, const Json &resu
 
 inline std::string MayaDecodeTextBytes(const std::string &bytes)
 {
+    static MayaAttachmentCache<std::string> cache;
+    const auto key = MayaAttachmentHash(bytes);
+    std::string cached;
+    if (cache.Find(key, cached)) return cached;
     size_t offset = 0;
     UINT codePage = CP_UTF8;
     if (bytes.size() >= 3 && (BYTE)bytes[0] == 0xEF && (BYTE)bytes[1] == 0xBB && (BYTE)bytes[2] == 0xBF)
@@ -196,6 +207,7 @@ inline std::string MayaDecodeTextBytes(const std::string &bytes)
     std::string text(count, '\0');
     if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), (int)wide.size(), text.data(), count, nullptr, nullptr))
         throw std::runtime_error("Could not encode attached text as UTF-8.");
+    cache.Store(key, text, text.size());
     return text;
 }
 
@@ -228,6 +240,40 @@ inline bool MayaReadFileBytes(const std::filesystem::path &path, uint64_t maxByt
     return !in.bad();
 }
 
+// Cache only while the same readable file identity and change time remain valid.
+inline bool MayaReadCachedAttachmentBytes(const std::filesystem::path &path, uint64_t maxBytes, std::string &bytes)
+{
+    bytes.clear();
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    struct CloseFile { HANDLE handle; ~CloseFile() { CloseHandle(handle); } } close{file};
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0 || static_cast<uint64_t>(size.QuadPart) > maxBytes ||
+        static_cast<uint64_t>(size.QuadPart) > bytes.max_size()) return false;
+    BY_HANDLE_FILE_INFORMATION id{};
+    FILE_BASIC_INFO info{};
+    std::string key;
+    if (GetFileInformationByHandle(file, &id) && GetFileInformationByHandleEx(file, FileBasicInfo, &info, sizeof(info)) &&
+        (id.nFileIndexHigh || id.nFileIndexLow) && info.ChangeTime.QuadPart) {
+        key = std::to_string(id.dwVolumeSerialNumber) + ":" + std::to_string(id.nFileIndexHigh) + ":" +
+              std::to_string(id.nFileIndexLow) + ":" + std::to_string(size.QuadPart) + ":" +
+              std::to_string(info.LastWriteTime.QuadPart) + ":" + std::to_string(info.ChangeTime.QuadPart);
+    }
+    static MayaAttachmentCache<std::string> cache;
+    if (cache.Find(key, bytes)) return true;
+    bytes.resize(static_cast<size_t>(size.QuadPart));
+    size_t offset = 0;
+    while (offset < bytes.size()) {
+        const DWORD chunk = static_cast<DWORD>((std::min)(bytes.size() - offset, size_t(1) << 20));
+        DWORD read = 0;
+        if (!ReadFile(file, bytes.data() + offset, chunk, &read, nullptr) || !read) { bytes.clear(); return false; }
+        offset += read;
+    }
+    cache.Store(key, bytes, bytes.size());
+    return true;
+}
+
 inline bool MayaAttachmentData(const std::filesystem::path &path, const std::vector<std::string> &snapshots,
                                size_t index, uint64_t maxBytes, std::string &bytes)
 {
@@ -238,7 +284,7 @@ inline bool MayaAttachmentData(const std::filesystem::path &path, const std::vec
         bytes = snapshots[index];
         return true;
     }
-    return MayaReadFileBytes(path, maxBytes, bytes);
+    return MayaReadCachedAttachmentBytes(path, maxBytes, bytes);
 }
 
 inline std::filesystem::path MayaStoredAttachmentPath(const std::filesystem::path &root,
@@ -405,8 +451,8 @@ inline std::string MayaAttachmentSizeError(MayaAttachmentKind kind, uint64_t byt
     if (kind == MayaAttachmentKind::VIDEO)
     {
         if (health.value("agent_vision_disabled", false)) return "Vision is disabled for Maya Agent in Plugins and skills.";
-        if (!health.value("videos", false))
-            return health.value("images", false) ? "This Maya model reads pictures, not videos."
+        if (!health.value("videos", false) && !health.value("agent_video_frames", false))
+            return health.value("images", false) ? "Video analysis needs Maya Agent, Vision, FFmpeg and ffprobe on PATH."
                                                   : "Videos are not enabled for the current Maya model.";
         if (bytes > 100ULL * 1024 * 1024) return "Video is over 100 MB.";
         return {};

@@ -154,7 +154,11 @@ int main(int argc, char **argv)
     assert(bytes.find("Timisoara") == std::string::npos);
     Json messages = Json::array({Json{{"role","system"},{"content","policy"}}});
     local::AppendMemoryContext(messages, root);
-    assert(messages[0]["content"].get<std::string>().find("Timisoara") != std::string::npos);
+    assert(messages.size() == 1 && messages[0]["content"].get<std::string>().find("policy") == 0 &&
+           messages[0]["content"].get<std::string>().find("Timisoara") != std::string::npos);
+    const auto memoryPolicy = messages;
+    local::AppendMemoryContext(messages, root);
+    assert(messages == memoryPolicy);
     assert(Rejects([&] { local::Execute("memory_set", Json{{"key","token"},{"value","api_key=secret"}}, nullptr, root); }));
     const auto reminder = local::Execute("reminder_create", Json{{"message","Fixture reminder"},{"delay_seconds",3600}}, nullptr, root);
     const auto list = Json::parse(local::Execute("calendar_list", Json::object(), nullptr, root));

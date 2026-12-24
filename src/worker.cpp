@@ -11,6 +11,7 @@
 #include "native/broker_update_policy.h"
 #include "native/manager_root_discovery.h"
 #include "native/agent_workspace.h"
+#include "native/maya_agent_host_tools.h"
 #include "native/agent_document.h"
 #include "native/agent_sqlite.h"
 #include "../Broker/src/broker_paths.h"
@@ -18,6 +19,7 @@
 #include "../Broker/src/stale_recovery_policy.h"
 #include "comfy_package.h"
 #include "maya_bootstrap.h"
+#include "agent_video_install.h"
 #include <dxgi.h>
 #include <iphlpapi.h>
 #include <tlhelp32.h>
@@ -1146,6 +1148,8 @@ Json OfflineUpdate(const std::filesystem::path &root, const Configuration &cfg, 
     }
 
     std::string blocker;
+    if (!MayaBootstrapPathHasNoReparsePoints(root))
+        blocker = "The Maya folder crosses a link or junction; the update was not started.";
     InitializeCOM();
     try
     {
@@ -1166,10 +1170,12 @@ Json OfflineUpdate(const std::filesystem::path &root, const Configuration &cfg, 
         tracked = MayaUpdatePathList(Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames HEAD", 20000));
         const auto additions = MayaUpdatePathList(
             Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames --diff-filter=A HEAD refs/tags/" + Wide(tag), 30000));
-        // Check only paths the release adds. Enumerating every untracked path under the
-        // Maya root can be enormous because it includes model/cache environments; the
-        // filesystem check catches exact files and file/directory ancestor collisions.
-        blocker = MayaUpdateExistingPathConflict(root, additions);
+        const auto removals = MayaUpdatePathList(
+            Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames --diff-filter=D HEAD refs/tags/" + Wide(tag), 30000));
+        std::vector<std::string> collisions;
+        // Only inspect release additions; scanning all model/cache files can be enormous.
+        blocker = MayaUpdateExistingPathConflict(root, additions, removals, &collisions);
+        update["local_collision_files"] = collisions.size();
         if (blocker.empty())
         {
             if (!tracked.empty())
@@ -1180,10 +1186,17 @@ Json OfflineUpdate(const std::filesystem::path &root, const Configuration &cfg, 
                     blocker = "Git could not snapshot the tracked local changes for a three-way merge check.";
                 else
                 {
-                    const auto simulated = RunHidden(GitPath(), L"-C " + Quote(root.wstring()) + L" merge-tree --write-tree " +
+                    const auto simulated = RunHidden(GitPath(), L"-C " + Quote(root.wstring()) +
+                        L" -c core.quotepath=false merge-tree --write-tree --name-only -z --messages " +
                         Quote(L"refs/tags/" + Wide(tag)) + L" " + Quote(Wide(snapshot)), root, 120000);
-                    if (simulated.first != 0 && !MayaUpdateOnlyVersionConflict(simulated.second))
-                        blocker = "Local tracked changes conflict with Maya " + tag + "; the source was not changed.";
+                    std::vector<std::string> conflicts;
+                    if (simulated.first != 0)
+                    {
+                        if (simulated.first != 1 || !MayaUpdateContentConflicts(simulated.second, conflicts))
+                            blocker = "Git could not safely resolve the local changes for Maya " + tag + "; the source was not changed.";
+                        else
+                            update["local_merge_conflicts"] = conflicts;
+                    }
                 }
             }
         }
@@ -1231,6 +1244,15 @@ Json OfflineUpdate(const std::filesystem::path &root, const Configuration &cfg, 
     update["preserved_paths"] = preservedPaths;
     update["normalized_version"] = blocker.empty() && localVersion;
     if (blocker.empty() && !dependencies.first) blocker = "Maya's build/dependency preflight failed.";
+    if (update.contains("local_merge_conflicts") && !update["local_merge_conflicts"].empty())
+    {
+        // Older Manager windows already display dependency_report in the confirmation.
+        std::string notice = "Local files below will be backed up in update-backups and retained in the Git stash. "
+                             "The release versions will be installed for these files:\n";
+        for (const auto &path : update["local_merge_conflicts"])
+            if (path.is_string()) notice += "  " + path.get<std::string>() + "\n";
+        update["dependency_report"] = notice + "\n" + dependencies.second;
+    }
     update["blocker"] = blocker.empty() ? Json(nullptr) : Json(blocker);
     update["can_update"] = blocker.empty();
     return update;
@@ -1292,7 +1314,11 @@ std::pair<size_t,uint64_t> BackupSourceFiles(const std::filesystem::path &root,
         throw std::runtime_error("The timestamped source-file backup already exists; refusing to overwrite it.");
     std::vector<std::string> paths=incoming;
     for(const auto &name:tracked)
-        if(std::find(paths.begin(),paths.end(),name)==paths.end()) paths.push_back(name);
+        if(std::none_of(paths.begin(),paths.end(),[&](const auto &other){ return MayaUpdateSamePath(name,other); })) paths.push_back(name);
+    std::vector<std::string> unique;
+    for(const auto &name:paths)
+        if(std::none_of(unique.begin(),unique.end(),[&](const auto &other){ return MayaUpdateSamePath(name,other); })) unique.push_back(name);
+    paths=std::move(unique);
     struct Copy { std::filesystem::path source, destination; };
     std::vector<Copy> copies;
     for(const auto &name:paths) {
@@ -1376,11 +1402,15 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
         Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames HEAD refs/tags/" + Wide(tag), 30000));
     const auto additions = MayaUpdatePathList(
         Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames --diff-filter=A HEAD refs/tags/" + Wide(tag), 30000));
-    // Match the check phase: inspect only incoming additions for untracked collisions.
-    auto conflict = MayaUpdateExistingPathConflict(root, additions);
+    const auto removals = MayaUpdatePathList(
+        Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames --diff-filter=D HEAD refs/tags/" + Wide(tag), 30000));
+    std::vector<std::string> collisions;
+    auto conflict = MayaUpdateExistingPathConflict(root, additions, removals, &collisions);
     if (!conflict.empty()) throw std::runtime_error(conflict);
 
     const auto base = root / L"update-backups";
+    if (!MayaBootstrapPathHasNoReparsePoints(base))
+        throw std::runtime_error("The Maya update backup folder crosses a link or junction.");
     std::filesystem::create_directories(base);
     SYSTEMTIME time{};
     GetLocalTime(&time);
@@ -1402,7 +1432,14 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
 
     Git(root, L"bundle create " + Quote(backups.bundle.wstring()) + L" HEAD", 180000);
     Git(root, L"bundle verify " + Quote(backups.bundle.wstring()), 60000);
-    const auto sourceBackup=BackupSourceFiles(root,tracked,incoming,backups.sourceFiles);
+    std::vector<std::string> backupPaths;
+    for (const auto &path : incoming)
+        if (std::none_of(collisions.begin(), collisions.end(), [&](const auto &collision) {
+            // An existing local file can occupy a new directory's place.
+            return !MayaUpdateSamePath(path, collision) && MayaUpdatePathsCollide(path, collision);
+        })) backupPaths.push_back(path);
+    backupPaths.insert(backupPaths.end(), collisions.begin(), collisions.end());
+    const auto sourceBackup=BackupSourceFiles(root,tracked,backupPaths,backups.sourceFiles);
     backups.sourceFileCount=sourceBackup.first;
     backups.sourceBytes=sourceBackup.second;
     std::string stashId;
@@ -1416,8 +1453,55 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
             throw std::runtime_error("Could not create the local-changes patch backup; the Maya source was not changed.");
     }
 
+    // Recheck the snapshot before changing the checkout. Local versions are
+    // retained in the verified source backup and the Git stash.
+    std::vector<std::string> mergeConflicts;
+    if (!tracked.empty())
+    {
+        auto snapshot = Git(root, L"stash create", 120000);
+        snapshot.erase(std::remove_if(snapshot.begin(), snapshot.end(), [](unsigned char c) { return std::isspace(c); }), snapshot.end());
+        if (snapshot.empty()) throw std::runtime_error("Git could not snapshot local changes before updating.");
+        const auto simulated = RunHidden(GitPath(), L"-C " + Quote(root.wstring()) +
+            L" -c core.quotepath=false merge-tree --write-tree --name-only -z --messages " +
+            Quote(L"refs/tags/" + Wide(tag)) + L" " + Quote(Wide(snapshot)), root, 120000);
+        if (simulated.first != 0 && (simulated.first != 1 || !MayaUpdateContentConflicts(simulated.second, mergeConflicts)))
+            throw std::runtime_error("Git reported a conflict that cannot be safely resolved; Maya source was not changed.");
+        for (const auto &name : mergeConflicts)
+        {
+            if (name == "VERSION" && normalizeVersion) continue;
+            const auto relative = std::filesystem::u8path(name);
+            const auto original = root / relative, saved = backups.sourceFiles / relative;
+            const DWORD attributes = GetFileAttributesW(original.c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+                !MayaBootstrapPathHasNoReparsePoints(original.parent_path()) || !ByteFilesEqual(original, saved))
+                throw std::runtime_error("A conflicting local file has no verified backup: " + name);
+        }
+    }
+
+    struct DisplacedFile { std::filesystem::path source, saved; };
+    std::vector<DisplacedFile> displaced;
     try
     {
+        // Keep local files outside the checkout before Git writes its release files.
+        for (const auto &name : collisions)
+        {
+            const auto relative = std::filesystem::u8path(name);
+            const auto source = root / relative;
+            const auto backup = backups.sourceFiles / relative;
+            const auto saved = backups.sourceFiles / L"displaced-local-files" / relative;
+            const DWORD attributes = GetFileAttributesW(source.c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES ||
+                (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+                !MayaBootstrapPathHasNoReparsePoints(source.parent_path()) || !ByteFilesEqual(source, backup))
+                throw std::runtime_error("A local collision changed after backup: " + name);
+            std::filesystem::create_directories(saved.parent_path());
+            if (!MayaBootstrapPathHasNoReparsePoints(saved.parent_path()) ||
+                !MoveFileExW(source.c_str(), saved.c_str(), MOVEFILE_WRITE_THROUGH))
+                throw std::runtime_error("Could not preserve a local collision: " + name);
+            displaced.push_back({source, saved});
+            if (!ByteFilesEqual(saved, backup))
+                throw std::runtime_error("The preserved local file failed verification: " + name);
+        }
         if (normalizeVersion)
         {
             // VERSION is release metadata, not a local runtime customization. Keep its exact old bytes
@@ -1440,7 +1524,7 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
             if (!Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames HEAD", 20000).empty())
                 throw std::runtime_error("Tracked changes remain after creating the stash; patch backup: " + Utf8(backups.patch.wstring()));
         }
-        Git(root, L"merge --ff-only refs/tags/" + Wide(tag), 120000);
+        Git(root, L"merge --ff-only --no-overwrite-ignore refs/tags/" + Wide(tag), 120000);
     }
     catch (const std::exception &error)
     {
@@ -1461,6 +1545,15 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
             }
         }
         else recovery += " Maya's Git head changed unexpectedly; verified source backups remain at " + Utf8(backups.sourceFiles.wstring()) + ".";
+        if (currentHead == originalHead)
+        {
+            for (auto item = displaced.rbegin(); item != displaced.rend(); ++item)
+            {
+                if (GetFileAttributesW(item->source.c_str()) != INVALID_FILE_ATTRIBUTES ||
+                    !MoveFileExW(item->saved.c_str(), item->source.c_str(), MOVEFILE_WRITE_THROUGH))
+                    recovery += " A local file remains backed up at " + Utf8(item->saved.wstring()) + ".";
+            }
+        }
         throw std::runtime_error(std::string(error.what()) + recovery);
     }
     if (!stashId.empty())
@@ -1468,8 +1561,34 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
         try { Git(root, L"stash apply --index " + Wide(stashId), 120000); }
         catch (const std::exception &error)
         {
-            throw std::runtime_error(std::string("Maya source updated, but local edits need manual recovery; Maya remains stopped. ") +
-                                     error.what() + ". Git stash and patch backup: " + Utf8(backups.patch.wstring()));
+            if (mergeConflicts.empty())
+                throw std::runtime_error(std::string("Maya source updated, but local edits need recovery; Maya remains stopped. ") +
+                    error.what() + ". Git stash and patch backup: " + Utf8(backups.patch.wstring()));
+            auto unmerged = MayaUpdatePathList(Git(root, L"-c core.quotepath=false diff --name-only -z --diff-filter=U", 20000));
+            if (unmerged.empty())
+            {
+                // A staged patch may fail before Git applies anything. The
+                // original index remains in the retained stash.
+                const auto changed = Git(root, L"-c core.quotepath=false diff --name-only -z HEAD", 20000);
+                if (!changed.empty())
+                    throw std::runtime_error("Local edits were partially applied. Recover from the retained stash: " + Utf8(backups.patch.wstring()));
+                const auto applied = RunHidden(GitPath(), L"-C " + Quote(root.wstring()) +
+                    L" stash apply " + Wide(stashId), root, 120000);
+                if (applied.first == ERROR_TIMEOUT)
+                    throw std::runtime_error("Restoring local edits timed out. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
+                unmerged = MayaUpdatePathList(Git(root, L"-c core.quotepath=false diff --name-only -z --diff-filter=U", 20000));
+                if (applied.first != 0 && unmerged.empty())
+                    throw std::runtime_error("Git could not restore local edits. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
+            }
+            if (unmerged.empty())
+                throw std::runtime_error("Git did not identify the expected conflicts. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
+            for (const auto &name : unmerged)
+                if (std::none_of(mergeConflicts.begin(), mergeConflicts.end(), [&](const auto &expected) { return MayaUpdateSamePath(name, expected); }))
+                    throw std::runtime_error("Git reported an unexpected conflict. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
+            for (const auto &name : unmerged)
+                Git(root, L"--literal-pathspecs restore --source=HEAD --staged --worktree -- " + Quote(Wide(name)), 120000);
+            if (!Git(root, L"-c core.quotepath=false diff --name-only -z --diff-filter=U", 20000).empty())
+                throw std::runtime_error("Git still reports unresolved conflicts. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
         }
     }
     if (!tracked.empty())
@@ -1478,8 +1597,9 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
             Git(root,L"-c core.quotepath=false diff --name-only -z HEAD",20000));
         for(const auto &path:tracked)
         {
-            if(normalizeVersion && path=="VERSION") continue;
-            if(std::find(restored.begin(),restored.end(),path)==restored.end())
+            if ((normalizeVersion && path=="VERSION") ||
+                std::any_of(mergeConflicts.begin(), mergeConflicts.end(), [&](const auto &other) { return MayaUpdateSamePath(path, other); })) continue;
+            if(std::none_of(restored.begin(),restored.end(),[&](const auto &other){ return MayaUpdateSamePath(path,other); }))
                 throw std::runtime_error("Maya updated, but a tracked local edit could not be verified after reapplying it. "
                     "The Git stash and verified source copies remain at: "+Utf8(backups.sourceFiles.wstring()));
         }
@@ -2007,6 +2127,44 @@ int wmain(int argc,wchar_t** argv) {
         if(!executableLength || executableLength>=std::size(executablePath) ||
            !MayaAuthenticodeValid(std::filesystem::path(executablePath)))
             throw std::runtime_error("Maya Manager Worker was blocked because its local Authenticode signature is missing or untrusted.");
+        // OpenSSH invokes this signed worker as its hidden askpass helper.
+        wchar_t target[512]{}, require[16]{};
+        if (argc == 2 && GetEnvironmentVariableW(L"SSH_ASKPASS_REQUIRE", require, 16) &&
+            std::wstring(require) == L"force" && GetEnvironmentVariableW(L"MAYA_SSH_CREDENTIAL_TARGET", target, 512)) {
+            const std::wstring credentialTarget(target);
+            const std::wstring prefix = L"MayaXS.WinManager.Agent.SSH.";
+            if (credentialTarget.rfind(prefix, 0) != 0) return 3;
+            auto endpoint = credentialTarget.substr(prefix.size());
+            const auto separator = endpoint.find(L'#');
+            if (separator != std::wstring::npos)
+            {
+                const auto port = endpoint.substr(separator + 1);
+                if (port.empty() || port.size() > 5 || port.find_first_not_of(L"0123456789") != std::wstring::npos ||
+                    std::stoul(port) < 1 || std::stoul(port) > 65535) return 3;
+                endpoint.resize(separator);
+            }
+            if (!maya_agent_host::SafeTarget(Utf8(endpoint))) return 3;
+            std::wstring password;
+            if (!maya_agent_mcp_config::ReadCredential(credentialTarget, password)) return 3;
+            std::string bytes = Utf8(password) + "\n";
+            if (!password.empty()) SecureZeroMemory(password.data(), password.size() * sizeof(wchar_t));
+            DWORD written = 0;
+            const BOOL ok = WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
+            SecureZeroMemory(bytes.data(), bytes.size());
+            return ok ? 0 : 4;
+        }
+        // Headless entry point uses the same native SSH implementation as the chat.
+        if (argc == 2 && std::wstring(argv[1]) == L"--agent-ssh") {
+            const auto request = Json::parse(ReadBrokerInput(), nullptr, false);
+            if (!request.is_object() || !request.contains("settings") || !request["settings"].is_object() ||
+                !request.contains("arguments")) throw std::runtime_error("Invalid SSH request.");
+            std::atomic<HINTERNET> active{nullptr}; std::atomic_bool cancelled{false};
+            const auto tool = request.value("tool", std::string("ssh_exec"));
+            if (tool != "ssh_exec" && tool != "ssh_connect") throw std::runtime_error("Invalid SSH tool.");
+            const auto text = maya_agent_host::Execute(tool, request["arguments"], request["settings"],
+                WorkerManagerDirectory(), active, cancelled);
+            std::cout << Json{{"text", text}}.dump(); return 0;
+        }
         if(argc==4 && std::wstring(argv[1])==L"--provision-maya-data") {
             const std::filesystem::path managerRoot=argv[2];
             if(!MayaBootstrapPathUnderProgramFiles(managerRoot) ||
@@ -2019,6 +2177,13 @@ int wmain(int argc,wchar_t** argv) {
         if(argc!=4) throw std::runtime_error("Invalid controller request.");
         std::filesystem::path root=argv[2],profile=argv[3]; std::wstring action=argv[1],message;
         result["operation"]=Utf8(action);
+        if(action==L"video-install") {
+            const auto plugin=maya_agent_video_tools::PluginDirectory(WorkerManagerDirectory());
+            const auto bin=maya_agent_video_install::Install(plugin);
+            result["status"]="Verified FFmpeg installed in the video plugin directory.";
+            result["folder"]=Utf8(bin.wstring());
+            std::cout<<result.dump(); return 0;
+        }
         if(action==L"sqlite-query") {
             const auto workspace=maya_agent_workspace::CanonicalWorkspaceRoot(Utf8(root.wstring()));
             if(!profile.is_absolute() || !maya_agent_workspace::IsWithinRoot(workspace,profile,false))
@@ -2338,6 +2503,6 @@ int wmain(int argc,wchar_t** argv) {
         if(argc>1&&std::wstring_view(argv[1])==L"broker") {
             std::cout<<Json{{"ok",false},{"error",e.what()}}.dump(); return 1;
         }
-        result["status"]=e.what(); std::cout<<result.dump(); return 1;
+        result["ok"]=false; result["status"]=e.what(); std::cout<<result.dump(); return 1;
     }
 }

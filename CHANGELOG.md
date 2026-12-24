@@ -1,5 +1,61 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 42 - Agent continuity and storage
+
+- Continue productive tool rounds without a fixed turn or web-search budget. Stop repeated identical failures and respect explicit single-search requests.
+- Preserve model-required reasoning across tool rounds. Migrate encrypted agent data to the writable LocalLow folder without replacing the original.
+
+
+## Rev 41 production publication
+
+- Publish the locally signed Manager, Worker and Mobile Bridge beside the source in the main WinManager directory. Verify the SHA-256 hashes and Authenticode signatures before launch.
+- Keep Maya Engine running independently. The launchable file is WinManager/MayaNative.exe.
+
+## 0.0.10 Rev 41 - Explicit remote locale check
+
+- Complete a directly requested SSH locale check without an extra prompt when the target and read-only command match the user request. Other commands retain their existing approval policy.
+
+## 0.0.10 Rev 40 - Explicit SSH setup
+
+- A direct request to use ssh_connect for the exact named host authorizes setup when the credential is already stored. Missing passwords are collected locally. Other calls retain the configured access policy.
+
+## 0.0.10 Rev 39 - SSH full access
+
+- Honor the selected Full access mode for SSH setup when a local credential is already saved. Normal mode and missing credentials still prompt locally.
+
+## 0.0.10 Rev 38 - SSH agent routing
+
+- Route SSH setup independently of web search settings and preserve Rev 37 SSH improvements.
+
+## 0.0.10 Rev 37 - OS-aware SSH and LAN diagnostics
+
+- Make SSH setup and execution available to Maya Agent without a preconfigured host. Collect passwords locally through a masked Windows prompt, create a dedicated key and verify passwordless login.
+- Detect the remote operating system before running commands and preserve existing authorized keys. Support hostnames and non-default SSH ports.
+- Add a remote operating system skill and independent ChatGPT exit diagnostics.
+
+## 0.0.10 Rev 36 - Remote SSH authentication
+
+- Add password authentication through Windows Credential Manager and a signed hidden OpenSSH askpass worker.
+- Support optional Linux sudo and Windows PowerShell SSH commands with host-key verification.
+
+## 0.0.10 Rev 35 - Video vision and agent tools
+
+- Add timestamped FFmpeg frame sampling for videos attached to chat or selected from a workspace. Frame analysis requires a vision-capable model and does not analyze audio.
+- Detect FFmpeg and ffprobe or install the pinned, SHA-256 verified CPU package in the video plugin directory. Configure an alternate binary folder in Maya Vision settings.
+- Bound decoder RAM and CPU, disable hardware decoding and leave the Maya engine running.
+- Add system metrics, process listing, approved Maya lifecycle actions, key-authenticated SSH, configured private HTTP and local encrypted semantic indexing.
+- Add durable read-only scheduled workspace jobs with results, cancellation and recurring intervals. Jobs run while Manager is open and resume after restart. Agents can append bounded notes without changing runner state.
+- Add approved, event-driven local workspace log watches with bounded event history and notifications. Watches end when Manager closes.
+- Cover tool validation, local HTTP, encrypted indexing, scheduled jobs, log watches and video sampling with native regression fixtures.
+
+## 0.0.10 Rev 33 - Maya update file collisions
+
+- Recognize tracked case-only renames on Windows during Maya update preflight.
+- Preserve and verify conflicting local files before applying a release, and retain backups for recovery.
+- Report planned local-file backups in update details and block unsafe paths or directory conflicts.
+- Recover ordinary source-content conflicts by retaining the original files and Git stash, installing the release versions for those files, and listing them in preflight.
+
+
 ## 0.0.10 Rev 32 - Android diagnostics and voice
 
 - Record HTTP status, frame counts, and time to first content in redacted Android diagnostics.

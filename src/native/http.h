@@ -1,6 +1,7 @@
 #pragma once
 #include "../config.h"
 #include "chat_stream_policy.h"
+#include "attachment_cache.h"
 #include <winhttp.h>
 #include <atomic>
 #include <algorithm>
@@ -65,10 +66,24 @@ public:
     }
     Json Post(const wchar_t* path,const Json& body) const { auto r=Request(L"POST",path,&body);if(r.status<200||r.status>=300)ApiError(r);return Parse(r.body); }
     Json ExtractAttachment(const std::string& encodedName,const std::string& bytes,
-                           std::atomic<HINTERNET>& active,const std::atomic_bool& cancelled) const {
+                           std::atomic<HINTERNET>& active,const std::atomic_bool& cancelled,
+                           const std::string& profile={}) const {
         if(encodedName.find_first_of("\r\n")!=std::string::npos)throw std::runtime_error("Invalid attachment filename.");
         if(bytes.size()>64ULL*1024*1024)throw std::runtime_error("File is over 64 MB.");
         if(cancelled.load())throw std::runtime_error("Attachment processing was cancelled.");
+        static MayaAttachmentCache<Json> cache;
+        std::string key;
+        if(!profile.empty()) {
+            const auto digest=MayaAttachmentHash(bytes);
+            const auto auth=MayaAttachmentHash(Utf8(cfg.apiKey));
+            if(!digest.empty() && !auth.empty())
+                key=Json::array({Utf8(cfg.ConnectHost()),cfg.port,auth,profile,encodedName,digest}).dump();
+        }
+        Json cached;
+        if(cache.Find(key,cached)) {
+            if(cancelled.load())throw std::runtime_error("Attachment processing was cancelled.");
+            return cached;
+        }
         auto headers=Headers(false)+L"Content-Type: application/octet-stream\r\nX-File-Name: "+Wide(encodedName)+L"\r\n";
         auto session=OpenSession();if(!session)throw std::runtime_error("Maya API connection failed.");
         WinHttpSetTimeouts(session,5000,5000,120000,120000);
@@ -88,7 +103,10 @@ public:
         if(cancelled.load())throw std::runtime_error("Attachment processing was cancelled.");
         if(!sent)throw std::runtime_error("Maya attachment upload failed.");
         if(out.status<200||out.status>=300)ApiError(out);
-        return Parse(out.body);
+        auto result=Parse(out.body);
+        if(result.is_object() && result.contains("kind") && !result.contains("error"))
+            cache.Store(key,result,out.body.size());
+        return result;
     }
     template<class Callback> void Stream(const Json& body,std::atomic<HINTERNET>& active,Callback onEvent,
                                          const std::string& resumeJob={}) const {

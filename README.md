@@ -2,7 +2,7 @@
 
 > **Independent project.** Maya Win-Manager is not affiliated with or endorsed by [Project Maya](https://github.com/mw00/project-maya). It uses the upstream Maya Engine and provides a separate native Windows management application.
 
-**Branch:** Dev | **Version:** 0.0.10 Rev 26 | **Maintainer:** DanielMarius
+**Branch:** Dev | **Version:** 0.0.10 Rev 41 | **Maintainer:** DanielMarius
 
 The optional `MayaPluginCatalog` repository sits beside `WinManager`. It supplies independently updated skill instructions, descriptions and reviewed HTTP MCP connector manifests. Built-in tool implementations remain in the Manager. Plugins/Skills groups Web, GitHub and Hugging Face controls. See the catalog README for the manifest format.
 
@@ -56,7 +56,7 @@ The Companion page provides ten portrait cards. Enable the companion and show it
 
 GitHub Actions publishes unsigned x64 ZIP and installer packages for version tags. The Manager requires trusted local Authenticode signatures for its executables, so an unsigned download cannot run successfully as shipped. Read the signing policy below before installing. The published 0.0.9 and 1.0.9 ZIPs omit the starter skills. The installers include them, and future ZIPs will include them. For those ZIPs, copy the skills folder from the matching source tag beside MayaNative.exe. The installer defaults to Program Files\Maya\MayaWinManager and may require UAC. The Maya Engine is installed separately using the Manager's preflight and upstream setup.
 
-For a local build, install Visual Studio 2022 C++ x64 tools and the Windows SDK, place the source under the Maya root and prepare your local code-signing certificate. Run **.\build.ps1 -CandidateOnly -KeepBuildScratch** to build a signed candidate without replacing a running Manager. Build Broker with **.\Broker\build.ps1 -CandidateOnly** when needed. See [Installation and building](docs/wiki/Installation-and-building.md) for details. The source-tree executables are legacy local builds. Build the current source or use a verified release package.
+For a local build, install Visual Studio 2022 C++ x64 tools and the Windows SDK, place the source under the Maya root and prepare your local code-signing certificate. Run **.\build.ps1 -CandidateOnly -KeepBuildScratch** to build a signed candidate without replacing a running Manager. Build Broker with **.\Broker\build.ps1 -CandidateOnly** when needed. See [Installation and building](docs/wiki/Installation-and-building.md) for details. The current locally signed executables are published directly in the WinManager directory. Open MayaNative.exe there to launch the latest Manager. The matching MayaManagerWorker.exe and MayaMobileBridge.exe belong beside it. The default production build publishes to this directory. Use -CandidateOnly only for staging and verify the signed outputs before publishing.
 
 ## Code signing policy
 

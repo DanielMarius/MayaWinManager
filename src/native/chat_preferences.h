@@ -45,7 +45,7 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
     Json result{{"runtime", "maya-agent"}, {"workspace", ""}, {"tool_approval", "ask"},
                 {"access_mode", "normal"}, {"composer_override", false},
                 {"reasoning", "model"}, {"mcp", false}, {"web_search", true}, {"desktop", false},
-                {"local_tools", true}, {"outlook", false}, {"messaging", false}, {"adguard", false}, {"adguard_url", ""}, {"searxng_url", ""}, {"browser_signed_in", false},
+                {"local_tools", true}, {"host_tools", false}, {"host_ssh_target", ""}, {"host_ssh_directory", ""}, {"host_ssh_auth", "key"}, {"host_ssh_platform", "linux"}, {"host_http_origin", ""}, {"host_embedding_model", ""}, {"outlook", false}, {"messaging", false}, {"adguard", false}, {"adguard_url", ""}, {"searxng_url", ""}, {"browser_signed_in", false},
                 {"mcp_servers", Json::array()}, {"disabled_plugins", Json::array()}, {"mail_archive", false}, {"mobile_approval", false},
                   {"companion", {{"enabled", false}, {"floating", false}, {"instant", false}, {"thinking", "low"}, {"name", "Maya"}, {"style", "balanced"},
                                {"persona", "geralt"}, {"speak", true}, {"schedule_minutes", 0},
@@ -63,6 +63,17 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
         const auto workspace = settings["workspace"].get<std::string>();
         if (workspace.size() <= 32767 && workspace.find('\0') == std::string::npos)
             result["workspace"] = workspace;
+    }
+    for (const auto *key : {"host_ssh_target", "host_ssh_directory", "host_http_origin", "host_embedding_model"})
+        if (settings.contains(key) && settings[key].is_string()) {
+            const auto &value = settings[key].get_ref<const std::string &>();
+            if (value.size() <= 512 && value.find_first_of("\r\n\0", 0, 3) == std::string::npos) result[key] = value;
+        }
+    for (const auto *key : {"host_ssh_auth", "host_ssh_platform"}) {
+        if (!settings.contains(key) || !settings[key].is_string()) continue;
+        const auto value = settings[key].get<std::string>();
+        if (std::string(key) == "host_ssh_auth" && (value == "key" || value == "password")) result[key] = value;
+        if (std::string(key) == "host_ssh_platform" && (value == "linux" || value == "windows")) result[key] = value;
     }
     if (settings.contains("adguard_url") && settings["adguard_url"].is_string())
     {
@@ -83,7 +94,7 @@ inline Json NormalizeHarnessChatSettings(const Json &settings = Json::object())
         if (reasoning == "low" || reasoning == "high" || reasoning == "max")
             result["reasoning"] = reasoning;
     }
-    for (const auto *key : {"mcp", "web_search", "desktop", "mail_archive", "mobile_approval", "local_tools", "outlook", "adguard", "browser_signed_in", "messaging"})
+    for (const auto *key : {"mcp", "web_search", "desktop", "mail_archive", "mobile_approval", "local_tools", "host_tools", "outlook", "adguard", "browser_signed_in", "messaging"})
         if (settings.contains(key) && settings[key].is_boolean()) result[key] = settings[key];
     if (settings.contains("searxng_url") && settings["searxng_url"].is_string())
     {

@@ -9,6 +9,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string>
@@ -219,6 +220,13 @@ inline Json ToolSchemas()
         "Query an existing SQLite database in the selected workspace. Only one read-only SELECT is allowed. Results are limited to 100 rows and credential-like lines are redacted. Requires approval.",
         Json{{"path", {{"type", "string"}, {"maxLength", MaxRelativePathBytes}}},
              {"query", {{"type", "string"}, {"minLength", 1}, {"maxLength", 4000}}}}, Json::array({"path", "query"}));
+    addSchema("workspace_video_frames",
+        "Inspect a local video in the selected workspace using CPU FFmpeg. Returns timestamped images for visual analysis. Use at_seconds for an exact requested time, or count and a time range for sampling. Requires Vision. Audio is not analyzed. Requires approval.",
+        Json{{"path", {{"type", "string"}, {"maxLength", MaxRelativePathBytes}}},
+             {"count", {{"type", "integer"}, {"minimum", 1}, {"maximum", 8}}},
+             {"start_seconds", {{"type", "number"}, {"minimum", 0}}},
+             {"end_seconds", {{"type", "number"}, {"minimum", 0}}},
+             {"at_seconds", {{"type", "number"}, {"minimum", 0}}}}, Json::array({"path"}));
     addSchema("workspace_transcribe",
         "Transcribe a local 16 kHz mono 16-bit PCM WAV of up to 120 seconds using the configured local Whisper executable and model. Requires approval.",
         Json{{"path", {{"type", "string"}, {"maxLength", MaxRelativePathBytes}}}}, Json::array({"path"}));
@@ -311,6 +319,22 @@ inline bool ToolArgumentsValid(const std::string &name, const Json &arguments, s
     }
     if (name == "workspace_list")
         return arguments.size() <= 1 && validPath(true) ? true : fail("workspace_list accepts only an optional relative path.");
+    if (name == "workspace_video_frames")
+    {
+        if (!arguments.contains("path") || !validPath(false) || arguments.size() > 4 ||
+            (arguments.contains("at_seconds") && arguments.size() != 2))
+            return fail("Provide a safe relative video path and either a timestamp or sampling settings.");
+        for (auto it = arguments.begin(); it != arguments.end(); ++it)
+        {
+            if (it.key() == "path") continue;
+            if (it.key() == "count") {
+                if (!it.value().is_number_integer() || it.value() < 1 || it.value() > 8) return false;
+            } else if (it.key() == "start_seconds" || it.key() == "end_seconds" || it.key() == "at_seconds") {
+                if (!it.value().is_number() || it.value().get<double>() < 0 || it.value().get<double>() > 1e9) return false;
+            } else return false;
+        }
+        return !arguments.contains("end_seconds") || arguments["end_seconds"].get<double>() > arguments.value("start_seconds", 0.0);
+    }
     if (name == "workspace_read" || name == "workspace_transcribe")
         return arguments.size() == 1 && arguments.contains("path") && arguments["path"].is_string() &&
             SafeRelativePath(arguments["path"].get<std::string>(), false)
@@ -774,12 +798,15 @@ inline fs::path FindDevelopmentProgram(const std::string &program)
     throw std::runtime_error("The requested development program was not found on the absolute PATH.");
 }
 
-inline std::string RunDevelopmentTool(const fs::path &root, const Json &arguments, const std::atomic_bool *cancelled)
+inline std::string RunDevelopmentTool(const fs::path &root, const Json &arguments, const std::atomic_bool *cancelled,
+                                      const fs::path &executableOverride = {},
+                                      const std::map<std::wstring, std::wstring> &environment = {},
+                                      const std::string &inputText = {}, DWORD timeoutMs = 60000)
 {
     const auto cwd = ResolveWorkspacePath(root, arguments.value("cwd", std::string()), true);
     std::error_code ec;
     if (!fs::is_directory(cwd, ec) || ec) throw std::runtime_error("Command directory is unavailable.");
-    const auto exe = FindDevelopmentProgram(arguments.at("program").get<std::string>());
+    const auto exe = executableOverride.empty() ? FindDevelopmentProgram(arguments.at("program").get<std::string>()) : executableOverride;
     std::wstring command = maya_agent_mcp_stdio::QuoteWindowsArgument(exe.wstring());
     for (const auto &arg : arguments.at("args"))
         command += L" " + maya_agent_mcp_stdio::QuoteWindowsArgument(Wide(arg.get<std::string>()));
@@ -792,7 +819,16 @@ inline std::string RunDevelopmentTool(const fs::path &root, const Json &argument
     struct Handle { HANDLE h; ~Handle() { if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h); } } read{readPipe}, write{writePipe};
     if (!SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0))
         throw std::runtime_error("Could not protect the command output pipe.");
-    Handle input{CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &security, OPEN_EXISTING, 0, nullptr)};
+    HANDLE inputRead = nullptr, inputWrite = nullptr;
+    if (!inputText.empty()) {
+        if (inputText.size() > 4096 || !CreatePipe(&inputRead, &inputWrite, &security, 0))
+            throw std::runtime_error("Could not create the command input pipe.");
+        if (!SetHandleInformation(inputWrite, HANDLE_FLAG_INHERIT, 0)) {
+            CloseHandle(inputRead); CloseHandle(inputWrite);
+            throw std::runtime_error("Could not protect the command input pipe.");
+        }
+    } else inputRead = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &security, OPEN_EXISTING, 0, nullptr);
+    Handle input{inputRead}, inputWriter{inputWrite};
     Handle job{CreateJobObjectW(nullptr, nullptr)};
     if (input.h == INVALID_HANDLE_VALUE || !job.h) throw std::runtime_error("Could not create the command job.");
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -818,10 +854,29 @@ inline std::string RunDevelopmentTool(const fs::path &root, const Json &argument
     startup.StartupInfo.hStdOutput = writePipe;
     startup.StartupInfo.hStdError = writePipe;
     startup.lpAttributeList = attributes;
+    std::vector<std::wstring> envEntries;
+    std::vector<wchar_t> envBlock;
+    if (!environment.empty()) {
+        LPWCH current = GetEnvironmentStringsW();
+        if (!current) throw std::runtime_error("Could not read the command environment.");
+        for (const wchar_t *entry = current; *entry; entry += wcslen(entry) + 1) {
+            std::wstring item(entry);
+            bool overridden = false;
+            for (const auto &kv : environment)
+                if (item.size() > kv.first.size() && item[kv.first.size()] == L'=' &&
+                    _wcsnicmp(item.c_str(), kv.first.c_str(), kv.first.size()) == 0) { overridden = true; break; }
+            if (!overridden) envEntries.push_back(std::move(item));
+        }
+        FreeEnvironmentStringsW(current);
+        for (const auto &kv : environment) envEntries.push_back(kv.first + L"=" + kv.second);
+        std::sort(envEntries.begin(), envEntries.end(), [](const auto &a, const auto &b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; });
+        for (const auto &entry : envEntries) { envBlock.insert(envBlock.end(), entry.begin(), entry.end()); envBlock.push_back(0); }
+        envBlock.push_back(0);
+    }
     PROCESS_INFORMATION process{};
     if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE,
-                        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
-                        nullptr, cwd.c_str(), &startup.StartupInfo, &process))
+                        CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                        envBlock.empty() ? nullptr : envBlock.data(), cwd.c_str(), &startup.StartupInfo, &process))
         throw std::runtime_error("Could not start the approved development command.");
     Handle processHandle{process.hProcess}, threadHandle{process.hThread};
     if (!AssignProcessToJobObject(job.h, process.hProcess))
@@ -832,7 +887,14 @@ inline std::string RunDevelopmentTool(const fs::path &root, const Json &argument
     if (ResumeThread(process.hThread) == static_cast<DWORD>(-1))
         throw std::runtime_error("Could not resume the contained development command.");
     CloseHandle(write.h); write.h = nullptr;
-    const auto deadline = GetTickCount64() + 60000;
+    if (inputWriter.h) {
+        DWORD written = 0;
+        const BOOL sent = WriteFile(inputWriter.h, inputText.data(), static_cast<DWORD>(inputText.size()), &written, nullptr);
+        CloseHandle(inputWriter.h); inputWriter.h = nullptr;
+        if (!sent || written != inputText.size()) throw std::runtime_error("Could not send command input.");
+    }
+    CloseHandle(input.h); input.h = nullptr;
+    const auto deadline = GetTickCount64() + timeoutMs;
     std::string output;
     char buffer[4096];
     bool truncated = false, interrupted = false, processExited = false;

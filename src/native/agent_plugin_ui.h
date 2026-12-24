@@ -685,7 +685,22 @@ normal_command:
             else if (c.kind == "MCP")
                 MessageBoxW(g_hwnd, L"Each connector call requires approval. To change its connection or credentials, import its configuration again from Chat defaults.", W(c.title).c_str(), MB_OK | MB_ICONINFORMATION);
             else if (c.id == "maya.vision")
-                MessageBoxW(g_hwnd, L"This switch controls image and video input for Maya Agent. Maya Engine must also report the matching Vision capability. Engine settings are managed separately in Maya.", W(c.title).c_str(), MB_OK | MB_ICONINFORMATION);
+            {
+                try {
+                    const auto plugin = maya_agent_video_tools::PluginDirectory(g_managerRoot);
+                    const auto current = maya_agent_video_tools::ConfiguredBin(plugin);
+                    const auto folder = PromptText(g_hwnd, L"Video vision · FFmpeg",
+                        L"Absolute folder containing ffmpeg.exe and ffprobe.exe. Leave empty for automatic discovery.", current, false);
+                    if (!folder) return true;
+                    maya_agent_video_tools::SaveBin(plugin, *folder);
+                    SetText(g_status, L"Video tool path saved. Decoding uses CPU and bounded system RAM.");
+                    if (!maya_agent_video_tools::Resolve(plugin, false) &&
+                        MessageBoxW(g_hwnd, L"Download and install the verified CPU FFmpeg package now?", L"Video vision", MB_YESNO | MB_ICONQUESTION) == IDYES)
+                        BeginJob(J_VIDEO_PACKAGE, L"video-install", false);
+                } catch (const std::exception &error) {
+                    MessageBoxW(g_hwnd, W(error.what()).c_str(), L"Video vision", MB_OK | MB_ICONWARNING);
+                }
+            }
             else if (c.id == "maya.web-research")
             {
                 auto endpoint = PromptText(g_hwnd, L"Web research", L"Optional SearXNG base URL. Leave empty to use the built-in search providers.",
@@ -719,6 +734,57 @@ normal_command:
             else if (c.id == "maya.desktop")
                 MessageBoxW(g_hwnd, L"Use the individual switches on this page to choose which Windows controls Maya Agent can offer. "
                     L"Actions requiring approval still show a review before execution.", L"Windows application controls", MB_OK | MB_ICONINFORMATION);
+            else if (c.id == "maya.host-tools")
+            {
+                auto settings = g_harnessPrefs;
+                auto target = PromptText(g_hwnd, L"System and local connections", L"Optional SSH target, such as user@192.168.1.9. The host key must already be in known_hosts.", W(settings.value("host_ssh_target", std::string())), false);
+                if (!target) return true;
+                if (!target->empty() && !maya_agent_host::SafeTarget(Utf8(*target))) {
+                    MessageBoxW(g_hwnd, L"Use a user and private IPv4 address without a port.", L"SSH", MB_ICONWARNING); return true;
+                }
+                if (!target->empty()) {
+                    auto platform = PromptText(g_hwnd, L"SSH remote system", L"Choose the remote system.", W(settings.value("host_ssh_platform", std::string("linux"))), false,
+                        {{L"Linux", L"linux"}, {L"Windows", L"windows"}});
+                    if (!platform) return true;
+                    auto auth = PromptText(g_hwnd, L"SSH authentication", L"Use an existing OpenSSH key or a password stored in Windows Credential Manager.", W(settings.value("host_ssh_auth", std::string("key"))), false,
+                        {{L"OpenSSH key", L"key"}, {L"Password", L"password"}});
+                    if (!auth) return true;
+                    settings["host_ssh_platform"] = Utf8(*platform);
+                    settings["host_ssh_auth"] = Utf8(*auth);
+                    if (*auth == L"password" || (*platform == L"linux" && MessageBoxW(g_hwnd, L"Save a password for optional sudo?", L"SSH sudo", MB_YESNO | MB_ICONQUESTION) == IDYES)) {
+                        auto password = PromptText(g_hwnd, L"SSH password", L"Stored in Windows Credential Manager for this SSH target.", L"", false, {}, true);
+                        if (!password) return true;
+                        const bool ok = maya_agent_mcp_config::WriteCredential(maya_agent_host::SshCredential(Utf8(*target)), *password);
+                        SecureZeroMemory(password->data(), password->size() * sizeof(wchar_t));
+                        if (!ok) { MessageBoxW(g_hwnd, L"Could not save the SSH password.", L"SSH", MB_ICONWARNING); return true; }
+                    }
+                }
+                auto directory = PromptText(g_hwnd, L"SSH starting directory", L"Absolute remote directory for commands. This is not a sandbox.", W(settings.value("host_ssh_directory", std::string())), false);
+                if (!directory) return true;
+                if (!target->empty() && !(settings.value("host_ssh_platform", std::string("linux")) == "windows" ? maya_agent_host::SafeWindowsDirectory(Utf8(*directory)) : maya_agent_host::SafeDirectory(Utf8(*directory)))) {
+                    MessageBoxW(g_hwnd, L"Enter an absolute directory without .. components.", L"SSH", MB_ICONWARNING); return true;
+                }
+                auto origin = PromptText(g_hwnd, L"Local API", L"Optional private HTTP(S) origin, such as http://127.0.0.1:8082. No path or credentials.", W(settings.value("host_http_origin", std::string())), false);
+                if (!origin) return true;
+                if (!origin->empty()) {
+                    try { (void)maya_agent_services::ParseAddress(Utf8(*origin)); }
+                    catch (const std::exception &e) { MessageBoxW(g_hwnd, W(e.what()).c_str(), L"Local API", MB_ICONWARNING); return true; }
+                }
+                auto embedding = PromptText(g_hwnd, L"Local embeddings", L"Optional model ID for the API's /v1/embeddings endpoint.", W(settings.value("host_embedding_model", std::string())), false);
+                if (!embedding) return true;
+                settings["host_embedding_model"] = Utf8(*embedding);
+                settings["host_ssh_target"] = Utf8(*target);
+                settings["host_ssh_directory"] = Utf8(*directory);
+                settings["host_http_origin"] = Utf8(*origin);
+                if (!origin->empty() && MessageBoxW(g_hwnd, L"Set or replace a bearer token for this API? Leave it unchanged for unauthenticated APIs.", L"Local API", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                    auto token = PromptText(g_hwnd, L"Local API token", L"Stored in Windows Credential Manager for this origin.", L"", false, {}, true);
+                    if (!token) return true;
+                    const bool ok = maya_agent_mcp_config::WriteCredential(maya_agent_host::HttpCredential(Utf8(*origin)), *token);
+                    SecureZeroMemory(token->data(), token->size() * sizeof(wchar_t));
+                    if (!ok) { MessageBoxW(g_hwnd, L"Could not save the API token.", L"Local API", MB_ICONWARNING); return true; }
+                }
+                if (Save(settings)) SetText(g_status, L"System and local connection settings saved.");
+            }
             else if (c.id == "maya.local-assistant")
             {
                 try
@@ -866,6 +932,7 @@ normal_command:
             if (c.id == "maya.broker-media") settings["mcp"] = !c.enabled;
             if (c.id == "maya.mail-archive") settings["mail_archive"] = !c.enabled;
             if (c.id == "maya.local-assistant") settings["local_tools"] = !c.enabled;
+            if (c.id == "maya.host-tools") settings["host_tools"] = !c.enabled;
             if (c.id == "maya.outlook") settings["outlook"] = !c.enabled;
             if (c.id == "maya.messaging") settings["messaging"] = !c.enabled;
             if (c.id == "maya.adguard") {

@@ -22,6 +22,7 @@ enum class Kind
     workspace,
     desktop,
     local,
+    host,
     outlook,
     skill,
     broker,
@@ -36,6 +37,7 @@ inline bool Deferred(Kind kind) noexcept
 inline bool RequiresPerCallApproval(Kind kind, const std::string &name = {}) noexcept
 {
     return kind == Kind::broker || kind == Kind::externalMcp || kind == Kind::desktop || kind == Kind::outlook ||
+           (kind == Kind::host && (name == "ssh_connect" || name == "ssh_exec" || name == "http_request" || name == "local_semantic" || name == "process_manage")) ||
            (kind == Kind::local && name != "local_clock" && name != "calendar_list") ||
            (kind == Kind::catalog && (name.rfind("adguard_", 0) == 0 || name == "message_send")) ||
            (kind == Kind::catalog && (name == "huggingface_inference" || name == "huggingface_accounts" ||
@@ -43,13 +45,15 @@ inline bool RequiresPerCallApproval(Kind kind, const std::string &name = {}) noe
             name == "huggingface_model_card" || name == "huggingface_file_download" ||
             name == "huggingface_repo_create" || name == "huggingface_file_upload" || name == "huggingface_space_action")) ||
            (kind == Kind::web && (name == "browser_click" || name == "browser_type")) ||
-           (kind == Kind::workspace && (name == "workspace_edit" || name == "workspace_create" || name == "workspace_run" || name == "workspace_shell" || name == "workspace_sqlite" || name == "workspace_transcribe" || name == "workspace_semantic" ||
+           (kind == Kind::workspace && (name == "video_tools_configure" || name == "video_tools_install" || name == "workspace_edit" || name == "workspace_create" || name == "workspace_run" || name == "workspace_shell" || name == "workspace_sqlite" || name == "workspace_transcribe" || name == "workspace_video_frames" || name == "workspace_semantic" ||
                                            (name == "workspace_git" /* status is also reviewed in normal mode */) ||
                                            name.rfind("mail_archive_", 0) == 0));
 }
 
 inline bool RequiresApprovalForAccess(Kind kind, const std::string &name, const std::string &access) noexcept
 {
+    if ((kind == Kind::host && name == "process_manage") || (kind == Kind::local && name == "log_watch"))
+        return true; // Process lifecycle and persistent watches always need a live approval.
     if (access == "full") return false;
     return RequiresPerCallApproval(kind, name);
 }
@@ -103,7 +107,7 @@ inline const std::vector<PluginCatalogEntry> &PluginCatalog()
          "Maya Win-Manager source", "0.0.8-dev", "Compiled into the Manager executable; no external payload.",
          "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
          "Windows x64", {"user-selected workspace folder"},
-         {"workspace_info", "workspace_list", "workspace_search", "workspace_read", "workspace_sqlite", "workspace_transcribe", "workspace_semantic", "workspace_tail", "workspace_edit", "workspace_create", "workspace_run", "workspace_git", "workspace_shell"},
+         {"workspace_info", "workspace_list", "workspace_search", "workspace_read", "workspace_sqlite", "workspace_transcribe", "workspace_video_frames", "workspace_semantic", "workspace_tail", "workspace_edit", "workspace_create", "workspace_run", "workspace_git", "workspace_shell"},
          {"workspace read access and individually approved edits and development commands"}, false, true},
         {"maya.mail-archive", "Mail archive",
          PluginKind::nativeTool, "Read and search exported EML messages in the selected workspace with approval.",
@@ -145,13 +149,20 @@ inline const std::vector<PluginCatalogEntry> &PluginCatalog()
          "Windows x64", {"Windows UI Automation", "explicit opt-in"},
          {"desktop_apps", "desktop_open_app", "desktop_windows", "desktop_inspect", "desktop_invoke", "desktop_set_text", "desktop_screenshot"},
          {"approved access to application titles and controls", "approved control actions"}, false, true},
+        {"maya.host-tools", "System and local connections", PluginKind::nativeTool,
+         "Inspect system metrics and processes, call a configured private API, or run approved SSH commands with a key or stored password.",
+         "Maya Win-Manager source", "0.0.10", "Compiled into the Manager executable.",
+         "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
+         "Windows x64", {"Windows OpenSSH for SSH", "configured private API or SSH host for connections"},
+         {"system_metrics", "process_list", "process_manage", "ssh_connect", "ssh_exec", "http_request", "local_semantic"},
+         {"read system information", "approved private API and SSH requests"}, false, true},
         {"maya.local-assistant", "Memory, calendar and notifications", PluginKind::nativeTool,
          "Save non-secret preferences, schedule local reminders and show Windows notifications.",
          "Maya Win-Manager source", "0.0.10", "Compiled into the Manager executable.",
          "See repository LICENSE", "Maya Win-Manager", TrustTier::managerBuiltin,
          "Windows x64", {"Windows notification area and user data directory"},
-         {"local_clock", "memory_get", "memory_set", "notify_user", "reminder_create", "reminder_cancel", "calendar_create", "calendar_list"},
-         {"local encrypted preferences and calendar", "Windows notifications"}, false, true},
+         {"local_clock", "memory_get", "memory_set", "notify_user", "reminder_create", "reminder_cancel", "calendar_create", "calendar_list", "scheduled_task", "log_watch"},
+         {"local encrypted preferences and calendar", "Windows notifications", "selected workspace for scheduled jobs"}, false, true},
         {"maya.adguard", "AdGuard Home", PluginKind::nativeTool,
          "Inspect DNS statistics and query logs, manage filter subscriptions and add custom rules to the configured AdGuard Home server.",
          "Maya Win-Manager source", "0.0.10", "Compiled into the Manager executable.",
@@ -458,6 +469,14 @@ public:
                 if ((send && name == "outlook_mail_send") || (draft && name == "outlook_mail_draft") ||
                     (read && (name == "outlook_mail_read" || name == "mail_archive_read"))) capabilityScore += 12;
             }
+            if ((hasWord("ssh") || hasWord("remote")) && (hasWord("key") || hasWord("connect") || hasWord("passwordless")) && name == "ssh_connect") capabilityScore += 55;
+            if ((hasWord("ssh") || hasWord("malkah") || hasWord("remote")) && name == "ssh_exec") capabilityScore += 40;
+            if ((hasWord("http") || hasWord("api") || hasWord("endpoint")) && name == "http_request") capabilityScore += 40;
+            if ((hasWord("gpu") || hasWord("vram") || hasWord("ram") || hasWord("metrics") || hasWord("hardware")) && name == "system_metrics") capabilityScore += 40;
+            if ((hasWord("process") || hasWord("processes") || hasWord("pid")) && name == "process_list") capabilityScore += 40;
+            if ((hasWord("restart") || hasWord("stop") || hasWord("start")) && hasWord("maya") && name == "process_manage") capabilityScore += 40;
+            if ((hasWord("semantic") || hasWord("embedding") || hasWord("embeddings")) && hasWord("local") && name == "local_semantic") capabilityScore += 40;
+            if ((hasWord("pdf") || hasWord("docx") || hasWord("spreadsheet") || hasWord("xlsx")) && name == "workspace_read") capabilityScore += 35;
             if (memory && name.rfind("memory_", 0) == 0) capabilityScore += 20;
             if (messaging && name == "message_send") capabilityScore += 20;
             if (calendar && (name.rfind("calendar_", 0) == 0 || name.rfind("outlook_calendar_", 0) == 0)) capabilityScore += 20;
@@ -467,6 +486,8 @@ public:
             if (sqlite && name == "workspace_sqlite") capabilityScore += 30;
             if (bulkWeb && name == "web_fetch_many") capabilityScore += 30;
             if (transcribe && name == "workspace_transcribe") capabilityScore += 30;
+            if ((hasWord("video") || hasWord("frames") || hasWord("footage")) && name == "workspace_video_frames") capabilityScore += 30;
+            if ((hasWord("watch") || hasWord("monitor") || hasWord("logs")) && name == "log_watch") capabilityScore += 30;
             if (semantic && name == "workspace_semantic") capabilityScore += 30;
             if (create && (name == "workspace_create" || name == "calendar_create" ||
                            name == "outlook_calendar_create")) capabilityScore += 8;

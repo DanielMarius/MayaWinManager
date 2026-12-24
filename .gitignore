@@ -25,6 +25,13 @@
 /Broker/slots/
 /Broker/runtime/
 
+# Managed FFmpeg downloads and machine-local plugin settings.
+/plugins/video-analysis/ffmpeg/
+/plugins/video-analysis/install.lock
+/plugins/video-analysis/config.json
+/plugins/video-analysis/config-*.tmp
+/plugins/video-analysis/config-backup-*.json
+
 # Local compiler scratch and diagnostics.
 /runtime/
 .build-*/
@@ -63,3 +70,6 @@ src/android/**/build/
 src/android/local.properties
 *.jks
 *.keystore
+
+# Local SSH profiles contain private keys.
+/local-data/
