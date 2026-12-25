@@ -11,15 +11,41 @@ foreach ($root in @($source, $dest)) {
     if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unsafe root: $root" }
 }
 $rg = (Get-Command rg.exe -ErrorAction Stop).Source
-$found = @(& $rg --files --hidden --no-ignore -g MayaNative.exe -g MayaManagerWorker.exe -g MayaMobileBridge.exe -g MayaBroker.exe -g '*.apk' -- $source)
+$found = @(& $rg --files --hidden --no-ignore -g MayaNative.exe -g MayaManagerWorker.exe -g MayaMobileBridge.exe -g MayaBroker.exe -g MayaBroker.verify.exe -g MayaNative-polished.exe -g MayaManager.exe -g MayaControl.exe -g 'MayaWinManager-*-Setup*.exe' -g 'MayaWinManager-*-win-x64*.zip' -g '*Tests.exe' -g '*Test.exe' -g '*_tests.exe' -g '*_smoke.exe' -g 'MayaNative-validation.exe' -g '*.apk' -- $source)
 if ($LASTEXITCODE -gt 1) { throw 'Build inventory failed.' }
 $processes = @(Get-CimInstance Win32_Process)
 $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+# The old migration archive contains compiler outputs alongside preserved source and test data.
+$legacy = Join-Path $source 'legacy-maya-xs-migration-20261216\residual-native'
+if (Test-Path -LiteralPath $legacy -PathType Container) {
+    foreach ($group in Get-ChildItem -LiteralPath $legacy -Directory -Force) {
+        $command = Join-Path $group.FullName 'compile.cmd'
+        if (!(Test-Path -LiteralPath $command -PathType Leaf)) { continue }
+        $text = Get-Content -LiteralPath $command -Raw
+        $outputs = [regex]::Matches($text, '/Fe"([^"]+)"', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        foreach ($output in $outputs) {
+            $name = [IO.Path]::GetFileName($output.Groups[1].Value)
+            if ([IO.Path]::GetExtension($name) -ne '.exe') { continue }
+            foreach ($folder in @($group.FullName, (Join-Path $group.FullName 'obj'), (Join-Path $group.FullName 'install-test-obj'))) {
+                $file = Join-Path $folder $name
+                if (Test-Path -LiteralPath $file -PathType Leaf) { [void]$paths.Add($file) }
+            }
+        }
+        foreach ($folder in @($group.FullName, (Join-Path $group.FullName 'obj'), (Join-Path $group.FullName 'install-test-obj'))) {
+            if (!(Test-Path -LiteralPath $folder -PathType Container)) { continue }
+            if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            foreach ($file in Get-ChildItem -LiteralPath $folder -File -Force |
+                Where-Object Extension -in @('.obj','.res','.pdb','.lib','.exp')) {
+                [void]$paths.Add($file.FullName)
+            }
+        }
+    }
+}
 foreach ($path in $found) {
     $full = [IO.Path]::GetFullPath($path)
     if (!$full.StartsWith($source + '\', 'OrdinalIgnoreCase')) { throw 'Inventory escaped source root.' }
     $relative = [IO.Path]::GetRelativePath($source, $full)
-    if ($relative -match '^(Broker[\\/](bin|build-cache|backups)|build-cache)[\\/]') { continue }
+    if ($relative -match '(^|[\\/])(node_modules|\.git|\.venv|build-cache)([\\/]|$)|^(Broker[\\/](bin|backups|record-backups))[\\/]') { continue }
     [void]$paths.Add($full)
     if ([IO.Path]::GetExtension($full) -eq '.exe') {
         $base = [IO.Path]::GetFileNameWithoutExtension($full)

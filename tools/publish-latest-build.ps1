@@ -17,7 +17,8 @@ foreach ($name in $names) {
 }
 if (!$PSCmdlet.ShouldProcess($root, "Publish signed v$version Rev $revision")) { return }
 $backupRoot = Join-Path (Split-Path -Parent $root) '_codex-backups'
-if (!(Test-Path -LiteralPath $backupRoot -PathType Container)) { throw 'Verified backup root is required.' }
+[IO.Directory]::CreateDirectory($backupRoot) | Out-Null
+if ((Get-Item -LiteralPath $backupRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Backup root cannot be a reparse point.' }
 $backup = Join-Path $backupRoot ('WinManager-publish-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $backup) { throw 'Backup path already exists.' }
 [IO.Directory]::CreateDirectory($backup) | Out-Null
