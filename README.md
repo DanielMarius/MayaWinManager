@@ -60,7 +60,11 @@ For a local build, install Visual Studio 2022 C++ x64 tools and the Windows SDK,
 
 ## Build storage
 
-Successful Windows builds retain the ten newest complete Manager builds. The retention script protects active and unrecognized output. Run tools/build-retention.ps1 to preview, or add -Apply to remove eligible output. See [builds/README.md](builds/README.md).
+Builds are retained in the configured storage directory. On Daniel’s PC this is `D:\maya\WinManager\builds` through the ignored `local-data/build-storage.json`. Set `MAYA_WINMANAGER_BUILD_ROOT` to an absolute path to override it. Other machines default to `builds/` beside the source. Run `tools/build-retention.ps1` to count retained revision directories. Automatic deletion is disabled. A production build copies the latest signed Manager, Worker and Mobile Bridge beside the source. Broker runtime copies remain at their installed paths. See [builds/README.md](builds/README.md).
+
+### Agent personalization
+
+Chat Defaults provides separate user and agent card colors. Data shows saved agent memories with Edit and Delete controls. Edit SOUL.md on Data to set the agent name and response style for new agent requests. The per-user copy is stored with agent data and existing identities are backed up before editing. Plugins/Skills → Hooks & activity shows lifecycle attachment points and recent events from this Manager session. Tool arguments and results are excluded from the hook log. Broker is available under Settings.
 
 ## Code signing policy
 

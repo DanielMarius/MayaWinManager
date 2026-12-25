@@ -73,6 +73,7 @@ bool Capture(HWND h, const fs::path &path, bool pairing = false)
         }
         else SendMessageW(*it, WM_PRINT, reinterpret_cast<WPARAM>(dc),
                           PRF_CLIENT | PRF_CHILDREN | PRF_ERASEBKGND | PRF_NONCLIENT);
+        if (*it == g_transcript && g_page == CHAT) maya_personalization::DrawCards(*it, dc);
         RestoreDC(dc, saved);
     }
     SelectObject(dc, previous);
@@ -280,6 +281,11 @@ bool RunAgentFixture(HWND h, const fs::path &output)
         server.release = true;
         const bool done = pump([] { return g_busy == J_NONE; }, 12000);
         server.Finish();
+        const auto hookEvents = maya_hooks::Snapshot();
+        for (const auto *stage : {"request", "dispatch", "result"})
+            if (std::none_of(hookEvents.begin(), hookEvents.end(), [stage](const auto &event) {
+                return event.hook == stage && event.tool == "workspace_read";
+            })) throw std::runtime_error("A real workspace tool lifecycle hook was not recorded.");
         if (!liveCapture || !done || g_chats[0].messages.size() != 2 || !g_answer.error.empty() ||
             g_answer.text != "The file contains MAYA_FIXTURE_42." || g_toolLinks.empty() ||
             g_answer.tools.empty() || !g_answer.tools[0].value("ok", false))
@@ -404,9 +410,59 @@ int wmain()
     RenderChat(true);
     if (g_toolLinks.empty() || !Capture(h, output / L"chat-tool-expanded.png")) return 13;
 
+    // Test actual rich-edit paragraph alignment and configurable colors in the isolated UI.
+    maya_personalization::userColor = RGB(48, 62, 94);
+    maya_personalization::agentColor = RGB(35, 68, 78);
+    RenderChat(true);
+    if (g_userMessageRanges.empty() || g_assistantMessageRanges.empty()) return 20;
+    auto alignment = [](LONG at) {
+        CHARRANGE range{at, at}; SendMessageW(g_transcript, EM_EXSETSEL, 0, (LPARAM)&range);
+        PARAFORMAT2 format{}; format.cbSize = sizeof(format);
+        SendMessageW(g_transcript, EM_GETPARAFORMAT, 0, (LPARAM)&format);
+        return format.wAlignment;
+    };
+    if (alignment(g_userMessageRanges.front().start) != PFA_RIGHT ||
+        alignment(g_assistantMessageRanges.front().start) != PFA_LEFT ||
+        !Capture(h, output / L"chat-custom-colors.png")) return 21;
+    {
+        Bitmap capture((output / L"chat-custom-colors.png").c_str());
+        unsigned userPixels = 0, agentPixels = 0;
+        UINT userLeft = capture.GetWidth(), userRight = 0, agentLeft = capture.GetWidth(), agentRight = 0;
+        for (UINT y = 0; y < capture.GetHeight(); y += 4)
+            for (UINT x = 0; x < capture.GetWidth(); x += 4)
+            {
+                Color pixel; if (capture.GetPixel(x, y, &pixel) != Ok) continue;
+                if (pixel.GetR() == 48 && pixel.GetG() == 62 && pixel.GetB() == 94) { ++userPixels; userLeft = std::min(userLeft, x); userRight = std::max(userRight, x); }
+                if (pixel.GetR() == 35 && pixel.GetG() == 68 && pixel.GetB() == 78) { ++agentPixels; agentLeft = std::min(agentLeft, x); agentRight = std::max(agentRight, x); }
+            }
+        if (userPixels < 100 || agentPixels < 100 || userLeft <= agentLeft + 20 || agentRight + 20 >= userRight) return 29;
+        Json prefs = Json::object(); maya_personalization::SaveColors(prefs);
+        maya_personalization::LoadColors(prefs);
+        if (maya_personalization::userColor != RGB(48, 62, 94) ||
+            maya_personalization::agentColor != RGB(35, 68, 78)) return 30;
+    }
+    const auto testData = isolatedData / L"agent-fixture"; fs::create_directory(testData);
+    Json data = maya_agent_local::Load(testData); data["memory"]["city"] = "Oradea";
+    maya_agent_local::Save(testData, data);
+    data = maya_agent_local::Load(testData); if (data["memory"]["city"] != "Oradea") return 22;
+    data["memory"]["city"] = "Timisoara"; maya_agent_local::Save(testData, data);
+    data = maya_agent_local::Load(testData); if (data["memory"]["city"] != "Timisoara") return 23;
+    data["memory"].erase("city"); maya_agent_local::Save(testData, data);
+    if (!maya_agent_local::Load(testData)["memory"].empty()) return 24;
+    maya_personalization::SaveSoul(testData, "Name: Ada\nSpeak clearly.\n");
+    if (maya_personalization::ReadSoul(testData) != "Name: Ada\nSpeak clearly.\n") return 25;
+    maya_personalization::SaveSoul(testData, "Name: Ada\nBe concise.\n");
+    if (maya_personalization::ReadSoul(testData) != "Name: Ada\nBe concise.\n") return 26;
+    maya_hooks::Record("dispatch", maya_hooks::Owner("workspace_read"), "workspace_read", "running");
+    if (maya_hooks::Snapshot().empty() || maya_hooks::Snapshot().back().hook != "dispatch") return 27;
+    g_page = DATA; maya_personalization::memories = {{"city", "Oradea"}, {"units", "Celsius"}};
+    maya_personalization::PopulateMemoryCards();
+    SetPageControls(); Layout();
+    if (!Capture(h, output / L"memory-cards.png")) return 28;
     g_page = PLUGINS_SKILLS;
     maya_plugin_ui::Refresh(); SetPageControls(); Layout();
-    if (!Capture(h, output / L"plugins-skills.png")) return 7;
+    if (maya_plugin_ui::PageCapacity() != 4 * maya_plugin_ui::catalogColumns ||
+        !Capture(h, output / L"plugins-skills.png")) return 7;
     const auto &cards = maya_plugin_ui::cards;
     const auto web = std::find_if(cards.begin(), cards.end(), [](const auto &c) { return c.id == "maya.web-research"; });
     if (web == cards.end()) return 8;

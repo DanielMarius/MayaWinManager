@@ -32,7 +32,8 @@ if (-not $dataRoot.Equals([IO.Path]::GetFullPath($expectedDataRoot), [StringComp
     throw "Broker data output must use the installation's approved writable root: $expectedDataRoot"
 }
 $mayaRoot = Split-Path -Parent $managerRoot
-$cacheRoot = Join-Path $dataRoot 'builds\Broker\build-cache'
+ . (Join-Path $managerRoot 'tools\build-storage.ps1')
+$cacheRoot = Join-Path (Get-MayaBuildStorageRoot $managerRoot) 'Broker\build-cache'
 $sourceRoot = Join-Path $cacheRoot 'stable-diffusion.cpp'
 $buildTempRoot = Join-Path $cacheRoot 'msbuild-temp'
 $buildRoot = $null
@@ -167,7 +168,11 @@ if ($unsupportedArchitectures.Count -gt 0) {
 }
 $cudaArchitectureKey = $cudaArchitectures -join ';'
 $cudaArchitectureLabel = $cudaArchitectures -join ', '
-$buildRoot = Join-Path $cacheRoot ("stable-diffusion-cuda-$cudaVersion-sm-" + ($cudaArchitectures -join '-'))
+# CMake caches contain absolute paths. Use a fresh cache when storage moves.
+$sha = [Security.Cryptography.SHA256]::Create()
+try { $cacheKey = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($cacheRoot.ToLowerInvariant()))).Replace('-', '').Substring(0, 10).ToLowerInvariant() }
+finally { $sha.Dispose() }
+$buildRoot = Join-Path $cacheRoot ("stable-diffusion-cuda-$cudaVersion-sm-" + ($cudaArchitectures -join '-') + '-' + $cacheKey)
 $vswhere = Join-Path $VisualStudioInstance 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
 if (!(Test-Path -LiteralPath $vswhere -PathType Leaf) -and !(Test-Path -LiteralPath (Join-Path $VisualStudioInstance 'VC\Auxiliary\Build\vcvars64.bat') -PathType Leaf)) {
     throw 'The Visual Studio 2022 x64 C++ build tools were not found.'

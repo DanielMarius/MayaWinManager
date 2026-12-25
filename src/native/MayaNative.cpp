@@ -28,6 +28,7 @@
 #include "chat_stream_delta.h"
 #include "maya_agent.h"
 #include "maya_agent_catalog.h"
+#include "agent_hooks.h"
 #include "maya_agent_web.h"
 #include "maya_agent_images.h"
 #include "maya_agent_webview.h"
@@ -152,6 +153,8 @@
 #include <uxtheme.h>
 
 namespace fs = std::filesystem;
+LONG RichTextLength(HWND control) noexcept;
+namespace maya_personalization { void AppendSoul(Json &messages); void LoadMemory(); void DrawCards(HWND h, HDC dc); }
 
 fs::path FindMayaRoot(fs::path candidate)
 {
@@ -2631,7 +2634,14 @@ LRESULT CALLBACK TranscriptSubclassProc(HWND h, UINT message, WPARAM w, LPARAM l
             true, TranscriptAtBottom(h), g_chatFollowLatest);
         UpdateJumpLatest();
     }
-    if (message == WM_PAINT) DrawInlineImagePreviews(h);
+    if (message == WM_PAINT && h == g_transcript && g_page == CHAT)
+    {
+        HDC dc = GetDC(h);
+        if (dc) { maya_personalization::DrawCards(h, dc); ReleaseDC(h, dc); }
+        DrawInlineImagePreviews(h);
+    }
+    if ((message == WM_PRINT || message == WM_PRINTCLIENT) && h == g_transcript && g_page == CHAT && w)
+        maya_personalization::DrawCards(h, (HDC)w);
     if (message == WM_PAINT || message == WM_VSCROLL || message == WM_MOUSEWHEEL || message == WM_SIZE || message == WM_KEYDOWN)
         maya_video::RepositionInline(h);
     if (message == WM_NCDESTROY)
@@ -3839,6 +3849,7 @@ std::optional<Json> RequestHarnessUserQuestions(const HarnessRemoteEventFrame &e
     }
     return answer;
 }
+#include "chat_card_style.h"
 void LoadChatPreferences()
 {
     g_useTools = true;
@@ -3848,6 +3859,7 @@ void LoadChatPreferences()
     {
         Json prefs;
         in >> prefs;
+        maya_personalization::LoadColors(prefs);
         g_profile = ChatSavedProfile(prefs);
         g_defaultSystem = ChatDefaultInstructions(prefs);
         g_showThinking = ChatShowThinking(prefs);
@@ -3893,9 +3905,11 @@ bool SaveChatPreferences(const std::string &system, bool showThinking)
 {
     const auto path = fs::path(g_chatDir) / L"preferences.json";
     const auto temp = fs::path(g_chatDir) / (L"preferences." + NewId() + L".tmp");
-    const auto bytes = ChatPreferences(system, showThinking, g_samplingPrefs, g_themeChoice, g_schemeChoice,
+    auto prefs = ChatPreferences(system, showThinking, g_samplingPrefs, g_themeChoice, g_schemeChoice,
                                        g_turboSnapshot, g_useTools, g_monitorGpuOpenKey, g_sidebarOpen,
-                                       g_savedCurrentChat, g_savedModelId, Utf8(g_profile), g_harnessPrefs).dump(2);
+                                       g_savedCurrentChat, g_savedModelId, Utf8(g_profile), g_harnessPrefs);
+    maya_personalization::SaveColors(prefs);
+    const auto bytes = prefs.dump(2);
     {
         std::ofstream out(temp, std::ios::binary | std::ios::out);
         if (!out || !out.write(bytes.data(), (std::streamsize)bytes.size()) || !out.flush())
@@ -4913,7 +4927,7 @@ void StartQueuedModelRefreshWhenIdle()
 bool IsSettingsPage(Page page)
 {
     return page == SETTINGS || page == SAVINGS || page == CHAT_DEFAULTS || page == CONNECT || page == DATA ||
-           page == PLUGINS_SKILLS || page == COMPANION || page == MOBILE;
+           page == PLUGINS_SKILLS || page == COMPANION || page == MOBILE || page == BROKER;
 }
 void ShowMobilePairing();
 void ShowPage(Page page)
@@ -4935,6 +4949,7 @@ void ShowPage(Page page)
     }
     g_page = page;
     if (page == PLUGINS_SKILLS) maya_plugin_ui::Refresh();
+    if (page == DATA) maya_personalization::LoadMemory();
     if (page == COMPANION || page == CHAT_DEFAULTS || page == MOBILE) maya_plugin_ui::LoadCompanion();
     if (page == MOBILE) ShowMobilePairing();
     UpdateSamplingSegmentControls();
@@ -5079,7 +5094,8 @@ void RichAppend(HWND h, const std::wstring &text, COLORREF color, bool bold = fa
     SendMessageW(h, EM_SETSEL, -1, -1);
     PARAFORMAT2 pf{};
     pf.cbSize = sizeof(pf);
-    pf.dwMask = PFM_STARTINDENT | PFM_OFFSET | PFM_BORDER | (spaceBeforeTwips > 0 ? PFM_SPACEBEFORE : 0);
+    pf.dwMask = PFM_STARTINDENT | PFM_OFFSET | PFM_BORDER | PFM_ALIGNMENT | (spaceBeforeTwips > 0 ? PFM_SPACEBEFORE : 0);
+    pf.wAlignment = PFA_LEFT;
     pf.dxStartIndent = blockQuote ? MulDiv(210, GetDpiForSystem(), 96) : 0;
     if (spaceBeforeTwips > 0) pf.dySpaceBefore = spaceBeforeTwips;
     if (listDepth >= 0)
@@ -5101,11 +5117,11 @@ void RichAppend(HWND h, const std::wstring &text, COLORREF color, bool bold = fa
 
     CHARFORMAT2W cf{};
     cf.cbSize = sizeof(cf);
-    cf.dwMask = CFM_COLOR | CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_LINK |
+    cf.dwMask = CFM_COLOR | CFM_BACKCOLOR | CFM_FACE | CFM_SIZE | CFM_BOLD | CFM_LINK |
         (strike ? CFM_STRIKEOUT : 0) | (italic ? CFM_ITALIC : 0);
     cf.crTextColor = link ? C_PURPLE_TEXT : color;
     cf.yHeight = MulDiv(fontTwips, GetDpiForSystem(), 96);
-    cf.dwEffects = (bold ? CFE_BOLD : 0) | (link ? CFE_LINK : 0) | (strike ? CFE_STRIKEOUT : 0) |
+    cf.dwEffects = CFE_AUTOBACKCOLOR | (bold ? CFE_BOLD : 0) | (link ? CFE_LINK : 0) | (strike ? CFE_STRIKEOUT : 0) |
         (italic ? CFE_ITALIC : 0);
     wcscpy_s(cf.szFaceName, code ? L"Cascadia Mono" : L"Segoe UI");
     SendMessageW(h, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
@@ -5475,8 +5491,9 @@ void BeginLiveAssistantMessage(const Chat &chat)
     if (g_liveAssistantHeaderAdded || !g_transcript || g_busy != J_CHAT || chat.id != g_jobChatId) return;
     const LONG start = RichTextLength(g_transcript);
     g_liveAssistantMessageStart = start;
-    RichAppend(g_transcript, L"Maya\r\n", C_PURPLE_TEXT, true);
+    RichAppend(g_transcript, maya_personalization::agentName + L"\r\n", C_PURPLE_TEXT, true);
     SetTranscriptRangeAppearance(start, RichTextLength(g_transcript), C_PURPLE_TEXT, C_CARD2, true);
+    maya_personalization::ApplyCard(start, RichTextLength(g_transcript), false);
     g_liveAssistantHeaderAdded = true;
 }
 void EnsureCurrentLiveThoughtInTranscript(const Chat &chat)
@@ -5681,7 +5698,9 @@ void AppendLiveAnswerDelta()
     if (visibleEnd <= g_liveAnswer.renderedBytes) return;
     const std::wstring delta = W(g_answer.text.substr(g_liveAnswer.renderedBytes,
                                                        visibleEnd - g_liveAnswer.renderedBytes));
+    const LONG start = RichTextLength(g_transcript);
     if (!delta.empty()) RichAppend(g_transcript, delta, C_TEXT);
+    maya_personalization::ApplyCard(start, RichTextLength(g_transcript), false);
     g_liveAnswer.renderedBytes = visibleEnd;
 }
 void RefreshLiveAnswer(const Chat &chat)
@@ -5747,6 +5766,7 @@ void RefreshLiveAnswer(const Chat &chat)
 
     g_liveAnswer.renderedBytes = g_answer.text.size();
     const LONG length = RichTextLength(g_transcript);
+    maya_personalization::ApplyCard(dirtyStart, length, false);
     if (!follow)
     {
         selection.cpMin = std::min<LONG>(selection.cpMin, length);
@@ -5998,7 +6018,7 @@ void RenderChat(bool forceFollowBottom)
     {
         const auto &m = chat.messages[i];
         const auto userStart = RichTextLength(g_transcript);
-        RichAppend(g_transcript, m.role == "user" ? L"You\r\n" : L"Maya\r\n", m.role == "user" ? C_CYAN_TEXT : C_PURPLE_TEXT,
+        RichAppend(g_transcript, m.role == "user" ? L"You\r\n" : maya_personalization::agentName + L"\r\n", m.role == "user" ? C_CYAN_TEXT : C_PURPLE_TEXT,
                    true);
         SetTranscriptRangeAppearance(userStart, RichTextLength(g_transcript),
             m.role == "user" ? C_CYAN_TEXT : C_PURPLE_TEXT, C_CARD2, true);
@@ -6040,6 +6060,7 @@ void RenderChat(bool forceFollowBottom)
                     RichAppend(g_transcript, L"\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n", C_TEXT);
             }
         }
+        maya_personalization::ApplyCard(userStart, RichTextLength(g_transcript), m.role == "user");
         auto &ranges = m.role == "user" ? g_userMessageRanges : g_assistantMessageRanges;
         ranges.push_back({userStart, RichTextLength(g_transcript), (int)i});
     }
@@ -6279,7 +6300,7 @@ struct PromptState
     HWND edit{}, list{};
     std::wstring label, value;
     std::vector<std::pair<std::wstring, std::wstring>> choices;
-    bool multiline = false, secret = false, done = false, accepted = false;
+    bool multiline = false, secret = false, readOnly = false, done = false, accepted = false;
 };
 LRESULT CALLBACK PromptProc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
@@ -6333,12 +6354,12 @@ LRESULT CALLBACK PromptProc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             const DWORD style = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER |
                                 (state->multiline ? ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL : ES_AUTOHSCROLL) |
-                                (state->secret ? ES_PASSWORD : 0);
+                                (state->secret ? ES_PASSWORD : 0) | (state->readOnly ? ES_READONLY : 0);
             state->edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", state->value.c_str(), style, 18, 44, 424,
                                           state->multiline ? 112 : 30, h, (HMENU)1, g_inst, nullptr);
             CreateWindowW(L"BUTTON", L"Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 260, 174, 82, 30,
                           h, (HMENU)2, g_inst, nullptr);
-            CreateWindowW(L"BUTTON", L"Save", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+            CreateWindowW(L"BUTTON", state->readOnly ? L"Close" : L"Save", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
                           352, 174, 90, 30, h, (HMENU)3, g_inst, nullptr);
             SendMessageW(state->edit, WM_SETFONT, (WPARAM)g_font, TRUE);
             SetFocus(state->edit);
@@ -6384,7 +6405,7 @@ LRESULT CALLBACK PromptProc(HWND h, UINT m, WPARAM w, LPARAM l)
 }
 std::optional<std::wstring> PromptText(HWND owner, const std::wstring &title, const std::wstring &label,
                                        const std::wstring &value, bool multiline,
-                                       std::vector<std::pair<std::wstring, std::wstring>> choices = {}, bool secret = false)
+                                       std::vector<std::pair<std::wstring, std::wstring>> choices = {}, bool secret = false, bool readOnly = false)
 {
     static bool registered = false;
     if (!registered)
@@ -6404,6 +6425,7 @@ std::optional<std::wstring> PromptText(HWND owner, const std::wstring &title, co
     state.value = value;
     state.multiline = multiline;
     state.secret = secret;
+    state.readOnly = readOnly;
     state.choices = std::move(choices);
     const bool selecting = !state.choices.empty();
     const int width = 478, height = selecting ? 330 : 248;
@@ -9531,7 +9553,10 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                 }
                 if (brokerMcpEnabled && agentToolsAllowed) maya_agent_mcp::AppendBrokerPolicy(body["messages"]);
                 const auto enabledSkills = maya_agent_skills::Enabled(agentSkills);
+                try { maya_personalization::AppendSoul(body["messages"]); }
+                catch (const std::exception &) { /* An unsafe identity file must not prevent chat. */ }
                 maya_agent_skills::AppendCatalogPolicy(body["messages"], enabledSkills);
+                maya_hooks::Record("context", "maya.agent-skills", {}, std::to_string(enabledSkills.size()) + " enabled skills");
                 auto enabledAgentTools = agentToolCatalog.Names();
                 const auto toolPrompt = MayaAgentLastUserPrompt(body["messages"]);
                 auto requiredToolForPrompt = MayaAgentRequiredToolForPrompt(
@@ -9709,6 +9734,8 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                         const auto reason = "Maya Agent requests permission to use " + call.name + ".";
                         std::string validationFailure;
                         const auto *registeredTool = agentToolCatalog.Find(call.name);
+                        const auto hookOwner = maya_hooks::Owner(call.name, registeredTool ? registeredTool->server : std::string());
+                        maya_hooks::Record("request", hookOwner, call.name, "requested");
                         const bool discoveryTool = registeredTool &&
                             registeredTool->kind == maya_agent_catalog::Kind::toolDiscovery;
                         const bool webTool = registeredTool && (registeredTool->kind == maya_agent_catalog::Kind::web ||
@@ -9842,6 +9869,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                 approval.request = {{"source", "maya-agent"}, {"callId", call.id},
                                                     {"toolName", call.name}, {"reason", approvalReason}};
                                 allowed = RequestHarnessToolApproval(approval);
+                                maya_hooks::Record("approval", hookOwner, call.name, allowed ? "allowed" : "denied");
                             }
                             else
                                 allowed = true;
@@ -9852,6 +9880,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                             {
                                 state = "done";
                                 if (g_cancelled.load()) throw std::runtime_error("Maya Agent request was cancelled.");
+                                maya_hooks::Record("dispatch", hookOwner, call.name, "running");
                                 const auto started = GetTickCount64();
                                 try
                                 {
@@ -10165,6 +10194,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                     try { imageFiles = StoreAgentResultImages(chatImageRoot, chatImageId, resultContent); }
                                     catch (const std::exception &error) { result += std::string("\nImage preview unavailable: ") + error.what(); }
                                 }
+                                maya_hooks::Record("result", hookOwner, call.name, succeeded ? "completed" : state);
                                 const auto elapsed = static_cast<int64_t>(GetTickCount64() - started);
                                 Json toolRecord = {{"harness_tool", true}, {"maya_agent_tool", true},
                                     {"call_id", call.id}, {"id", call.id}, {"name", call.name}, {"tool", call.name},
@@ -10192,6 +10222,7 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                                 continue;
                             }
                         }
+                        maya_hooks::Record("result", hookOwner, call.name, state);
                         const auto elapsed = int64_t(0);
                         roundTools.push_back({{"harness_tool", true}, {"maya_agent_tool", true},
                             {"call_id", call.id}, {"id", call.id}, {"name", call.name}, {"tool", call.name},
@@ -10961,6 +10992,7 @@ void ToggleCatalogConnector(const std::string &catalogId, HWND owner)
 }
 
 #include "agent_plugin_ui.h"
+#include "manager_personalization.h"
 
 void SetPageControls()
 {
@@ -11028,6 +11060,7 @@ void SetPageControls()
         if (h)
             SetPageControlVisible(h, SW_HIDE);
     maya_plugin_ui::Visible(false, false);
+    maya_personalization::Visible(false, false, false);
     SetPageControlVisible(g_runtimeModeLabel, SW_SHOW);
     const bool brokerEnginePage = g_page == BROKER && g_brokerTab == 0;
     SetPageControlVisible(g_brokerStartModeLabel, brokerEnginePage ? SW_SHOW : SW_HIDE);
@@ -11045,6 +11078,7 @@ void SetPageControls()
     for (auto h : g_connectCopy) if (h) SetPageControlVisible(h, SW_HIDE);
     ShowModelSettingsFields(false);
     maya_plugin_ui::Visible(g_page == PLUGINS_SKILLS, g_page == COMPANION);
+    maya_personalization::Visible(g_page == CHAT_DEFAULTS, g_page == DATA, g_page == PLUGINS_SKILLS);
     if (g_page == CHAT)
     {
         SetPageControlVisible(g_voiceButton, SW_SHOW);
@@ -11235,7 +11269,7 @@ void SetPageControls()
     }
     else if (g_page == DATA)
     {
-        SetText(g_dataInfo, NativeDataPageText(g_chats.size(), g_folders.size(), g_chatDir));
+        SetText(g_dataInfo, L"Local data\r\n" + std::to_wstring(g_chats.size()) + L" chats · " + std::to_wstring(g_folders.size()) + L" folders\r\nAgent memory is stored encrypted for this Windows user.");
         SetPageControlVisible(g_dataInfo, SW_SHOW);
         SetPageControlVisible(g_clearDataButton, SW_SHOW);
     }
@@ -11760,8 +11794,8 @@ void Layout()
                    showAboutSupport && g_aboutLogVisible && GetWindowTextLengthW(g_aboutReport) > 0
                        ? SW_SHOW : SW_HIDE);
     }
-    Place(g_dataInfo, x, bodyY, bodyW, 180);
-    Place(g_clearDataButton, x, bodyY + 196, 260, 38);
+    Place(g_dataInfo, x, bodyY, bodyW, 78);
+    Place(g_clearDataButton, x, bodyY + 504, 260, 38);
     Place(g_saveDefaultInstructions, x + bodyW - 234, bodyY + 508, 210, 30);
     const int usageResetWidth = std::min(142, std::max(96, bodyW / 7));
     const int usageGap = 8;
@@ -12065,6 +12099,7 @@ void Layout()
     }
     if (g_page == PLUGINS_SKILLS || g_page == COMPANION || g_page == MOBILE || g_page == CHAT_DEFAULTS)
         maya_plugin_ui::Layout(x, bodyY, bodyW);
+    maya_personalization::Layout(x, bodyY, bodyW);
     if (genericScrollPage)
     {
         const int contentBottom = NativePageContentBottom(g_hwnd, g_otherPageScrollY);
@@ -13196,6 +13231,7 @@ void CreateUi()
     NativeRefreshProfileCombo(g_profile);
     for (int i = 0; i < NativeSidebarCount; ++i) g_nav[i] = Button(SidebarNavLabels[i], NativeSidebarControlId(i));
     maya_plugin_ui::Create();
+    maya_personalization::Create();
     g_brokerTabs[0] = Button(L"Engine", NativeBrokerEngineTabId);
     g_brokerTabs[1] = Button(L"Hugging Face & models", NativeBrokerHubTabId);
     g_brokerTabs[2] = Button(L"Media gallery", NativeBrokerGalleryTabId);
@@ -16929,6 +16965,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         DragAcceptFiles(h, TRUE);
         CreateUi();
         LoadChatPreferences();
+        maya_personalization::RefreshSoulName();
         ApplyCompanionWindow();
         Layout();
         UpdateConnectPage();
@@ -17559,11 +17596,11 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             {
                 const int gap = 12, cols = bodyW >= 850 ? 3 : bodyW >= 530 ? 2 : 1;
                 const int cw = std::max(1, (bodyW - (cols - 1) * gap) / cols);
-                for (int i = 0; i < maya_plugin_ui::PageSize; ++i)
+                for (int i = 0; i < maya_plugin_ui::PageCapacity(); ++i)
                 {
-                    if (maya_plugin_ui::page * maya_plugin_ui::PageSize + i >= maya_plugin_ui::cards.size()) break;
+                    if (maya_plugin_ui::page * maya_plugin_ui::PageCapacity() + i >= maya_plugin_ui::cards.size()) break;
                     const int cx = contentX + (i % cols) * (cw + gap), cy = bodyY + 84 + (i / cols) * 138;
-                    const auto &plugin = maya_plugin_ui::cards[maya_plugin_ui::page * maya_plugin_ui::PageSize + i];
+                    const auto &plugin = maya_plugin_ui::cards[maya_plugin_ui::page * maya_plugin_ui::PageCapacity() + i];
                     DrawResponsiveNeonPanel(dc, {cx, cy, cx + cw, cy + 126},
                         plugin.enabled ? C_GREEN : C_WARN, 16);
                     DrawPluginCardIcon(dc, NativeResponsivePaintRect({cx+12, cy+7, cx+46, cy+41}), plugin.id);
@@ -17611,7 +17648,8 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             DrawResponsiveNeonPanel(dc, {contentX, harnessY, contentX + bodyW, harnessY + 258}, C_CYAN, 16);
             const int footerY = bodyY + 1094;
             DrawResponsiveNeonPanel(dc, {contentX, footerY, contentX + bodyW, footerY + 90}, C_CARD_EDGE, 14);
-            DrawResponsiveNeonPanel(dc, {contentX, bodyY + 1190, contentX + bodyW, bodyY + 1354}, C_CYAN, 16);
+            DrawResponsiveNeonPanel(dc, {contentX, bodyY + 1158, contentX + bodyW, bodyY + 1240}, C_CYAN, 16);
+            DrawResponsiveNeonPanel(dc, {contentX, bodyY + 1248, contentX + bodyW, bodyY + 1354}, C_CARD_EDGE, 16);
         }
         else if (g_page == CONNECT)
         {
@@ -17667,7 +17705,10 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         else if (g_page == DATA)
         {
-            DrawResponsiveNeonPanel(dc, {contentX, bodyY, contentX + bodyW, bodyY + 188}, C_CARD_EDGE, 16);
+            DrawResponsiveNeonPanel(dc, {contentX, bodyY, contentX + bodyW, bodyY + 82}, C_CARD_EDGE, 16);
+            for (int i = 0; i < maya_personalization::MemoryRows; ++i)
+                if (maya_personalization::memoryPage * maya_personalization::MemoryRows + i < maya_personalization::memories.size())
+                    DrawResponsiveNeonPanel(dc, {contentX, bodyY + 150 + i * 74, contentX + bodyW, bodyY + 224 + i * 74}, C_CARD_EDGE, 12);
         }
         else if (g_page == BROKER)
         {
@@ -18442,7 +18483,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         const int navIndex = NativeSidebarIndexFromControlId(d->CtlID);
         const bool nav = navIndex >= 0;
         const bool settingsChildPage = g_page == SAVINGS || g_page == CHAT_DEFAULTS ||
-                                       g_page == CONNECT || g_page == DATA || g_page == PLUGINS_SKILLS || g_page == COMPANION || g_page == MOBILE;
+                                       g_page == CONNECT || g_page == DATA || g_page == PLUGINS_SKILLS || g_page == COMPANION || g_page == MOBILE || g_page == BROKER;
         const bool sel = nav && (navIndex == (int)g_page || (navIndex == SETTINGS && settingsChildPage));
         wchar_t label[256]{};
         GetWindowTextW(d->hwndItem, label, (int)std::size(label));
@@ -19300,6 +19341,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             InvalidateRect(g_voiceButton, nullptr, FALSE);
             return 0;
         }
+        if (HIWORD(w) == BN_CLICKED && maya_personalization::Command(id)) return 0;
         if (HIWORD(w) == BN_CLICKED && maya_plugin_ui::Command(id)) return 0;
         if (id == NativeChatDefaultsModelsId && HIWORD(w) == BN_CLICKED)
         {

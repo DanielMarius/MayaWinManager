@@ -4,4 +4,4 @@ Keep generated Manager, Worker, Broker, media-build, installer, and verification
 
 The build scripts use `WinManager/` and `Broker/` subdirectories by default. GitHub Actions uses `ci/` and uploads only the portable ZIP and installer artifacts from its run.
 
-Windows builds retain the ten newest complete Manager builds. The build script runs tools/build-retention.ps1 after a successful build. Run it without -Apply to preview. Active and unrecognized outputs are protected. Old compiler objects in build output are removed after their COFF headers are verified. In mixed legacy build folders, only the named old Manager executables are retired; other files are preserved.
+Windows builds are retained in the configured storage root. Set `MAYA_WINMANAGER_BUILD_ROOT` or use the ignored `local-data/build-storage.json` with an absolute `root` property. Without an override, builds are stored here. The production build copies the latest signed Manager, Worker and Mobile Bridge beside the source. Broker runtime binaries remain in the installed runtime location. `tools/build-retention.ps1` reports retained revision directories without deleting them.

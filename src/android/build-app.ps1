@@ -8,7 +8,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
-$builds = [IO.Path]::GetFullPath((Join-Path $repo 'builds')) + [IO.Path]::DirectorySeparatorChar
+. (Join-Path $repo 'tools\build-storage.ps1')
+$builds = [IO.Path]::GetFullPath((Get-MayaBuildStorageRoot $repo)) + [IO.Path]::DirectorySeparatorChar
 if (!$BuildRoot) {
     $BuildRoot = Join-Path $builds ('android-app\' + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 }

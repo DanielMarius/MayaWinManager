@@ -7,7 +7,9 @@ constexpr int First = 15000, Previous = First, Next = First + 1, Details = First
     Toggle = First + 3, Configure = First + 4, Import = First + 5, CompanionSave = First + 6,
     CompanionOpen = First + 7, VoiceExeBrowse = First + 9, VoiceModelBrowse = First + 10,
     MobileToggle = First + 11, MobileCopy = First + 12, MobileSave = First + 13, CardFirst = First + 20, CardToggleFirst = First + 32;
-constexpr int PageSize = 6, ToolFirst = 15100, ToolPageSize = 6;
+constexpr int PageSize = 12, ToolFirst = 15100, ToolPageSize = 6;
+static int catalogColumns = 3;
+inline int PageCapacity() { return 4 * catalogColumns; }
 static HWND toolToggles[ToolPageSize]{};
 static std::size_t toolPage = 0;
 struct CardControls { HWND title{}, description{}, button{}, toggle{}; };
@@ -225,11 +227,11 @@ inline void Refresh()
     cards = maya_plugin_settings::Cards(g_harnessPrefs, LoadMayaAgentSkillCatalog(g_harnessPrefs),
                                        g_managerRoot.parent_path() / L"MayaPluginCatalog");
     if (cards.empty()) selected = page = 0;
-    else { selected = std::min(selected, cards.size() - 1); page = std::min(page, (cards.size() - 1) / PageSize); }
+    else { selected = std::min(selected, cards.size() - 1); page = std::min(page, (cards.size() - 1) / PageCapacity()); }
     for (int i = 0; i < PageSize; ++i)
     {
-        const auto n = page * PageSize + i;
-        if (n >= cards.size()) continue;
+        const auto n = page * PageCapacity() + i;
+        if (i >= PageCapacity() || n >= cards.size()) continue;
         const auto &c = cards[n];
         SetText(rows[i].title, W(c.title));
         SetText(rows[i].description, W(c.kind + "  ·  " + c.description));
@@ -257,11 +259,11 @@ inline void Refresh()
         EnableWindow(next, (toolPage + 1) * ToolPageSize < tools.size());
     }
     else SetText(pageLabel, W("Page " + std::to_string(page + 1) + " of " +
-                         std::to_string(std::max<std::size_t>(1, (cards.size() + PageSize - 1) / PageSize))));
+                         std::to_string(std::max<std::size_t>(1, (cards.size() + PageCapacity() - 1) / PageCapacity()))));
     if (!groupDetail)
     {
         EnableWindow(previous, page > 0);
-        EnableWindow(next, (page + 1) * PageSize < cards.size());
+        EnableWindow(next, (page + 1) * PageCapacity() < cards.size());
     }
     if (!cards.empty())
     {
@@ -332,7 +334,7 @@ inline void Visible(bool plugins, bool companion)
     SetPageControlVisible(configure, showConfigure ? SW_SHOW : SW_HIDE);
     for (int i = 0; i < PageSize; ++i)
     {
-        const bool show = plugins && !detailOpen && page * PageSize + i < cards.size();
+        const bool show = plugins && !detailOpen && i < PageCapacity() && page * PageCapacity() + i < cards.size();
         for (HWND h : {rows[i].title, rows[i].description, rows[i].button, rows[i].toggle})
             SetPageControlVisible(h, show ? SW_SHOW : SW_HIDE);
     }
@@ -380,9 +382,11 @@ inline void Layout(int x, int y, int width)
             }
             return;
         }
-        const int gap = 12, cols = width >= 850 ? 3 : width >= 530 ? 2 : 1;
+        const int newColumns = width >= 850 ? 3 : width >= 530 ? 2 : 1;
+        if (catalogColumns != newColumns) { catalogColumns = newColumns; page = selected / PageCapacity(); Refresh(); Visible(true, false); }
+        const int gap = 12, cols = catalogColumns;
         const int cardWidth = std::max(1, (width - (cols - 1) * gap) / cols), cardHeight = 126;
-        Place(heading, x + 12, y + 8, width - 24, 24);
+        Place(heading, x + 12, y + 8, std::max(1, width - 184), 24);
         Place(subtitle, x + 12, y + 36, width - 24, 38);
         for (int i = 0; i < PageSize; ++i)
         {
@@ -393,7 +397,7 @@ inline void Layout(int x, int y, int width)
             Place(rows[i].button, cx + 12, cy + 88, actionWidth, 30);
             Place(rows[i].toggle, cx + 20 + actionWidth, cy + 88, actionWidth, 30);
         }
-        const int bottom = y + 84 + ((PageSize + cols - 1) / cols) * (cardHeight + gap);
+        const int bottom = y + 84 + 4 * (cardHeight + gap);
         Place(previous, x, bottom, 92, 32);
         Place(next, x + 100, bottom, 80, 32);
         Place(pageLabel, x + 192, bottom + 6, std::max(1, width - 192), 22);
@@ -652,10 +656,10 @@ normal_command:
     }
     if (g_page != PLUGINS_SKILLS) return false;
     if (id == First + 8) detailOpen = false;
-    else if (id == Previous && page) { --page; selected = page * PageSize; }
-    else if (id == Next && (page + 1) * PageSize < cards.size()) { ++page; selected = page * PageSize; }
+    else if (id == Previous && page) { --page; selected = page * PageCapacity(); }
+    else if (id == Next && (page + 1) * PageCapacity() < cards.size()) { ++page; selected = page * PageCapacity(); }
     else if (id >= CardFirst && id < CardFirst + PageSize)
-    { const auto n = page * PageSize + (id - CardFirst); if (n < cards.size()) { selected = n; toolPage = 0; detailOpen = true; } }
+    { const auto n = page * PageCapacity() + (id - CardFirst); if (n < cards.size()) { selected = n; toolPage = 0; detailOpen = true; } }
     else if (id == Import)
     {
         const int choice = MessageBoxW(g_hwnd, L"Import a skill folder? Choose No to import an MCP configuration.",
@@ -666,7 +670,7 @@ normal_command:
     else if (!cards.empty() && (id == Toggle || id == Configure || (id >= CardToggleFirst && id < CardToggleFirst + PageSize)))
     {
         if (id >= CardToggleFirst) {
-            const auto n = page * PageSize + (id - CardToggleFirst);
+            const auto n = page * PageCapacity() + (id - CardToggleFirst);
             if (n >= cards.size()) return true;
             selected = n;
         }

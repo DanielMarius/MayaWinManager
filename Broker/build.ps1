@@ -85,7 +85,8 @@ if ($ciUnsignedBuild) {
         throw 'The local signing certificate must be trusted in CurrentUser Root and TrustedPublisher before building.'
     }
 }
-$buildsRoot = [IO.Path]::GetFullPath((Join-Path $dataRoot 'builds')).TrimEnd([IO.Path]::DirectorySeparatorChar)
+ . (Join-Path $managerRoot 'tools\build-storage.ps1')
+$buildsRoot = [IO.Path]::GetFullPath((Get-MayaBuildStorageRoot $managerRoot)).TrimEnd([IO.Path]::DirectorySeparatorChar)
 $buildRoot = if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
     Join-Path $buildsRoot 'Broker'
 } else {
@@ -99,9 +100,10 @@ if (-not ($buildRoot.Equals($buildsRoot, [StringComparison]::OrdinalIgnoreCase) 
     throw "Broker build output must stay under Win-Manager builds/: $buildRoot"
 }
 $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6)
-$outputRoot = if ($CandidateOnly) { Join-Path $buildRoot ('candidate-' + $stamp) } else { $buildRoot }
+$outputRoot = Join-Path $buildRoot ('candidate-' + $stamp)
 $objectRoot = Join-Path $outputRoot 'obj'
 $executable = Join-Path $outputRoot 'MayaBroker.exe'
+$installedExecutable = Join-Path $dataRoot 'builds\Broker\MayaBroker.exe'
 
 if (!(Test-Path -LiteralPath $VcVars64Path -PathType Leaf)) { throw "Visual Studio x64 setup not found: $VcVars64Path" }
 if (!(Test-Path -LiteralPath (Join-Path $managerRoot 'src\third_party\nlohmann\json.hpp') -PathType Leaf)) {
@@ -110,13 +112,13 @@ if (!(Test-Path -LiteralPath (Join-Path $managerRoot 'src\third_party\nlohmann\j
 
 New-Item -ItemType Directory -Path $objectRoot -Force | Out-Null
 $backup = $null
-if (!$CandidateOnly -and (Test-Path -LiteralPath $executable -PathType Leaf)) {
+if (!$CandidateOnly -and (Test-Path -LiteralPath $installedExecutable -PathType Leaf)) {
     $backupRoot = Join-Path $dataRoot 'audit-backups'
     New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
     $backup = Join-Path $backupRoot ('MayaBroker-build-' + $stamp + '.exe')
     if (Test-Path -LiteralPath $backup) { throw "Backup already exists: $backup" }
-    [IO.File]::Copy($executable, $backup, $false)
-    if ((Get-Sha256Hex $executable) -ne (Get-Sha256Hex $backup)) { throw 'Broker executable backup verification failed.' }
+    [IO.File]::Copy($installedExecutable, $backup, $false)
+    if ((Get-Sha256Hex $installedExecutable) -ne (Get-Sha256Hex $backup)) { throw 'Broker executable backup verification failed.' }
     Write-Output "Verified executable backup: $backup"
 }
 
@@ -173,5 +175,11 @@ if ($CandidateOnly) {
     }
     Write-Output "Candidate build complete: $executable | $($info.Length) bytes | $(Get-Sha256Hex $executable) | $candidateTrust. Production Broker was not replaced."
     return
+}
+[IO.Directory]::CreateDirectory((Split-Path -Parent $installedExecutable)) | Out-Null
+[IO.File]::Copy($executable, $installedExecutable, $true)
+if ((Get-Sha256Hex $executable) -ne (Get-Sha256Hex $installedExecutable) -or
+    ($signingCertificate -and (Get-AuthenticodeSignature -LiteralPath $installedExecutable).Status -ne 'Valid')) {
+    throw 'Published Broker verification failed. The previous binary was backed up.'
 }
 Write-Output "MayaBroker.exe | 0.0.1 | $($info.Length) bytes | $(Get-Sha256Hex $executable) | $candidateTrust"

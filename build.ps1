@@ -8,10 +8,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+. (Join-Path $root 'tools\build-storage.ps1')
 $mayaRoot = Split-Path -Parent $root
 $source = Join-Path $root 'src'
 $BuildRoot = if ([string]::IsNullOrWhiteSpace($BuildRoot)) {
-    Join-Path $root 'builds\WinManager'
+    Join-Path (Get-MayaBuildStorageRoot $root) 'WinManager'
 } elseif ([IO.Path]::IsPathRooted($BuildRoot)) {
     [IO.Path]::GetFullPath($BuildRoot)
 } else {
@@ -290,63 +291,11 @@ foreach ($name in $outputs) {
     }
 }
 
-function Invoke-MayaBuildRetention {
-    $retention = Join-Path $root 'tools\build-retention.ps1'
-    $builds = [IO.Path]::GetFullPath((Join-Path $root 'builds')).TrimEnd('\') + '\'
-    if (!$build.StartsWith($builds, [StringComparison]::OrdinalIgnoreCase)) { return }
-    if (!(Test-Path -LiteralPath $retention -PathType Leaf)) { throw 'Build retention helper is missing.' }
-    & $retention -Apply -PreservePath $build -Confirm:$false
-}
-
 if ($CandidateOnly) {
-    Invoke-MayaBuildRetention
     $candidateTrust = if ($signingCertificate) { 'locally signed and verified' } else { 'unsigned CI packaging artifact only' }
     Write-Output "Candidate build complete: Maya Win-Manager v$version (x64), $candidateTrust. Production files were not replaced. Compiler scratch retained at $build"
     return
 }
 
-New-Item -ItemType Directory -Path $release -Force | Out-Null
-$existing = @($outputs | ForEach-Object { Join-Path $release $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
-if ($existing.Count) {
-    $backupRoot = Join-Path $mayaRoot '_codex-backups'
-    if (!(Test-Path -LiteralPath $backupRoot -PathType Container)) {
-        throw "Refusing to replace existing executables without the existing backup root: $backupRoot"
-    }
-    $backup = Join-Path $backupRoot ('WinManager-build-' + $stamp)
-    if (Test-Path -LiteralPath $backup) { throw "Backup already exists: $backup" }
-    New-Item -ItemType Directory -Path $backup | Out-Null
-    foreach ($path in $existing) {
-        $dest = Join-Path $backup (Split-Path $path -Leaf)
-        Copy-Item -LiteralPath $path -Destination $dest
-        if ((Get-Sha256Hex $path) -ne (Get-Sha256Hex $dest)) {
-            throw "Executable backup verification failed: $path"
-        }
-    }
-    Write-Output "Verified replacement backup: $backup"
-}
-
-foreach ($name in $outputs) {
-    $candidate = Join-Path $build $name
-    $target = Join-Path $release $name
-    Copy-Item -LiteralPath $candidate -Destination $target -Force
-    if ((Get-Sha256Hex $candidate) -ne (Get-Sha256Hex $target)) {
-        throw "Output verification failed: $target"
-    }
-    if ($signingCertificate) {
-        & $signTool verify /pa $target | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed: $target" }
-        Set-MayaSignedExecutableIntegrity $target
-        Write-Output "$name | signed by $localSigningSubject"
-    } else {
-        Write-Output "$name | unsigned by explicit -AllowUnsigned override"
-    }
-    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($target)
-    if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version -or $info.ProductName -ne 'Maya Win-Manager' -or $info.Comments -ne $channel) {
-        throw "Version resource verification failed: $target"
-    }
-    Write-Output "$name | $($info.FileVersion) | $((Get-Item -LiteralPath $target).Length) bytes"
-}
-
-Invoke-MayaBuildRetention
-Write-Output "Build retained: $build"
+& (Join-Path $root 'tools\publish-latest-build.ps1') -Candidate $build -ManagerRoot $root -Confirm:$false
 Write-Output "Build complete: Maya Win-Manager v$version (x64). Tests were not run."

@@ -1,5 +1,12 @@
 # Maya Win-Manager changelog
 
+## 0.0.10 Rev 45 - Agent personalization and build storage
+
+- Store generated builds in a configurable external location. Publish verified signed binaries into the Manager working directory and preserve build migration manifests.
+- Align chat messages by participant and add separate persistent card colors under Chat Defaults.
+- Move Broker under Settings. Add editable, deletable agent memories and an editable SOUL.md identity.
+- Show four rows per Plugins/Skills page and expose native lifecycle hooks, tool mappings and recent activity.
+
 ## 0.0.10 Rev 44 - Legacy build retention
 
 - Retire old named Manager executables in mixed legacy build folders while preserving other files.

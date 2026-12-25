@@ -8,7 +8,8 @@ $ProgressPreference = 'SilentlyContinue'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $candidate = (Resolve-Path -LiteralPath $CandidateBuild).Path
 $runner = (Resolve-Path -LiteralPath $PrivateDesktopRunner).Path
-$out = Join-Path $root ('builds\settings-visual\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6))
+. (Join-Path $root 'tools\build-storage.ps1')
+$out = Join-Path (Get-MayaBuildStorageRoot $root) ('settings-visual\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0,6))
 if (Test-Path -LiteralPath $out) { throw 'Fixture output already exists.' }
 [IO.Directory]::CreateDirectory($out) | Out-Null
 $vc = 'C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat'

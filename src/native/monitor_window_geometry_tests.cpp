@@ -94,14 +94,13 @@ int main()
            smallSidebar.itemCount == 13 &&
            132 + 12 * smallSidebar.itemStep + smallSidebar.itemHeight <= smallSidebar.modelCardTop - 8);
     const auto collapsedSidebar = NativeSidebarNavLayoutFor(432, false, false);
-    assert(collapsedSidebar.itemHeight == 25 && collapsedSidebar.itemStep == 27 &&
-           collapsedSidebar.itemCount == 6 &&
-           132 + 5 * collapsedSidebar.itemStep + collapsedSidebar.itemHeight <= collapsedSidebar.modelCardTop - 8);
+    assert(collapsedSidebar.itemHeight == 31 && collapsedSidebar.itemStep == 33 &&
+           collapsedSidebar.itemCount == 5 &&
+           132 + 4 * collapsedSidebar.itemStep + collapsedSidebar.itemHeight <= collapsedSidebar.modelCardTop - 8);
     const auto compactSettingsMenu = NativeSidebarNavLayoutFor(432, true, false);
-    assert(compactSettingsMenu.itemCount == 6 &&
-           132 + 5 * compactSettingsMenu.itemStep + compactSettingsMenu.itemHeight <= compactSettingsMenu.modelCardTop - 8);
-    assert(NativeSidebarNavIndexAt(4, false) == 9 && NativeSidebarNavIndexAt(5, false) == 7 &&
-           NativeSidebarNavIndexAt(6, false) == -1);
+    assert(compactSettingsMenu.itemCount == 5 &&
+           132 + 4 * compactSettingsMenu.itemStep + compactSettingsMenu.itemHeight <= compactSettingsMenu.modelCardTop - 8);
+    assert(NativeSidebarNavIndexAt(4, false) == 7 && NativeSidebarNavIndexAt(5, false) == -1);
     assert(NativeSidebarMenuVisibilityChanged(false, true) &&
            NativeSidebarMenuVisibilityChanged(true, false) &&
            !NativeSidebarMenuVisibilityChanged(true, true));
@@ -111,5 +110,5 @@ int main()
            NativeSidebarNavIndexAt(12, true) == 7);
     assert(NativeSidebarNavIndexIsSettingsChild(4) && NativeSidebarNavIndexIsSettingsChild(8) &&
            NativeSidebarNavIndexIsSettingsChild(10) && NativeSidebarNavIndexIsSettingsChild(11) &&
-           !NativeSidebarNavIndexIsSettingsChild(7) && !NativeSidebarNavIndexIsSettingsChild(9));
+           !NativeSidebarNavIndexIsSettingsChild(7) && NativeSidebarNavIndexIsSettingsChild(9));
 }

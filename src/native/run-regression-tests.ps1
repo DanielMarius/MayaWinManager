@@ -7,7 +7,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
-$buildsRoot = [IO.Path]::GetFullPath((Join-Path $repoRoot 'builds'))
+. (Join-Path $repoRoot 'tools\build-storage.ps1')
+$buildsRoot = [IO.Path]::GetFullPath((Get-MayaBuildStorageRoot $repoRoot))
 $buildRoot = if ([string]::IsNullOrWhiteSpace($BuildRoot)) {
     Join-Path $buildsRoot 'native-regressions'
 } else {
