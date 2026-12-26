@@ -9,7 +9,7 @@ There are two maintained branches.
 | dev | v{main}.{dev}.{rev}, currently v0.0.11 | Development and prerelease builds. REVISION tracks iterations within a version. |
 | main | v{main}.{dev}.{rev}, currently v1.0.9 | Reviewed stable releases. Promote only after acceptance. |
 
-The three numbers are the main generation, development milestone and revision. Numeric tags have no channel suffix. GitHub prerelease status distinguishes Dev from Main. Keep published tags immutable. A version must match VERSION in the tagged commit and CHANNEL must match the release lane. Main releases do not show a separate revision in the window title.
+The three numbers are the main generation, development milestone and revision. Numeric tags have no channel suffix. GitHub prerelease status distinguishes Dev from Main. Keep released tags immutable. If a Dev tag fails before any release is published, archive its signed tag and record the repair before replacing that unpublished release candidate. A version must match VERSION in the tagged commit and CHANNEL must match the release lane. Main releases do not show a separate revision in the window title.
 
 The former beta branch is retired. Its historical tags remain available for provenance. A beta milestone can be tested on Dev without maintaining a third branch. Existing installations may retain the old Beta preference. The current Manager falls back to its own channel.
 

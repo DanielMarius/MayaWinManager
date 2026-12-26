@@ -96,8 +96,8 @@ int main()
     assert(NativeBrokerWorkerTimeoutMs("enable") == 4U * 60U * 60U * 1000U);
     assert(NativeBrokerWorkerTimeoutMs("download") == 3U * 60U * 60U * 1000U);
     assert(NativeBrokerWorkerTimeoutMs("status") == 180U * 1000U);
-    const int expandedNav[] = {0, 1, 2, 3, 4, 5, 6, 8, 9, 7};
-    const int collapsedNav[] = {0, 1, 2, 3, 9, 7};
+    const int expandedNav[] = {0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 8, 9, 7};
+    const int collapsedNav[] = {0, 1, 2, 3, 7};
     for (int i = 0; i < (int)std::size(expandedNav); ++i)
         assert(NativeSidebarNavIndexAt(i, true) == expandedNav[i]);
     for (int i = 0; i < (int)std::size(collapsedNav); ++i)
