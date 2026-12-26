@@ -208,7 +208,7 @@ try {
     # Collect bounded camera diagnostics and screenshots from this isolated package only.
     & $adb -P $port -s "emulator-$console" logcat -d -s 'MayaQrCamera:I' '*:S' |
         Set-Content -LiteralPath (Join-Path $out 'camera-diagnostics.log')
-    foreach ($name in @('pairing-dialog.png','scanner-private.png','paired-chat.png','voice-draft.png','voice-sent.png','full-message.png')) {
+    foreach ($name in @('pairing-dialog.png','scanner-private.png','paired-chat.png','voice-draft.png','voice-sent.png','full-message.png','live-steering.png')) {
         $start = [Diagnostics.ProcessStartInfo]::new($adb, "-P $port -s emulator-$console exec-out run-as org.danielmarius.maya.deviceproof cat files/$name")
         $start.UseShellExecute = $false; $start.CreateNoWindow = $true; $start.RedirectStandardOutput = $true
         $child = [Diagnostics.Process]::Start($start)
@@ -220,7 +220,7 @@ try {
     if ($instrument.ExitCode -ne 0 -or $proof -notmatch 'proof=PASS:') {
         throw 'Android instrumentation or audio failed. See instrumentation.log.'
     }
-    [IO.File]::WriteAllText((Join-Path $out 'result.txt'),'PASS Android camera QR pairing UI, Keystore, pinned TLS, chat UI, text pages, synthetic audio bridge and virtual AudioRecord.')
+    [IO.File]::WriteAllText((Join-Path $out 'result.txt'),'PASS Android QR pairing, Keystore, pinned TLS, streaming, steering, queue editing, stop, inline questions, interrupt-and-send, text pages and voice.')
 } catch {
     [IO.File]::WriteAllText((Join-Path $out 'result.txt'), 'FAIL ' + $_.Exception.Message)
     throw

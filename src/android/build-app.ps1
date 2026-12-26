@@ -30,7 +30,7 @@ if (!$Gradle) {
         }
     }
 }
-$signer = Join-Path $sdk 'build-tools\35.0.0\apksigner.bat'
+$signer = Join-Path $sdk 'build-tools\35.0.0\lib\apksigner.jar'
 if (!$Gradle -or !(Test-Path -LiteralPath $Gradle -PathType Leaf) -or !(Test-Path -LiteralPath $signer -PathType Leaf)) {
     throw 'Gradle 8.14.2 and Android SDK build-tools 35.0.0 are required.'
 }
@@ -63,8 +63,12 @@ try {
     if ($build.ExitCode -ne 0) { throw "Gradle failed with exit code $($build.ExitCode). See $out." }
     $apk = Get-ChildItem -LiteralPath (Join-Path $out "apk-output\app\outputs\apk\$($Variant.ToLowerInvariant())") -Filter '*.apk' -File | Select-Object -First 1
     if (!$apk) { throw 'Gradle did not produce an APK.' }
-    $signature = & $signer verify --verbose --print-certs $apk.FullName 2>&1
-    if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
+    $java = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin\java.exe' } else { (Get-Command java.exe -ErrorAction Stop).Source }
+    if (!(Test-Path -LiteralPath $java -PathType Leaf)) { throw 'Java was not found for APK verification.' }
+    $verifyLog = Join-Path $out 'apk-signature.log'
+    $verify = Start-Process -FilePath $java -ArgumentList @('-jar', ('"' + $signer + '"'), 'verify', '--verbose', '--print-certs', ('"' + $apk.FullName + '"')) -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $verifyLog -RedirectStandardError (Join-Path $out 'apk-signature-error.log')
+    if ($verify.ExitCode -ne 0) { throw 'APK signature verification failed.' }
+    $signature = Get-Content -LiteralPath $verifyLog
     $fingerprint = $signature | Select-String 'certificate SHA-256 digest:' | Select-Object -First 1
     [pscustomobject]@{ Variant = $Variant; Apk = $apk.FullName; Sha256 = (Get-FileHash -LiteralPath $apk.FullName).Hash; Signer = $fingerprint.Line }
 }

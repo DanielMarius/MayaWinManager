@@ -161,6 +161,11 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams latestPos = new FrameLayout.LayoutParams(-2, dp(36), Gravity.END | Gravity.BOTTOM);
         latestPos.setMargins(0, 0, dp(8), dp(8)); conversation.addView(latest, latestPos);
         latest.setOnClickListener(v -> { followLatest = true; scroll.scrollTo(0, messages.getHeight()); latest.setVisibility(View.GONE); });
+        // The viewport can shrink when follow-ups or a question appears above the composer.
+        scroll.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (followLatest && b - t != oldB - oldT)
+                scroll.post(() -> { if (followLatest) scroll.scrollTo(0, messages.getHeight()); });
+        });
         scroll.setOnScrollChangeListener((View v, int x, int y, int oldX, int oldY) -> {
             followLatest = messages.getHeight() - v.getHeight() - y < dp(64);
             latest.setVisibility(followLatest ? View.GONE : View.VISIBLE);
@@ -189,7 +194,7 @@ public final class MainActivity extends Activity {
         send = button("Send"); stop.setVisibility(View.GONE);
         attachment = button("+"); attachment.setContentDescription("Attach image or file"); tools.addView(attachment); tools.addView(mic); tools.addView(stop); tools.addView(send); composer.addView(tools);
         Button steer = button("/steer"), queue = button("/queue");
-        LinearLayout steering = new LinearLayout(this); steering.addView(steer); steering.addView(queue); composer.addView(steering);
+        LinearLayout steering = new LinearLayout(this); steering.addView(steer); steering.addView(queue);
         steer.setOnClickListener(v -> directive("steer", 0, input.getText().toString().trim()));
         queue.setOnClickListener(v -> directive("queue", 0, input.getText().toString().trim()));
         attachment.setOnClickListener(v -> chooseAttachment());
@@ -205,11 +210,20 @@ public final class MainActivity extends Activity {
             if (voiceBusy) return;
             if (!chatRunning) action("send", input.getText().toString().trim());
         });
+        root.addView(steering);
         root.addView(composer);
         shell = new FrameLayout(this); shell.addView(root, new FrameLayout.LayoutParams(-1, -1));
         drawer = column(); drawer.setBackground(shape(CARD, 18, BLUE)); drawer.setPadding(dp(12), dp(14), dp(12), dp(14));
         FrameLayout.LayoutParams drawerSize = new FrameLayout.LayoutParams(dp(220), -1, Gravity.START);
         drawerSize.setMargins(dp(6), dp(8), 0, dp(8)); shell.addView(drawer, drawerSize);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            shell.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() |
+                    android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom); return insets;
+            });
+        }
         buildDrawer(); drawer.setVisibility(View.GONE); setContentView(shell);
     }
     @Override protected void onResume() {
@@ -542,7 +556,9 @@ public final class MainActivity extends Activity {
                     if ("send".equals(operation) && selected.equals(id)) {
                         if (input.getText().toString().trim().equals(text)) input.setText("");
                         if (image.equals(attached) && fileData.equals(attachedFile)) clearAttachment();
-                        before = -1; generation++; followLatest = true;
+                        // A sync may have started this turn before the send acknowledgement.
+                        // Rebind its stream to the new generation so frames cannot be discarded.
+                        closeStream(); rendered = ""; before = -1; generation++; followLatest = true;
                         JSONObject history = response.optJSONObject("history");
                         if (history != null && !history.has("error")) {
                             applyHistory(history, id, -1);

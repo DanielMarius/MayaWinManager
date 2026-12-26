@@ -93,6 +93,41 @@ public final class DeviceProof extends Instrumentation {
             if (child != null) collectFields(child, fields);
         }
     }
+    private static Button findButton(android.view.View view, String text) {
+        if (view instanceof Button && text.contentEquals(((Button)view).getText())) return (Button)view;
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup)view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                Button result = findButton(group.getChildAt(i), text); if (result != null) return result;
+            }
+        }
+        return null;
+    }
+    private void click(Activity activity, String text) {
+        runOnMainSync(() -> {
+            Button b = findButton(activity.getWindow().getDecorView(), text);
+            check(b != null && b.isEnabled(), "Missing or disabled button: " + text); b.performClick();
+        });
+    }
+    private void draft(Activity activity, String text) throws Exception {
+        runOnMainSync(() -> {
+            try { ((EditText)field(activity, "input")).setText(text); }
+            catch (Exception e) { throw new RuntimeException(e); }
+        });
+    }
+    private void editDialog(String value) throws Exception {
+        waitFor(() -> {
+            AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+            if (root == null) return false;
+            java.util.ArrayList<AccessibilityNodeInfo> fields = new java.util.ArrayList<>(); collectFields(root, fields);
+            if (fields.isEmpty()) return false;
+            Bundle args = new Bundle(); args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+            if (!fields.get(0).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false;
+            for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("Save"))
+                if (node.isClickable() && node.isEnabled()) return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            return false;
+        }, "Follow-up edit dialog failed.");
+    }
     interface Check { boolean ok() throws Exception; }
     @Override public void onStart() {
         Bundle result = new Bundle();
@@ -215,6 +250,50 @@ public final class DeviceProof extends Instrumentation {
                     if (node.isEnabled() && node.isClickable()) return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
                 return false;
             }, "Full message navigation did not work.");
+            waitFor(() -> {
+                AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+                if (root == null) return false;
+                for (AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("Close"))
+                    if (node.isEnabled() && node.isClickable()) return node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                return false;
+            }, "Full message dialog did not close.");
+            waitFor(() -> activity.hasWindowFocus(), "Chat did not regain focus after closing the dialog.");
+            phase = "live steering";
+            draft(activity, "Start fixture stream"); click(activity, "Send");
+            waitFor(() -> (Boolean)field(activity, "chatRunning") && field(activity, "activeStream") != null,
+                "The live response did not start.");
+            try {
+                waitFor(() -> ((android.widget.TextView)field(activity, "liveText")).getText().toString().contains("Fixture streaming response"),
+                    "The response did not stream to the chat.");
+            } catch (AssertionError e) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                new Diagnostics(getTargetContext()).export(out, "device-proof");
+                String status = ((android.widget.TextView)field(activity, "status")).getText().toString();
+                throw new AssertionError(e.getMessage() + " Status: " + status + " Diagnostics: " + out.toString("UTF-8"));
+            }
+            draft(activity, "Change course"); click(activity, "/steer");
+            waitFor(() -> ((org.json.JSONArray)field(activity, "pendingDirectives")).length() == 1, "Steer did not appear.");
+            draft(activity, "Later task"); click(activity, "/queue");
+            waitFor(() -> ((org.json.JSONArray)field(activity, "pendingDirectives")).length() == 2, "Queue did not appear.");
+            click(activity, "queue · Later task"); editDialog("Edited task");
+            waitFor(() -> ((org.json.JSONArray)field(activity, "pendingDirectives")).getJSONObject(1).optString("text").equals("Edited task"),
+                "Edited follow-up did not appear.");
+            screenshot("live-steering.png");
+            click(activity, "■");
+            waitFor(() -> !(Boolean)field(activity, "chatRunning"), "Stop did not end the active response.");
+            phase = "inline question";
+            draft(activity, "Start fixture question"); click(activity, "Send");
+            waitFor(() -> ((LinearLayout)field(activity, "questionBox")).getVisibility() == android.view.View.VISIBLE,
+                "Agent question did not appear inline.");
+            click(activity, "First"); click(activity, "Answer");
+            waitFor(() -> ((LinearLayout)field(activity, "questionBox")).getVisibility() == android.view.View.GONE,
+                "Inline question was not answered.");
+            phase = "interrupt and send";
+            draft(activity, "Follow-up now"); click(activity, "Interrupt & send");
+            waitFor(() -> ((EditText)field(activity, "input")).length() == 0 && (Boolean)field(activity, "chatRunning"),
+                "Interrupt and send did not start the follow-up.");
+            click(activity, "■");
+            waitFor(() -> !(Boolean)field(activity, "chatRunning"), "The follow-up did not stop.");
             runOnMainSync(activity::finish);
             // Android may display a crash dialog. Run this after all UI checks.
             phase = "crash diagnostics";
@@ -227,7 +306,7 @@ public final class DeviceProof extends Instrumentation {
                 return report.contains("\"operation\":\"process\"") && report.contains("\"outcome\":\"uncaught\"") &&
                     report.contains("IllegalStateException");
             }, "Uncaught process crash was not recorded.");
-            result.putString("proof", "PASS: Android camera QR pairing UI, Keystore, pinned TLS, chat UI, text pages, AudioRecord, synthetic audio bridge, redacted crash diagnostics");
+            result.putString("proof", "PASS: Android QR pairing, Keystore, pinned TLS, streaming, steer, queue edit, stop, inline question, interrupt and send, text pages, AudioRecord, Whisper bridge, crash diagnostics");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable e) {
             result.putString("proof", "FAIL at " + phase + ": " + e.getClass().getSimpleName() + ": " + e.getMessage());

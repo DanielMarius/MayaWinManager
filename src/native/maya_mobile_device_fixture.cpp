@@ -7,6 +7,7 @@
 #include "maya_mobile.h"
 #include "maya_mobile_text.h"
 #include "mobile_pair_payload.h"
+#include "mobile_devices.h"
 #include "../third_party/qrcodegen/qrcodegen.hpp"
 #include <iostream>
 #include <string>
@@ -142,7 +143,10 @@ int wmain(int argc, wchar_t **argv)
     std::cout << "Fixture ready; pairing details withheld.\n" << std::flush;
     const std::string text = std::string(24000, 'a') + "\xf0\x9f\x8c\x8d" + std::string(25000, 'b');
     const std::string reasoning(27000, 'r');
-    bool sent = false; Json request;
+    bool sent = false, running = false, question = false;
+    Json request, devices=Json::array(), directives=Json::array();
+    uint64_t run = 0, nextDirective = 1;
+    std::string livePrompt;
     const auto history = [&]() {
         Json result = {{"messages", Json::array({{{"role", "user"}, {"text", "Hello"}, {"index", 0}},
             maya_mobile::MobileTextPreview(text, reasoning, false)})}, {"proof", sent ? "sent" : "waiting"}, {"running", false}};
@@ -151,13 +155,26 @@ int wmain(int argc, wchar_t **argv)
             result["messages"].push_back({{"role", "user"}, {"text", "Fixture transcription"}, {"index", 2}});
             result["messages"].push_back({{"role", "assistant"}, {"text", "Voice draft delivered."}, {"index", 3}});
         }
+        if (run) {
+            result["running"] = running; result["run"] = run;
+            result["messages"].push_back({{"role","user"},{"text",livePrompt},{"index",4}});
+            result["messages"].push_back({{"role","assistant"},{"text",""},{"reasoning",""},{"index",5},{"live",running}});
+            result["activity"] = {{"directives",directives},{"question", question ? Json{{"nonce",17},{"request",{{"questions",Json::array({{{"id","choice"},{"question","Choose a fixture option"},{"options",Json::array({{{"label","First"}},{{"label","Second"}}})}}})}}}} : Json(nullptr)}};
+        }
         return result;
     };
     while (ConnectBridge(pipe, pid) && ReadJson(pipe, request))
     {
         Json response = {{"error", "Unsupported fixture operation."}};
         const auto op = request.value("op", std::string());
-        if (op == "list") response = {{"chats", Json::array({{{"id", "fixture"}, {"title", "Fixture"}}})}};
+        if (op == "device_register") {
+            try {
+                maya_devices::Register(devices,request.value("hash",std::string()),request.value("name",std::string()));
+                response={{"ok",true}};
+            } catch (const std::exception &) { response={{"error","Invalid fixture device."}}; }
+        } else if (op == "device_authorize") response={{"authorized",maya_devices::Authorized(devices,request.value("hash",std::string()))}};
+        else if (op == "pair_code") response={{"ok",true}};
+        else if (op == "list") response = {{"chats", Json::array({{{"id", "fixture"}, {"title", "Fixture"}}})}};
         else if (op == "sync") {
             response = {{"chats", Json::array({{{"id", "fixture"}, {"title", "Fixture"}}})}};
             if (!request.value("id", std::string()).empty()) response["history"] = history();
@@ -165,7 +182,29 @@ int wmain(int argc, wchar_t **argv)
         else if (op == "text_page") response = maya_mobile::MobileTextPage(text, reasoning, request);
         else if (op == "send" && request.value("text", std::string()) == "Fixture transcription")
         { sent = true; response = {{"ok", true}, {"history", history()}}; }
-        else if (op == "transcribe") {
+        else if (op == "send" && request.value("text", std::string()).rfind("Start fixture ", 0) == 0) {
+            livePrompt=request.value("text",std::string()); running=true; ++run;
+            question=livePrompt=="Start fixture question"; directives=Json::array();
+            response={{"ok",true},{"history",history()}};
+        } else if (op=="followup" && run && !running && request.value("run",uint64_t(0))==run) {
+            livePrompt=request.value("text",std::string()); running=true; ++run; question=false; directives=Json::array();
+            response={{"ok",true},{"history",history()}};
+        } else if (op == "stream_delta" && run && request.value("run",uint64_t(0)) == run) {
+            response=maya_mobile::MobileStreamDelta("Fixture streaming response", "Fixture thought", request, !running);
+            response["stage"]=running ? "Working on fixture" : "Complete"; response["activity"] = history().at("activity");
+            response["approval_pending"]=false;
+        } else if ((op=="steer" || op=="queue" || op=="queue_edit" || op=="queue_cancel" ||
+                    op=="stop" || op=="interrupt" || op=="answer_question") && running && request.value("run",uint64_t(0))==run) {
+            if (op=="steer" || op=="queue") directives.push_back({{"id",nextDirective++},{"kind",op},{"text",request.value("text",std::string())}});
+            else if (op=="queue_edit" || op=="queue_cancel") {
+                auto id=request.value("directive_id",uint64_t(0));
+                for (auto it=directives.begin();it!=directives.end();++it) if (it->value("id",uint64_t(0))==id) {
+                    if (op=="queue_cancel") directives.erase(it); else (*it)["text"]=request.value("text",std::string()); break;
+                }
+            } else if (op=="answer_question") question=false;
+            else { running=false; question=false; directives=Json::array(); }
+            response={{"ok",true}};
+        } else if (op == "transcribe") {
             std::vector<int16_t> samples; std::atomic_bool cancel{false};
             if (maya_mobile::AudioSamples(request.value("audio", std::string()), samples)) {
                 auto result = maya_voice::Transcribe(argv[2], argv[2], samples, cancel);

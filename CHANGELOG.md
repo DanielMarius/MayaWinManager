@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+## 0.0.11 Rev 3 — Dev
+
+- Keep Android steering controls above the composer and account for system bars and the keyboard.
+- Expand isolated Android acceptance coverage for streaming, editable follow-ups, stop, inline questions and interruption.
+
 ## 0.0.11 Rev 2 — Dev
 
 - Stage and verify Maya update backups before stopping an owned, idle engine. Restore the previous source on a failed startup and offer Revert last update in About and Updates for a verified checkpoint.
