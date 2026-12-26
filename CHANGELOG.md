@@ -4,6 +4,7 @@
 
 - Keep Android steering controls above the composer and account for system bars and the keyboard.
 - Expand isolated Android acceptance coverage for streaming, editable follow-ups, stop, inline questions and interruption.
+- Verify archive backups and recheck source changes after waiting for idle, before stopping Maya. Add a regression for changes during the wait.
 
 ## 0.0.11 Rev 2 — Dev
 

@@ -1862,33 +1862,27 @@ Json ManagedArchiveUpdate(const std::filesystem::path &root, const Configuration
     const auto pair = StageMayaArchiveReleasePair(root,current,tag,version);
     const auto backupRoot = MayaArchiveUpdateBackupRoot();
     MayaBootstrapApplyArchiveUpdate(root,pair.current.source,pair.latest.source,backupRoot,true);
-    if (wasOnline) WaitForMayaIdle(config);
-
     bool ownedBeforeStop = false;
-    InitializeCOM();
-    try
-    {
+    const auto prepareChange = [&] { if (wasOnline) WaitForMayaIdle(config); };
+    const auto stopBeforeChange = [&] {
+        InitializeCOM();
+        struct ComScope { ~ComScope() { CoUninitialize(); } } com;
         MayaRuntime runtime(root, config.port, profile);
-        ownedBeforeStop = !runtime.Owned().empty();
-        if (wasOnline && !ownedBeforeStop)
+        const bool owned = !runtime.Owned().empty();
+        if (wasOnline != owned || (!owned && !runtime.PortAvailable()))
             throw std::runtime_error(MayaUpdateOwnershipBlocker(runtime.Ready()));
-        if (!wasOnline && (ownedBeforeStop || !runtime.PortAvailable()))
-            throw std::runtime_error("A Maya process or listener is present but its model is unavailable. The archive update was not started.");
         if (MayaBrokerProcessPresent())
             throw std::runtime_error("Broker ownership changed during preflight. Maya was left running.");
-        if (ownedBeforeStop) StopMayaForUpdate(runtime, config, current);
-        CoUninitialize();
-    }
-    catch (...)
-    {
-        CoUninitialize();
-        throw;
-    }
+        if (owned) {
+            StopMayaForUpdate(runtime, config, current);
+            ownedBeforeStop = true;
+        }
+    };
 
     OfflineUpdateBackups backups;
     try
     {
-        const auto applied=MayaBootstrapApplyArchiveUpdate(root,pair.current.source,pair.latest.source,backupRoot);
+        const auto applied=MayaBootstrapApplyArchiveUpdate(root,pair.current.source,pair.latest.source,backupRoot,false,stopBeforeChange,prepareChange);
         backups.archiveUpdate=true; backups.sourceFiles=backupRoot;
         backups.oldArchiveSource=pair.current.source; backups.newArchiveSource=pair.latest.source;
         backups.sourceFileCount=applied.filesBackedUp; backups.sourceBytes=applied.bytesBackedUp;

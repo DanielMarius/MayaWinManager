@@ -62,10 +62,52 @@ static void CheckRollback(const fs::path &base,bool changed) {
             throw std::runtime_error("Original staged and working changes were not restored.");
     }
 }
+static void CheckArchiveBoundary(const fs::path &base) {
+    if(fs::exists(base)) throw std::runtime_error("Archive fixture path already exists.");
+    const auto old=base/L"old", next=base/L"next", root=base/L"installed", saved=base/L"file-backups";
+    fs::create_directories(old); fs::create_directories(next); fs::create_directories(root);
+    for(const auto &dir:{old,root}) {
+        FixtureWrite(dir,saved,"VERSION","1.0\n");
+        FixtureWrite(dir,saved,"source.txt","old\n");
+    }
+    FixtureWrite(next,saved,"VERSION","1.1\n");
+    FixtureWrite(next,saved,"source.txt","new\n");
+    const auto rejected=base/L"rejected-backup";
+    bool called=false, backupsVerified=false, refused=false;
+    try {
+        MayaBootstrapApplyArchiveUpdate(root,old,next,rejected,false,[&] {
+            called=true;
+            if(!ByteFilesEqual(root/L"source.txt",rejected/L"source.txt") ||
+               !ByteFilesEqual(root/L"VERSION",rejected/L"VERSION"))
+                throw std::runtime_error("Archive backups were not verified before the boundary.");
+            backupsVerified=true;
+            throw std::runtime_error("Simulated independent failure.");
+        });
+    } catch(const MayaBootstrapArchiveUpdateFailure &e) { refused=e.sourceRestored; }
+    if(!called || !backupsVerified || !refused || FixtureRead(root/L"source.txt")!="old\n" || FixtureRead(root/L"VERSION")!="1.0\n")
+        throw std::runtime_error("Archive preflight modified the installed source.");
+    bool accepted=false, prepared=false;
+    MayaBootstrapApplyArchiveUpdate(root,old,next,base/L"accepted-backup",false,[&] {
+        if(!prepared) throw std::runtime_error("Archive stop preceded preparation.");
+        accepted=true;
+    },[&] { prepared=true; });
+    if(!accepted || FixtureRead(root/L"source.txt")!="new\n" || FixtureRead(root/L"VERSION")!="1.1\n")
+        throw std::runtime_error("Archive update did not apply after the boundary.");
+    const auto changing=base/L"changing"; fs::create_directories(changing);
+    FixtureWrite(changing,saved,"VERSION","1.0\n"); FixtureWrite(changing,saved,"source.txt","old\n");
+    bool stopped=false, protectedEdit=false;
+    try {
+        MayaBootstrapApplyArchiveUpdate(changing,old,next,base/L"changing-backup",false,[&] { stopped=true; },[&] {
+            FixtureWrite(changing,saved,"source.txt","external edit\n");
+        });
+    } catch(const MayaBootstrapArchiveUpdateFailure &) { protectedEdit=true; }
+    if(stopped || !protectedEdit || FixtureRead(changing/L"source.txt")!="external edit\n")
+        throw std::runtime_error("Archive update stopped Maya or overwrote an external edit.");
+}
 int wmain(int argc,wchar_t **argv) {
     try {
         if(argc!=2) return 2;
-        fs::path base=argv[1]; CheckRollback(base/L"restore",false); CheckRollback(base/L"refuse",true);
+        fs::path base=argv[1]; CheckRollback(base/L"restore",false); CheckRollback(base/L"refuse",true); CheckArchiveBoundary(base/L"archive");
         Json devices=Json::array(); const std::string first(64,'A'), second(64,'B');
         maya_devices::Register(devices,first,"Fixture phone"); maya_devices::Register(devices,first,"Fixture phone");
         maya_devices::Register(devices,second,"Second phone");

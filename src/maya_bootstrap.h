@@ -468,7 +468,8 @@ struct MayaBootstrapArchiveUpdateResult
 inline MayaBootstrapArchiveUpdateResult MayaBootstrapApplyArchiveUpdate(
     const std::filesystem::path &root, const std::filesystem::path &oldSource,
     const std::filesystem::path &newSource, const std::filesystem::path &backupRoot,
-    bool dryRun = false)
+    bool dryRun = false, const std::function<void()> &beforeChange = {},
+    const std::function<void()> &prepareChange = {})
 {
     struct Change { std::filesystem::path relative, target, source, backup; bool existed = false; bool remove = false; };
     std::vector<Change> changes;
@@ -579,6 +580,13 @@ inline MayaBootstrapArchiveUpdateResult MayaBootstrapApplyArchiveUpdate(
             if (change.existed && !MayaBootstrapFileIdentical(change.target, change.backup))
                 throw std::runtime_error("An installed Maya source file changed during update preflight; no source files were changed.");
 
+        // Waiting for an idle engine may take time. Recheck before stopping it.
+        if (prepareChange) prepareChange();
+        for (const auto &change : changes)
+            if (change.existed && !MayaBootstrapFileIdentical(change.target, change.backup))
+                throw MayaBootstrapArchiveUpdateFailure("Maya source changed while waiting; no update files were applied.", true);
+
+        if (beforeChange) beforeChange();
         std::vector<const Change *> applied;
         try
         {
