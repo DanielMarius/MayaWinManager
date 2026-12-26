@@ -55,3 +55,8 @@ config.local.json
 models/
 *.gguf
 *.safetensors
+
+# Locally published, signed executables are generated outside Git.
+/MayaNative.exe
+/MayaManagerWorker.exe
+/MayaMobileBridge.exe

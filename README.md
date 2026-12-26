@@ -31,7 +31,7 @@ Maya Agent is integrated into the Manager. It includes web search and fetch, wea
 
 ## Install and build
 
-GitHub Actions publishes unsigned x64 ZIP and installer packages for version tags. The Manager requires trusted local Authenticode signatures for its executables, so an unsigned download cannot run successfully as shipped. Read the signing policy below before installing. The installer defaults to Program Files\Maya\MayaWinManager and may require UAC. The Maya Engine is installed separately using the Manager's preflight and upstream setup.
+GitHub Actions publishes unsigned x64 ZIP and installer packages for version tags. The Manager requires trusted local Authenticode signatures for its executables, so an unsigned download cannot run successfully as shipped. Read the signing policy below before installing. The published 0.0.9 and 1.0.9 ZIPs omit the starter skills. The installers include them, and future ZIPs will include them. For those ZIPs, copy the skills folder from the matching source tag beside MayaNative.exe. The installer defaults to Program Files\Maya\MayaWinManager and may require UAC. The Maya Engine is installed separately using the Manager's preflight and upstream setup.
 
 For a local build, install Visual Studio 2022 C++ x64 tools and the Windows SDK, place the source under the Maya root and prepare your local code-signing certificate. Run **.\build.ps1 -CandidateOnly -KeepBuildScratch** to build a signed candidate without replacing a running Manager. Build Broker with **.\Broker\build.ps1 -CandidateOnly** when needed. See [Installation and building](docs/wiki/Installation-and-building.md) for details. The source-tree executables are legacy local builds. Build the current source or use a verified release package.
 
@@ -53,6 +53,6 @@ Building reviewed source and signing locally gives you a signer you control. It 
 
 ## Release workflow
 
-VERSION records the numeric release version, CHANNEL identifies dev, beta or main, and REVISION records the Dev revision. Tags use **vVERSION** with no channel suffix. Dev is 0.0.x, Beta is 0.x.y with x at least 1, and Main is 1.x.y or later. Dev and Beta releases are marked prerelease. Main has no displayed revision. A published tag is immutable. See [Release workflow](docs/wiki/Release-workflow.md) for promotion, packaging and verification.
+VERSION uses v{main}.{dev}.{rev}. CHANNEL identifies Main or Dev. Main releases are stable and Dev releases are prereleases. The former beta branch is retired and historical tags remain available. REVISION tracks local build iterations. See [Release workflow](docs/wiki/Release-workflow.md).
 
 The GitHub workflow runs on relevant code/build changes and release tags. Documentation-only commits do not start a build. Release tags produce unsigned Windows x64 artifacts. Local signing is a separate step. Generated builds and credentials stay outside the source history.

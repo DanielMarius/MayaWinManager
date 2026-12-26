@@ -4,8 +4,8 @@ $ErrorActionPreference = 'Stop'
 $valid = @(
     @{ Version = '0.0.1'; Channel = 'dev'; RefName = 'dev'; RefType = 'branch' },
     @{ Version = '0.0.9'; Channel = 'dev'; RefName = 'v0.0.9'; RefType = 'tag' },
-    @{ Version = '0.1.0'; Channel = 'beta'; RefName = 'beta'; RefType = 'branch' },
-    @{ Version = '0.1.10'; Channel = 'beta'; RefName = 'v0.1.10'; RefType = 'tag' },
+    @{ Version = '0.1.10'; Channel = 'dev'; RefName = 'v0.1.10'; RefType = 'tag' },
+    @{ Version = '1.1.10'; Channel = 'dev'; RefName = 'dev'; RefType = 'branch' },
     @{ Version = '1.0.0'; Channel = 'main'; RefName = 'main'; RefType = 'branch' },
     @{ Version = '1.0.1'; Channel = 'main'; RefName = 'main'; RefType = 'branch' },
     @{ Version = '1.1.0'; Channel = 'main'; RefName = 'v1.1.0'; RefType = 'tag' },
@@ -15,7 +15,7 @@ foreach ($case in $valid) { Assert-MayaWinManagerReleaseLane @case -RepoRoot $PS
 
 $invalid = @(
     @{ Version = '0.0.0'; Channel = 'dev'; RefName = 'dev'; RefType = 'branch' },
-    @{ Version = '0.1.0'; Channel = 'dev'; RefName = 'dev'; RefType = 'branch' },
+    @{ Version = '0.0.1'; Channel = 'beta'; RefName = 'beta'; RefType = 'branch' },
     @{ Version = '0.0.6'; Channel = 'beta'; RefName = 'beta'; RefType = 'branch' },
     @{ Version = '1.0.0'; Channel = 'beta'; RefName = 'beta'; RefType = 'branch' },
     @{ Version = '0.1.0'; Channel = 'main'; RefName = 'main'; RefType = 'branch' },

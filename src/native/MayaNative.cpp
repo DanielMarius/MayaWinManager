@@ -1290,7 +1290,7 @@ bool NativeBrokerStartMode()
 
 bool NativeManagerChannel(const std::wstring &channel)
 {
-    return channel == L"main" || channel == L"beta" || channel == L"dev";
+    return channel == L"main" || channel == L"dev";
 }
 
 void LoadManagerIdentity()
@@ -1359,7 +1359,7 @@ bool SaveManagerSelectedChannel()
 
 int ManagerChannelIndex(const std::wstring &channel)
 {
-    return channel == L"main" ? 0 : channel == L"beta" ? 1 : 2;
+    return channel == L"main" ? 0 : 1;
 }
 
 bool ManagerPathHasNoReparsePoints(const fs::path &path)
@@ -1383,7 +1383,7 @@ bool ManagerPathHasNoReparsePoints(const fs::path &path)
 
 std::wstring ManagerChannelLabel(const std::wstring &channel)
 {
-    return channel == L"main" ? L"Main" : channel == L"beta" ? L"Beta" : L"Dev";
+    return channel == L"main" ? L"Main" : L"Dev";
 }
 
 void UpdateBrokerStartModeHint()
@@ -12230,7 +12230,7 @@ void CreateUi()
     g_managerChannelBox = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST |
         NativeThemedDropdownStyle, 0, 0, 1, 1, g_hwnd, (HMENU)(INT_PTR)NativeManagerChannelId, g_inst, nullptr);
     StyleDropdown(g_managerChannelBox);
-    for (const auto *channel : {L"Main", L"Beta", L"Dev"})
+    for (const auto *channel : {L"Main", L"Dev"})
         SendMessageW(g_managerChannelBox, CB_ADDSTRING, 0, (LPARAM)channel);
     SendMessageW(g_managerChannelBox, CB_SETCURSEL, ManagerChannelIndex(g_managerSelectedChannel), 0);
     g_managerUpdateAction = Button(L"Check", NativeManagerUpdateActionId);
@@ -17555,7 +17555,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             const auto selected = SendMessageW(g_managerChannelBox, CB_GETCURSEL, 0, 0);
             if (selected < 0 || selected > 2) return 0;
-            g_managerSelectedChannel = selected == 0 ? L"main" : selected == 1 ? L"beta" : L"dev";
+            g_managerSelectedChannel = selected == 0 ? L"main" : L"dev";
             g_managerUpdateChecked = false;
             g_managerUpdateAvailable = false;
             g_managerUpdateCanInstall = false;
@@ -21077,7 +21077,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (g_managerUpdateAvailable)
             {
                 g_managerUpdateSummaryText = "v" + version + " is available on " +
-                    std::string(channel == "main" ? "Main" : channel == "beta" ? "Beta" : "Dev") + ".";
+                    std::string(channel == "main" ? "Main" : "Dev") + ".";
                 if (!g_managerUpdateCanInstall)
                 {
                     const auto blocker = update.value("blocker", std::string());

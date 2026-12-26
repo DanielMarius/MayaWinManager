@@ -709,7 +709,7 @@ int main()
     assert(NativeManagerTitle(L"1", true, 1000, L"1.0.9", L"main", L"Rev 0") ==
            L"Strata Engine | Maya 1 | Win-Manager 1.0.9 | Vision ON | 1K Context");
     assert(MayaManagerReleaseMatchesChannel("v0.0.9", "dev", true));
-    assert(MayaManagerReleaseMatchesChannel("v0.1.10", "beta", true));
+    assert(MayaManagerReleaseMatchesChannel("v1.1.10", "dev", true));
     assert(MayaManagerReleaseMatchesChannel("v1.0.9", "main", false));
     assert(!MayaManagerReleaseMatchesChannel("v0.0.9-dev", "dev", true));
     assert(!MayaManagerReleaseMatchesChannel("v0.0.9", "beta", true));
