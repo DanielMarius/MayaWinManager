@@ -2,22 +2,23 @@
 
 ## Branches and versions
 
-| Branch | Version form | Release behavior |
+There are two maintained branches.
+
+| Branch | Version | Publication |
 | --- | --- | --- |
-| dev | 0.0.x | Development revisions use REVISION, starting at Rev 0 for each version. |
-| beta | 0.x.y, x at least 1 | Publish an explicitly approved prerelease when ready. |
-| main | 1.x.y or later | Publish an approved stable release. No revision appears in the main UI. |
+| dev | v{main}.{dev}.{rev}, currently v0.0.11 | Development and prerelease builds. REVISION tracks iterations within a version. |
+| main | v{main}.{dev}.{rev}, currently v1.0.9 | Reviewed stable releases. Promote only after acceptance. |
 
-Tags use the numeric version with a leading v, such as v0.0.9, v0.1.10 and v1.0.9. The release's prerelease flag and version range identify the channel. The version and channel in the tagged commit must match. Dev revisions advance in REVISION and the window title. Keep a published tag immutable. Use a new version for a new release package.
+The three numbers are the main generation, development milestone and revision. Numeric tags have no channel suffix. GitHub prerelease status distinguishes Dev from Main. Keep published tags immutable. A version must match VERSION in the tagged commit and CHANNEL must match the release lane. Main releases do not show a separate revision in the window title.
 
-The initial baseline was Dev 0.0.9 Rev 0 and Main 1.0.9. Dev is now 0.0.9 Rev 1. Beta has no published release yet. Continue Dev revisions until an approved 0.1.10 Beta and begin 0.0.10 Rev 0 on Dev. Decide separately whether to promote another Main release.
+The former beta branch is retired. Its historical tags remain available for provenance. A beta milestone can be tested on Dev without maintaining a third branch. Existing installations may retain the old Beta preference. The current Manager falls back to its own channel.
 
 ## Build and publish
 
-1. Work and test on Dev. Update VERSION, CHANNEL, REVISION, changelog and branch README as appropriate. Run release-lane-tests.ps1 and native regression fixtures.
-2. Promote reviewed source to Beta or Main, setting that branch's version and channel. Keep generated build directories and private data out of Git.
-3. Create a signed Git tag vVERSION on the intended commit. Push the branch and tag to both hosts. Git signatures authenticate commits and tags, while Authenticode signs Windows files.
-4. GitHub Actions builds x64 candidates, runs offline checks, and packages unsigned ZIP and installer assets for tags. The release is marked prerelease for Dev and Beta. Verify the run and attach the same assets to Gitea. Documentation-only commits do not trigger the build workflow.
-5. Verify asset names, hashes, release flags and links on both hosts. Local signed builds are prepared separately. Never upload private keys or credentials.
+1. Work on Dev. Update VERSION, CHANNEL, REVISION, the changelog and branch README. Run release-lane-tests.ps1 and the native regression suite.
+2. Build locally with the Windows x64 Visual Studio toolchain. Verify Authenticode on the production binaries before launching them. Local signing establishes trust on this machine only.
+3. Tag the reviewed commit with a signed numeric Git tag. Push the branch and tag to both hosts. Git signatures authenticate commits and tags. Authenticode signs Windows executables.
+4. GitHub Actions builds x64 candidates and packages unsigned ZIP and installer assets for tags. Verify the run and attach the same assets to Gitea. Dev releases are prereleases. Documentation-only commits do not trigger builds.
+5. Promote reviewed code to Main when approved, set its version and channel, test and publish a new stable tag. Do not move an existing release tag.
 
-The Manager checks GitHub releases for its selected channel. It verifies the download digest and requires a trusted local Authenticode signature before running an installer. A GitHub unsigned installer cannot pass that check. Use a locally built signed installation until a suitable trusted signing distribution exists.
+The Manager checks GitHub releases for its selected channel. It verifies the download digest and requires a trusted local Authenticode signature before running an installer. Unsigned CI packages cannot pass that check. Use a locally built signed installation until trusted distribution signing is available. Never publish credentials or private keys.

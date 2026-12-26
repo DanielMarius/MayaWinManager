@@ -75,14 +75,16 @@ inline void Visible(bool chat, bool data, bool plugins)
             SetPageControlVisible(h, data && !memories.empty() ? SW_SHOW : SW_HIDE);
     SetPageControlVisible(hooksButton, plugins ? SW_SHOW : SW_HIDE);
 }
+inline void UpdateColorLabels();
 inline void Layout(int x, int y, int width)
 {
     if (g_page == CHAT_DEFAULTS)
     {
-        Place(colorLabel, x + 16, y + 1165, width - 32, 24);
-        const int w = std::max(80, (width - 48) / 3);
-        Place(userButton, x + 16, y + 1195, w, 34); Place(agentButton, x + 24 + w, y + 1195, w, 34);
-        Place(resetButton, x + 32 + 2*w, y + 1195, w, 34);
+        UpdateColorLabels();
+        Place(colorLabel, x + 16, y + 1200, width - 32, 24);
+        const int w = std::max(60, (width - 48) / 3);
+        Place(userButton, x + 16, y + 1234, w, 34); Place(agentButton, x + 24 + w, y + 1234, w, 34);
+        Place(resetButton, x + 32 + 2*w, y + 1234, w, 34);
     }
     if (g_page == DATA)
     {
@@ -181,6 +183,16 @@ inline void SaveSoul(const fs::path &dir, const std::string &text)
         throw std::runtime_error("Could not save SOUL.md. The previous file remains backed up.");
 }
 
+inline void UpdateColorLabels()
+{
+    auto label = [](bool user) {
+        const auto color = CardColor(user);
+        wchar_t value[32]{};
+        swprintf_s(value, L" #%02X%02X%02X", GetRValue(color), GetGValue(color), GetBValue(color));
+        return std::wstring(user ? L"You ·" : L"Agent ·") + value;
+    };
+    SetText(userButton, label(true)); SetText(agentButton, label(false));
+}
 inline bool PickColor(bool user)
 {
     static COLORREF custom[16]{};
@@ -189,6 +201,7 @@ inline bool PickColor(bool user)
     if (!ChooseColorW(&dialog)) return false;
     auto &color = user ? userColor : agentColor; const auto previous = color; color = dialog.rgbResult;
     if (!SaveChatPreferences(g_defaultSystem, g_showThinking)) { color = previous; return false; }
+    UpdateColorLabels();
     SetText(g_status, L"Conversation color saved."); return true;
 }
 inline void ChangeMemory(int index, bool remove)
@@ -279,6 +292,7 @@ inline bool Command(int id)
     {
         const auto oldUser = userColor, oldAgent = agentColor; userColor = agentColor = CLR_INVALID;
         if (!SaveChatPreferences(g_defaultSystem, g_showThinking)) { userColor = oldUser; agentColor = oldAgent; }
+        UpdateColorLabels();
         return true;
     }
     if (id >= MemoryEdit && id < MemoryEdit + MemoryRows) { ChangeMemory(id - MemoryEdit, false); return true; }

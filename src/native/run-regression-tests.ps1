@@ -111,6 +111,11 @@ if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\chat_stream_tests.exe" "$fixtureRoot"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_continuity_tests.cpp /Fe"$objectRoot\maya_continuity_tests.exe" /link $libraries
+if not "%commandExitCode%"=="0" exit /b 1
+"$objectRoot\maya_continuity_tests.exe"
+set "commandExitCode=%errorlevel%"
+if not "%commandExitCode%"=="0" exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\harness_mux_protocol_tests.cpp /Fe"$objectRoot\harness_mux_protocol_tests.exe" /link $libraries
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1

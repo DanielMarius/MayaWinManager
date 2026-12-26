@@ -22,7 +22,6 @@ inline bool MayaManagerReleaseMatchesChannel(const std::string &tag, const std::
         if (i < 2 && (pos >= tag.size() || tag[pos++] != '.')) return false;
     }
     if (pos != tag.size() || (parts[0] == 0 && parts[1] == 0 && parts[2] == 0)) return false;
-    if (channel == "dev") return prerelease && parts[0] == 0 && parts[1] == 0;
-    if (channel == "beta") return prerelease && parts[0] == 0 && parts[1] > 0;
+    if (channel == "dev") return prerelease;
     return channel == "main" && !prerelease && parts[0] > 0;
 }

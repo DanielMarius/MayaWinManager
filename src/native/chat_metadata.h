@@ -79,6 +79,7 @@ struct ChatMetadata
     std::string harnessSessionId;
     Json harnessSettings = Json::object();
     bool companion = false;
+    Json continuity = Json::object();
 };
 
 inline ChatMetadata ParseChatMetadata(const Json &value)
@@ -109,6 +110,7 @@ inline ChatMetadata ParseChatMetadata(const Json &value)
     }
     if (value.contains("harness_settings") && value["harness_settings"].is_object())
         out.harnessSettings = value["harness_settings"];
+    if (value.contains("continuity") && value["continuity"].is_object()) out.continuity = value["continuity"];
     out.companion = value.contains("companion") && value["companion"].is_boolean() && value["companion"].get<bool>();
     return out;
 }
@@ -131,6 +133,7 @@ inline Json SerializeChatMetadata(const ChatMetadata &value)
     }
     if (value.thinkingPicked) out["thinkingPicked"] = true;
     if (value.companion) out["companion"] = true;
+    if (value.continuity.is_object() && !value.continuity.empty()) out["continuity"] = value.continuity;
     if (!value.harnessSessionId.empty() && value.harnessSessionId.size() <= 512 &&
         value.harnessSessionId.find('\0') == std::string::npos)
         out["harness_session_id"] = value.harnessSessionId;

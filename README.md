@@ -2,7 +2,7 @@
 
 > **Independent project.** Maya Win-Manager is not affiliated with or endorsed by [Project Maya](https://github.com/mw00/project-maya). It uses the upstream Maya Engine and provides a separate native Windows management application.
 
-**Branch:** Dev | **Version:** 0.0.10 Rev 41 | **Maintainer:** DanielMarius
+**Branch:** Dev | **Version:** 0.0.11 | **Maintainer:** DanielMarius
 
 The optional `MayaPluginCatalog` repository sits beside `WinManager`. It supplies independently updated skill instructions, descriptions and reviewed HTTP MCP connector manifests. Built-in tool implementations remain in the Manager. Plugins/Skills groups Web, GitHub and Hugging Face controls. See the catalog README for the manifest format.
 
@@ -36,7 +36,7 @@ Win-Manager is a native C++17 Windows x64 application for installing and managin
 | Broker | Run preflight, select Maya + Broker, manage compatible media assets and Hugging Face accounts, and open the artifact gallery. |
 | About and updates | Read project credits and release notes, check Maya and Manager updates, and choose a Manager release channel. |
 
-Maya Agent is integrated into the Manager. It includes web search and fetch, weather, private browser controls, workspace tools, optional Windows controls, public GitHub and Hugging Face tools, exported mail search, MCP connectors and portable skill instructions. Enable a capability in Settings → Plugins and skills. Mail access also needs a selected workspace containing EML files and asks for each call. Live mail accounts require a separately configured MCP connector. The Chat catalog will gain more tools and skills during Dev, then in approved Beta and Main releases. Availability and permissions vary by version. See [Agent, tools and skills](docs/wiki/Agent-tools-and-skills.md) and [Broker and gallery](docs/wiki/Broker-and-gallery.md).
+Maya Agent is integrated into the Manager. It includes web search and fetch, weather, private browser controls, workspace tools, optional Windows controls, public GitHub and Hugging Face tools, exported mail search, MCP connectors and portable skill instructions. Enable a capability in Settings → Plugins and skills. Mail access also needs a selected workspace containing EML files and asks for each call. Live mail accounts require a separately configured MCP connector. The Chat catalog gains tools and skills on Dev, then in approved Main releases. Availability and permissions vary by version. See [Agent, tools and skills](docs/wiki/Agent-tools-and-skills.md) and [Broker and gallery](docs/wiki/Broker-and-gallery.md).
 
 ### Voice and Android
 
@@ -84,6 +84,6 @@ Building reviewed source and signing locally gives you a signer you control. It 
 
 ## Release workflow
 
-VERSION records the numeric release version, CHANNEL identifies dev, beta or main, and REVISION records the Dev revision. Tags use **vVERSION** with no channel suffix. Dev is 0.0.x, Beta is 0.x.y with x at least 1, and Main is 1.x.y or later. Dev and Beta releases are marked prerelease. Main has no displayed revision. A published tag is immutable. See [Release workflow](docs/wiki/Release-workflow.md) for promotion, packaging and verification.
+VERSION uses v{main}.{dev}.{rev}. CHANNEL identifies dev or main. Dev releases are prereleases and Main releases are stable. REVISION tracks local build iterations. The former beta branch is retired. Tags use the numeric version without a channel suffix. Published tags are immutable. See [Release workflow](docs/wiki/Release-workflow.md) for promotion and verification.
 
 The GitHub workflow runs on relevant code/build changes and release tags. Documentation-only commits do not start a build. Release tags produce unsigned Windows x64 artifacts. Local signing is a separate step. Generated builds and credentials stay outside the source history.

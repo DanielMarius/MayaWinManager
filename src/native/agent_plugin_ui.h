@@ -18,7 +18,7 @@ static HWND heading{}, subtitle{}, pageLabel{}, previous{}, next{}, details{}, d
 static HWND companionTitle{}, companionHelp{}, companionEnabled{}, companionFloating{}, companionName{}, companionStyle{},
     companionSave{}, companionOpen{}, companionStatus{}, voiceLabel{}, voiceExe{}, voiceModel{}, voiceExeBrowse{}, voiceModelBrowse{},
     mobileTitle{}, mobileStatus{}, mobileToggle{}, mobileCopy{}, mobileApprove{}, mobileSave{}, persona{}, speak{},
-    voiceSave{}, mobileAndroid{}, mobileIos{}, mobileDev{}, mobileBeta{}, mobileMain{}, mobileDescription{},
+    voiceSave{}, mobileAndroid{}, mobileIos{}, mobileDev{}, mobileMain{}, mobileDescription{},
     scheduleTitle{}, scheduleInterval{}, schedulePrompt{}, personaTitle{}, nameLabel{}, styleLabel{}, companionInstant{}, instantInstall{},
     companionThinking{}, thinkingLabel{};
 static HWND personaCards[10]{};
@@ -217,7 +217,6 @@ inline void Create()
     mobileAndroid = Button(L"Android", MobileAndroid);
     mobileIos = Button(L"iOS", MobileIos);
     mobileDev = Button(L"Dev releases", MobileDev);
-    mobileBeta = Button(L"Beta releases", MobileBeta);
     mobileMain = Button(L"Main releases", MobileMain);
     mobileDescription = Label(L"Pair Android over encrypted TLS. Scan the short-lived QR in Maya Mobile.");
 }
@@ -347,10 +346,10 @@ inline void Visible(bool plugins, bool companion)
     for (HWND h : {voiceLabel, voiceExe, voiceModel, voiceExeBrowse, voiceModelBrowse, voiceSave})
         SetPageControlVisible(h, g_page == CHAT_DEFAULTS ? SW_SHOW : SW_HIDE);
     for (HWND h : {mobileTitle, mobileStatus, mobileToggle, mobileCopy, mobileApprove, mobileSave,
-                   mobileAndroid, mobileIos, mobileDev, mobileBeta, mobileMain, mobileDescription})
+                   mobileAndroid, mobileIos, mobileDev, mobileMain, mobileDescription})
         SetPageControlVisible(h, g_page == MOBILE ? SW_SHOW : SW_HIDE);
     if (g_page == MOBILE)
-        for (HWND h : {mobileTitle, mobileStatus, mobileToggle, mobileCopy, mobileApprove, mobileSave, mobileDev, mobileBeta, mobileMain})
+        for (HWND h : {mobileTitle, mobileStatus, mobileToggle, mobileCopy, mobileApprove, mobileSave, mobileDev, mobileMain})
             SetPageControlVisible(h, iosPage ? SW_HIDE : SW_SHOW);
 }
 
@@ -387,24 +386,25 @@ inline void Layout(int x, int y, int width)
         const int gap = 12, cols = catalogColumns;
         const int cardWidth = std::max(1, (width - (cols - 1) * gap) / cols), cardHeight = 126;
         Place(heading, x + 12, y + 8, std::max(1, width - 184), 24);
-        Place(subtitle, x + 12, y + 36, width - 24, 38);
+        Place(subtitle, x + 12, y + 36, width - 24, 32);
+        Place(import, x + 12, y + 76, std::min(190, width - 24), 34);
         for (int i = 0; i < PageSize; ++i)
         {
-            const int cx = x + (i % cols) * (cardWidth + gap), cy = y + 84 + (i / cols) * (cardHeight + gap);
+            const int cx = x + (i % cols) * (cardWidth + gap), cy = y + 132 + (i / cols) * (cardHeight + gap);
             Place(rows[i].title, cx + 54, cy + 10, std::max(1, cardWidth - 66), 24);
             Place(rows[i].description, cx + 12, cy + 36, cardWidth - 24, 48);
             const int actionWidth = std::max(1, (cardWidth - 32) / 2);
             Place(rows[i].button, cx + 12, cy + 88, actionWidth, 30);
             Place(rows[i].toggle, cx + 20 + actionWidth, cy + 88, actionWidth, 30);
         }
-        const int bottom = y + 84 + 4 * (cardHeight + gap);
+        const int bottom = y + 132 + 4 * (cardHeight + gap);
         Place(previous, x, bottom, 92, 32);
         Place(next, x + 100, bottom, 80, 32);
         Place(pageLabel, x + 192, bottom + 6, std::max(1, width - 192), 22);
         Place(details, x + 12, bottom + 48, width - 24, 70);
         Place(toggle, x + 12, bottom + 124, 112, 34);
         Place(configure, x + 136, bottom + 124, 150, 34);
-        Place(import, x + 298, bottom + 124, 152, 34);
+
     }
     if (g_page == COMPANION)
     {
@@ -440,7 +440,7 @@ inline void Layout(int x, int y, int width)
     }
     if (g_page == CHAT_DEFAULTS)
     {
-        const int top = y + 1190;
+        const int top = y + 1300;
         Place(voiceLabel, x + 16, top, width - 32, 24);
         Place(voiceExe, x + 16, top + 32, std::max(1, width - 140), 34);
         Place(voiceExeBrowse, x + width - 114, top + 32, 98, 34);
@@ -457,10 +457,9 @@ inline void Layout(int x, int y, int width)
         Place(mobileToggle, x + 12, y + 236, 152, 34); Place(mobileCopy, x + 176, y + 236, 152, 34);
         Place(mobileApprove, x + 12, y + 282, std::max(1, width - 154), 32);
         Place(mobileSave, x + width - 132, y + 282, 120, 32);
-        const int buttonWidth = std::max(1, (width - 48) / 3);
+        const int buttonWidth = std::max(1, (width - 36) / 2);
         Place(mobileDev, x + 12, y + 330, buttonWidth, 34);
-        Place(mobileBeta, x + 20 + buttonWidth, y + 330, buttonWidth, 34);
-        Place(mobileMain, x + 28 + 2 * buttonWidth, y + 330, buttonWidth, 34);
+        Place(mobileMain, x + 24 + buttonWidth, y + 330, buttonWidth, 34);
     }
 }
 
@@ -521,11 +520,10 @@ normal_command:
         Visible(false, false); ::Layout();
         InvalidateRect(g_hwnd, nullptr, FALSE); return true;
     }
-    if (g_page == MOBILE && (id == MobileDev || id == MobileBeta || id == MobileMain))
+    if (g_page == MOBILE && (id == MobileDev || id == MobileMain))
     {
-        const wchar_t *url = id == MobileDev ? L"http://192.168.1.123:3000/DanielMarius/MayaWinManager/releases/tag/v0.0.10"
-            : id == MobileBeta ? L"http://192.168.1.123:3000/DanielMarius/MayaWinManager/releases/tag/v0.1.0"
-                               : L"http://192.168.1.123:3000/DanielMarius/MayaWinManager/releases/tag/v1.0.9";
+        const wchar_t *url = id == MobileDev ? L"http://192.168.1.123:3000/DanielMarius/MayaWinManager/releases/tag/v0.0.11"
+                                             : L"http://192.168.1.123:3000/DanielMarius/MayaWinManager/releases/tag/v1.0.9";
         ShellExecuteW(g_hwnd, L"open", url,
                       nullptr, nullptr, SW_SHOWNORMAL);
         return true;

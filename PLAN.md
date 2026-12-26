@@ -1,4 +1,8 @@
-# Maya Win-Manager v0.0.8-dev plan
+# Maya Win-Manager plan
+
+## 0.0.11
+
+See [the 0.0.11 plan and acceptance checks](docs/plan-0.0.11.md).
 
 ## 0.0.10 development
 

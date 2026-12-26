@@ -19,7 +19,8 @@ inline void SaveColors(Json &prefs)
     if (userColor != CLR_INVALID) prefs["chat_user_color"] = static_cast<uint32_t>(userColor);
     if (agentColor != CLR_INVALID) prefs["chat_agent_color"] = static_cast<uint32_t>(agentColor);
 }
-constexpr int SideIndentTwips = 1800;
+constexpr int SideIndentTwips = 1080;
+constexpr int CardPaddingTwips = 240;
 inline COLORREF CardColor(bool user)
 {
     const auto color = user ? userColor : agentColor;
@@ -43,7 +44,20 @@ inline void DrawCards(HWND h, HDC dc)
         POINTL first{}, last{};
         SendMessageW(h, EM_POSFROMCHAR, (WPARAM)&first, start);
         SendMessageW(h, EM_POSFROMCHAR, (WPARAM)&last, end - 1);
-        const int top = (int)first.y - inset, bottom = (int)last.y + line + inset + 2;
+        const int top = (int)first.y - inset;
+        // Rich Edit maps the exclusive end to the next paragraph. Using it
+        // extends this card into the following one. Bound by the last character.
+        int bottom = (int)last.y + line + inset + MulDiv(12, dpi, 96);
+        LONG next = std::numeric_limits<LONG>::max();
+        for (const auto &range : g_userMessageRanges) if (range.start > start) next = std::min(next, range.start);
+        for (const auto &range : g_assistantMessageRanges) if (range.start > start) next = std::min(next, range.start);
+        if (g_liveAssistantMessageStart > start) next = std::min(next, g_liveAssistantMessageStart);
+        if (next != std::numeric_limits<LONG>::max())
+        {
+            POINTL nextPoint{};
+            SendMessageW(h, EM_POSFROMCHAR, (WPARAM)&nextPoint, next);
+            bottom = std::min(bottom, (int)nextPoint.y - inset - 2);
+        }
         if (bottom <= 0 || top >= client.bottom || bottom <= top) return;
         const COLORREF base = CardColor(user);
         const int side = MulDiv(SideIndentTwips, dpi, 1440);
@@ -83,7 +97,7 @@ inline void DrawCards(HWND h, HDC dc)
             if (bitmap) DeleteObject(bitmap);
             if (buffer) DeleteDC(buffer);
         }
-        const COLORREF edge = RGB(std::min(255, GetRValue(base) + 35), std::min(255, GetGValue(base) + 49), std::min(255, GetBValue(base) + 64));
+        const COLORREF edge = user ? C_CYAN : C_PURPLE;
         HPEN pen = CreatePen(PS_SOLID, 1, edge);
         if (!pen) return;
         HGDIOBJ old = SelectObject(dc, pen);
@@ -108,16 +122,20 @@ inline void ApplyCard(LONG start, LONG end, bool user)
     CHARRANGE selection{}; SendMessageW(g_transcript, EM_EXGETSEL, 0, (LPARAM)&selection);
     CHARRANGE range{start, end}; SendMessageW(g_transcript, EM_EXSETSEL, 0, (LPARAM)&range);
     CHARFORMAT2W cf{}; cf.cbSize = sizeof(cf); cf.dwMask = CFM_BACKCOLOR;
+    // The card painter fills the entire rounded surface, including paragraph space.
     cf.crBackColor = CardColor(user);
+    cf.dwEffects = CFE_AUTOBACKCOLOR;
     if ((user ? userColor : agentColor) != CLR_INVALID)
     {
         cf.dwMask |= CFM_COLOR; cf.crTextColor = ReadableText(cf.crBackColor);
     }
     SendMessageW(g_transcript, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
     PARAFORMAT2 pf{}; pf.cbSize = sizeof(pf); pf.dwMask = PFM_ALIGNMENT | PFM_STARTINDENT | PFM_RIGHTINDENT | PFM_SPACEBEFORE | PFM_SPACEAFTER;
-    pf.wAlignment = user ? PFA_RIGHT : PFA_LEFT;
-    pf.dxStartIndent = user ? SideIndentTwips : 180; pf.dxRightIndent = user ? 180 : SideIndentTwips;
-    pf.dySpaceBefore = 90; pf.dySpaceAfter = 90;
+    // Both sides use a readable left-aligned text column. The card position identifies the speaker.
+    pf.wAlignment = PFA_LEFT;
+    pf.dxStartIndent = (user ? SideIndentTwips : 0) + CardPaddingTwips;
+    pf.dxRightIndent = (user ? 0 : SideIndentTwips) + CardPaddingTwips;
+    pf.dySpaceBefore = 120; pf.dySpaceAfter = 120;
     SendMessageW(g_transcript, EM_SETPARAFORMAT, 0, (LPARAM)&pf);
     SendMessageW(g_transcript, EM_EXSETSEL, 0, (LPARAM)&selection);
 }

@@ -1,5 +1,12 @@
 # Maya Win-Manager changelog
 
+## 0.0.11 — Dev
+
+- Separate user and agent conversation cards, improve color selection and expose message copy, branching and recorded metrics.
+- Move capability import to the top of Plugins/Skills and clarify card actions.
+- Add persistent per-chat goals with bounded continuation, status and evidence, plus transcript-preserving compaction and its count.
+- Simplify release channels to Main and Dev and document numeric versioning.
+
 ## 0.0.10 Rev 45 - Agent personalization and build storage
 
 - Store generated builds in a configurable external location. Publish verified signed binaries into the Manager working directory and preserve build migration manifests.

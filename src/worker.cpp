@@ -920,7 +920,7 @@ std::string ReadManagerTextFile(const std::filesystem::path &path)
 }
 bool ValidManagerChannel(const std::string &channel)
 {
-    return channel == "main" || channel == "beta" || channel == "dev";
+    return channel == "main" || channel == "dev";
 }
 Json ManagerReleaseList()
 {
@@ -987,7 +987,7 @@ std::string ManagerSha256(const std::filesystem::path &path)
 }
 Json ManagerUpdateCheck(const std::string &channel)
 {
-    if(!ValidManagerChannel(channel))throw std::runtime_error("Choose Main, Beta, or Dev for the Win-Manager update channel.");
+    if(!ValidManagerChannel(channel))throw std::runtime_error("Choose Main or Dev for the Win-Manager update channel.");
     const auto managerRoot=ManagerMetadataRoot();
     const auto currentVersion=ReadManagerTextFile(managerRoot/L"VERSION");
     const auto currentChannel=ReadManagerTextFile(managerRoot/L"CHANNEL");
