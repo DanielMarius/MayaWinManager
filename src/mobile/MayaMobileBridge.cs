@@ -20,7 +20,7 @@ internal static class MayaMobileBridge
     [ThreadStatic] static JavaScriptSerializer serializer;
     static JavaScriptSerializer Json { get { return serializer ?? (serializer = new JavaScriptSerializer { MaxJsonLength = 1024 * 1024, RecursionLimit = 32 }); } }
     static readonly object PairLock = new object();
-    static string PairCode, Token, PipeName;
+    static string PairCode, PipeName;
     static bool TestDiagnostics;
     static DateTime PairUntil;
     static int FailedPairs;
@@ -86,6 +86,11 @@ internal static class MayaMobileBridge
         byte[] data = new byte[bytes];
         using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(data);
         return Hex(data);
+    }
+    static string TokenHash(string token)
+    {
+        if (token == null || token.Length != 64 || !System.Text.RegularExpressions.Regex.IsMatch(token, "^[0-9A-F]{64}$")) return null;
+        using (var sha = SHA256.Create()) return Hex(sha.ComputeHash(Encoding.ASCII.GetBytes(token)));
     }
     static bool Equal(string a, string b)
     {
@@ -179,7 +184,7 @@ internal static class MayaMobileBridge
     { object value; return obj.TryGetValue(key, out value) ? value as string : null; }
     // A close-delimited NDJSON response keeps one pinned TLS connection open for
     // the turn. The Manager remains the sole owner of chat data and run state.
-    static void StreamTurn(Stream tls, Dictionary<string, object> body)
+    static void StreamTurn(Stream tls, Dictionary<string, object> body, string deviceHash)
     {
         byte[] head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
         tls.Write(head, 0, head.Length); tls.Flush();
@@ -190,6 +195,8 @@ internal static class MayaMobileBridge
         {
             while (System.Diagnostics.Stopwatch.GetTimestamp() - start < System.Diagnostics.Stopwatch.Frequency * 1800L)
             {
+                var auth = Object(Manager(new { op = "device_authorize", hash = deviceHash }));
+                if (!auth.ContainsKey("authorized") || !System.Object.Equals(auth["authorized"], true)) { WriteStreamFrame(tls, "{\"error\":\"Device access revoked.\"}"); return; }
                 string reply = Manager(body);
                 var frame = Object(reply);
                 if (frame.ContainsKey("error")) { WriteStreamFrame(tls, reply); return; }
@@ -201,7 +208,8 @@ internal static class MayaMobileBridge
                 bool changed = !String.IsNullOrEmpty(text as string) || !String.IsNullOrEmpty(reasoning as string);
                 object stage, approval;
                 frame.TryGetValue("stage", out stage); frame.TryGetValue("approval_pending", out approval);
-                string status = Convert.ToString(stage) + "|" + Convert.ToString(approval);
+                object activity; frame.TryGetValue("activity", out activity);
+                string status = Convert.ToString(stage) + "|" + Convert.ToString(approval) + "|" + Json.Serialize(activity);
                 long now = System.Diagnostics.Stopwatch.GetTimestamp();
                 if (changed || status != previousStatus || (done is bool && (bool)done) || now - last >= System.Diagnostics.Stopwatch.Frequency * 3L)
                 { WriteStreamFrame(tls, reply); last = now; previousStatus = status; }
@@ -250,16 +258,24 @@ internal static class MayaMobileBridge
                         {
                             if (FailedPairs >= 10 || PairCode == null || DateTime.UtcNow > PairUntil || !Equal(PairCode, Field(body, "code")))
                             { FailedPairs++; Reply(tls, 403, "{}"); return; }
-                            PairCode = null;
-                            Reply(tls, 200, Json.Serialize(new { token = Token })); return;
+                            string token = RandomHex(32);
+                            string name = Field(body, "device") ?? "Android device";
+                            var registration = Object(Manager(new { op = "device_register", hash = TokenHash(token), name = name }));
+                            if (registration.ContainsKey("error")) { Reply(tls, 503, "{}"); return; }
+                            PairCode = RandomHex(16); PairUntil = DateTime.UtcNow.AddMinutes(10); FailedPairs = 0;
+                            Manager(new { op = "pair_code", code = PairCode }, true);
+                            Reply(tls, 200, Json.Serialize(new { token = token })); return;
                         }
                     }
-                    lock (PairLock) if (Token == null || !Equal(Token, bearer)) { Reply(tls, 401, "{}"); return; }
-                    if (op == "stream") { StreamTurn(tls, body); return; }
+                    string hash = TokenHash(bearer);
+                    if (hash == null) { Reply(tls, 401, "{}"); return; }
+                    var auth = Object(Manager(new { op = "device_authorize", hash = hash }));
+                    if (!auth.ContainsKey("authorized") || !System.Object.Equals(auth["authorized"], true)) { Reply(tls, 401, "{}"); return; }
+                    if (op == "stream") { StreamTurn(tls, body, hash); return; }
                     if (op != "list" && op != "sync" && op != "history" && op != "image" && op != "text_page" && op != "send" && op != "stop" &&
                         op != "transcribe" && op != "new" && op != "overview" && op != "reasoning" &&
                         op != "approval" && op != "approve" && op != "skills" && op != "skill_set" &&
-                        op != "interrupt" && op != "followup")
+                        op != "interrupt" && op != "followup" && op != "steer" && op != "queue" && op != "queue_edit" && op != "queue_cancel" && op != "question" && op != "answer_question")
                     { Reply(tls, 400, "{}"); return; }
                     Reply(tls, 200, Manager(body));
                 }
@@ -300,7 +316,6 @@ internal static class MayaMobileBridge
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "MayaXS", "WinManager", "mobile", "identity.dpapi");
             var server = new MayaMobileTls(identity);
-            Token = server.ApiKey;
             {
                 string fingerprint;
                 using (var sha = SHA256.Create()) fingerprint = Hex(sha.ComputeHash(server.CertificateDer));

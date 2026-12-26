@@ -4,6 +4,17 @@ dependencies { implementation 'com.google.zxing:core:3.5.3' }
 
 def signing = ['MAYA_ANDROID_KEYSTORE', 'MAYA_ANDROID_STORE_PASSWORD', 'MAYA_ANDROID_KEY_ALIAS', 'MAYA_ANDROID_KEY_PASSWORD'].collect { System.getenv(it) }
 def hasReleaseSigning = signing.every { it != null && !it.isEmpty() }
+def managerRoot = new File(rootProject.projectDir, '../..').canonicalFile
+def managerVersion = new File(managerRoot, 'VERSION').text.trim()
+def managerChannel = new File(managerRoot, 'CHANNEL').text.trim()
+def managerRevision = managerChannel == 'dev' ? new File(managerRoot, 'REVISION').text.trim() : '0'
+if (!(managerVersion ==~ /[0-9]+\.[0-9]+\.[0-9]+/) || !(managerRevision ==~ /[0-9]+/))
+    throw new GradleException('Invalid Maya Win-Manager version or revision.')
+def parts = managerVersion.tokenize('.').collect { new BigInteger(it) }
+def rev = new BigInteger(managerRevision)
+def mobileCode = parts[0] * 100000000 + parts[1] * 1000000 + parts[2] * 1000 + rev
+if (parts[0] > 19 || parts[1] > 99 || parts[2] > 999 || rev > 999 || mobileCode > 2100000000)
+    throw new GradleException('Manager version exceeds Android version-code limits.')
 
 android {
     namespace 'org.danielmarius.maya'
@@ -13,8 +24,8 @@ android {
         minSdk 26
         targetSdk 35
         testInstrumentationRunner 'org.danielmarius.maya.MobileAcceptance'
-        versionCode 17
-        versionName '0.0.10-rev32'
+        versionCode mobileCode.intValue()
+        versionName "${managerVersion}-rev${managerRevision}"
     }
     signingConfigs {
         release {

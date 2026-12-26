@@ -42,13 +42,39 @@ public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final AtomicBoolean recording = new AtomicBoolean(false);
     private volatile Connection connection;
-    private LinearLayout root, messages, composer;
+    private LinearLayout root, messages, composer, drawer, followups, questionBox;
+    private FrameLayout shell;
+    private JSONArray pendingDirectives = new JSONArray();
+    private JSONObject shownQuestion;
+    private long questionNonce;
     private ScrollView scroll;
     private Spinner chats;
     private EditText input;
     private TextView status;
     private Button mic, stop, send, attachment, older, approval, latest;
-    private String image = "";
+    private String image = "", fileData = "", fileName = "";
+    private Button followupSend;
+    private boolean hasAttachment() { return !image.isEmpty() || !fileData.isEmpty(); }
+    private void clearAttachment() {
+        image = ""; fileData = ""; fileName = ""; attachment.setText("+");
+        attachment.setContentDescription("Attach image or file"); updateFollowupButton();
+    }
+    private void pickAttachment(String type, int request) {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(type).addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(pick, request);
+    }
+    private void chooseAttachment() {
+        String[] options = hasAttachment() ? new String[]{"Image", "File", "Remove attachment"} : new String[]{"Image", "File"};
+        new AlertDialog.Builder(this).setTitle("Attach to message").setItems(options, (dialog, index) -> {
+            if (index == 0) pickAttachment("image/*", 2);
+            else if (index == 1) pickAttachment("*/*", 3);
+            else clearAttachment();
+        }).show();
+    }
+    private void updateFollowupButton() {
+        if (followupSend != null) followupSend.setVisibility(chatRunning && input != null &&
+            (hasAttachment() || !input.getText().toString().trim().isEmpty()) ? View.VISIBLE : View.GONE);
+    }
     private int before = -1, nextBefore;
     private Wave wave;
     private String selected = "";
@@ -107,12 +133,13 @@ public final class MainActivity extends Activity {
         super.onCreate(state); connection = new Connection(this); connection.load(); diagnostics = new Diagnostics(this);
         root = column(); root.setBackgroundColor(BG); root.setPadding(dp(12), dp(12), dp(12), dp(10));
         LinearLayout bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL);
+        Button menu = button("☰"); toolbarButton(bar, menu); menu.setContentDescription("Open navigation");
+        menu.setOnClickListener(v -> drawer.setVisibility(View.VISIBLE));
         TextView title = label("Maya", 23, TEXT); title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setContentDescription("Maya Mobile");
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         Button create = button("New"); toolbarButton(bar, create); create.setOnClickListener(v -> createChat());
-        Button pair = button("Pair"); toolbarButton(bar, pair); pair.setOnClickListener(v -> pairing());
-        Button details = button("Details"); toolbarButton(bar, details); details.setOnClickListener(v -> details());
+
         root.addView(bar);
         chats = new Spinner(this); chats.setBackground(shape(CARD, 12, BLUE));
         root.addView(chats, new LinearLayout.LayoutParams(-1, dp(44)));
@@ -121,7 +148,7 @@ public final class MainActivity extends Activity {
             public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
                 if (!changing && pos < ids.size() && !ids.get(pos).equals(selected)) {
                     closeStream(); selected = ids.get(pos); before = -1; generation++; chatRunning = false; chatRun = 0; followLatest = true;
-                    stop.setEnabled(false); send.setText("Send"); showMessages(new JSONArray()); refresh();
+                    stop.setEnabled(false); stop.setVisibility(View.GONE); send.setVisibility(View.VISIBLE); renderActivity(null); showMessages(new JSONArray()); refresh();
                 }
             }
         });
@@ -148,6 +175,8 @@ public final class MainActivity extends Activity {
         approval = button("Review pending tool request"); approval.setVisibility(View.GONE); root.addView(approval);
         approval.setOnClickListener(v -> reviewApproval());
         status = label("Pair with Maya Win-Manager to begin.", 13, MUTED); root.addView(status);
+        followups = column(); followups.setVisibility(View.GONE); root.addView(followups);
+        questionBox = column(); questionBox.setVisibility(View.GONE); root.addView(questionBox);
         composer = column(); composer.setPadding(dp(10), dp(8), dp(10), dp(8)); composer.setBackground(shape(CARD, 20, BLUE));
         input = new EditText(this); input.setTextColor(TEXT); input.setHintTextColor(MUTED); input.setHint("Ask anything");
         input.setBackgroundColor(Color.TRANSPARENT); input.setTextSize(16); input.setMinLines(1); input.setMaxLines(5);
@@ -155,21 +184,33 @@ public final class MainActivity extends Activity {
         composer.addView(input, new LinearLayout.LayoutParams(-1, -2));
         wave = new Wave(); wave.setVisibility(View.GONE); composer.addView(wave, new LinearLayout.LayoutParams(-1, dp(30)));
         LinearLayout tools = new LinearLayout(this); tools.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        mic = button("Mic"); mic.setContentDescription("Dictate with local Whisper on the paired PC");
-        stop = button("Stop"); send = button("Send");
-        attachment = button("+ Image"); tools.addView(attachment); tools.addView(mic); tools.addView(stop); tools.addView(send); composer.addView(tools);
-        attachment.setOnClickListener(v -> {
-            if (!image.isEmpty()) { image = ""; attachment.setText("+ Image"); return; }
-            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
-            startActivityForResult(pick, 2);
+        mic = button("🎙"); mic.setContentDescription("Dictate with local Whisper on the paired PC");
+        stop = button("■"); stop.setContentDescription("Stop response"); stop.setBackground(shape(0xff552637, 16, 0xffff667d));
+        send = button("Send"); stop.setVisibility(View.GONE);
+        attachment = button("+"); attachment.setContentDescription("Attach image or file"); tools.addView(attachment); tools.addView(mic); tools.addView(stop); tools.addView(send); composer.addView(tools);
+        Button steer = button("/steer"), queue = button("/queue");
+        LinearLayout steering = new LinearLayout(this); steering.addView(steer); steering.addView(queue); composer.addView(steering);
+        steer.setOnClickListener(v -> directive("steer", 0, input.getText().toString().trim()));
+        queue.setOnClickListener(v -> directive("queue", 0, input.getText().toString().trim()));
+        attachment.setOnClickListener(v -> chooseAttachment());
+        followupSend = button("Interrupt & send"); followupSend.setVisibility(View.GONE); steering.addView(followupSend);
+        followupSend.setOnClickListener(v -> interruptAndSend(input.getText().toString().trim()));
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) { updateFollowupButton(); }
+            public void afterTextChanged(android.text.Editable e) {}
         });
         mic.setOnClickListener(v -> microphone()); stop.setOnClickListener(v -> stopCurrent());
         send.setOnClickListener(v -> {
             if (voiceBusy) return;
-            if (chatRunning) interruptAndSend(input.getText().toString().trim());
-            else action("send", input.getText().toString().trim());
+            if (!chatRunning) action("send", input.getText().toString().trim());
         });
-        root.addView(composer); setContentView(root);
+        root.addView(composer);
+        shell = new FrameLayout(this); shell.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        drawer = column(); drawer.setBackground(shape(CARD, 18, BLUE)); drawer.setPadding(dp(12), dp(14), dp(12), dp(14));
+        FrameLayout.LayoutParams drawerSize = new FrameLayout.LayoutParams(dp(220), -1, Gravity.START);
+        drawerSize.setMargins(dp(6), dp(8), 0, dp(8)); shell.addView(drawer, drawerSize);
+        buildDrawer(); drawer.setVisibility(View.GONE); setContentView(shell);
     }
     @Override protected void onResume() {
         super.onResume(); foreground = true; ui.removeCallbacks(tick); ui.post(tick); resumeMicrophone();
@@ -226,6 +267,9 @@ public final class MainActivity extends Activity {
         });
     }
     private void applyHistory(JSONObject history, String id, int pageBefore) {
+        String reportedVersion = MobileUpdate.version(history.optString("manager_version", ""), history.optString("manager_revision", ""));
+        if (!reportedVersion.equals(managerMobileVersion)) { managerMobileVersion = reportedVersion; nextUpdateCheck = 0; }
+        checkUpdateAvailability();
         currentReasoning = history.optString("reasoning"); reasoningOptions.clear();
         JSONArray choices = history.optJSONArray("reasoning_options");
         if (choices != null) for (int i = 0; i < choices.length(); i++) reasoningOptions.add(choices.optString(i));
@@ -243,7 +287,9 @@ public final class MainActivity extends Activity {
             if (activeStream != null) closeStream();
             showMessages(entries);
         }
-        stop.setEnabled(chatRunning); send.setText(chatRunning ? "Interrupt & send" : "Send");
+        stop.setEnabled(chatRunning); stop.setVisibility(chatRunning ? View.VISIBLE : View.GONE); send.setVisibility(chatRunning ? View.GONE : View.VISIBLE);
+        updateFollowupButton();
+        renderActivity(history.optJSONObject("activity"));
         approval.setVisibility(history.optBoolean("approval_pending") ? View.VISIBLE : View.GONE);
         if (!liveKey.isEmpty()) startStream(id, chatRun, last);
     }
@@ -285,6 +331,7 @@ public final class MainActivity extends Activity {
                         if (!text.isEmpty()) answer.append(text);
                         if (!reasoning.isEmpty()) thought.append(reasoning);
                         if (!stage.isEmpty()) status.setText(stage);
+                        try { renderActivity(new JSONObject(frame).optJSONObject("activity")); } catch (org.json.JSONException ignored) { }
                         approval.setVisibility(needsApproval ? View.VISIBLE : View.GONE);
                         if (followLatest && (!text.isEmpty() || !reasoning.isEmpty()))
                             scroll.post(() -> scroll.scrollTo(0, messages.getHeight()));
@@ -420,8 +467,8 @@ public final class MainActivity extends Activity {
         dialog.show(); pages.load();
     }
     private void interruptAndSend(String text) {
-        if (selected.isEmpty() || (text.isEmpty() && image.isEmpty()) || !intervening.compareAndSet(false, true)) return;
-        final String id = selected, attached = image;
+        if (selected.isEmpty() || (text.isEmpty() && !hasAttachment()) || !intervening.compareAndSet(false, true)) return;
+        final String id = selected, attached = image, attachedFile = fileData, attachedName = fileName;
         final long run = chatRun;
         final int seq = generation;
         send.setEnabled(false); input.setEnabled(false); attachment.setEnabled(false); mic.setEnabled(false);
@@ -443,14 +490,14 @@ public final class MainActivity extends Activity {
                 if (!ready || !foreground || generation != seq)
                     throw new Exception("Follow-up not sent. Check the chat and your draft.");
                 JSONObject result = connection.request(op("followup").put("id", id).put("run", run)
-                    .put("text", text).put("image", attached));
+                    .put("text", text).put("image", attached).put("file_data", attachedFile).put("file_name", attachedName));
                 if (result.has("error")) throw new Exception(result.optString("error"));
                 ui.post(() -> {
                     intervening.set(false);
                     if (destroyed) return;
                     finishIntervention();
-                    if (selected.equals(id) && input.getText().toString().trim().equals(text) && image.equals(attached)) {
-                        input.setText(""); image = ""; attachment.setText("+ Image"); before = -1; generation++;
+                    if (selected.equals(id) && input.getText().toString().trim().equals(text) && image.equals(attached) && fileData.equals(attachedFile)) {
+                        input.setText(""); clearAttachment(); before = -1; generation++;
                     }
                     refresh();
                 });
@@ -478,21 +525,23 @@ public final class MainActivity extends Activity {
         });
     }
     private void action(String operation, String text) {
-        if (selected.isEmpty() || ("send".equals(operation) && text.isEmpty() && image.isEmpty())) return;
+        if (selected.isEmpty() || ("send".equals(operation) && text.isEmpty() && !hasAttachment())) return;
         send.setEnabled(false);
         final String id = selected; status.setText("Sending request…");
-        final String attached = image;
+        final String attached = image, attachedFile = fileData, attachedName = fileName;
         network.execute(() -> {
             try {
                 JSONObject response = connection.request(op(operation).put("id", id).put("text", text)
-                    .put("image", "send".equals(operation) ? attached : ""));
+                    .put("image", "send".equals(operation) ? attached : "")
+                    .put("file_data", "send".equals(operation) ? attachedFile : "")
+                    .put("file_name", "send".equals(operation) ? attachedName : ""));
                 if (response.has("error")) throw new Exception(response.optString("error"));
                 ui.post(() -> {
                     if (destroyed) return;
                     send.setEnabled(!voiceBusy);
                     if ("send".equals(operation) && selected.equals(id)) {
                         if (input.getText().toString().trim().equals(text)) input.setText("");
-                        if (image.equals(attached)) { image = ""; attachment.setText("+ Image"); }
+                        if (image.equals(attached) && fileData.equals(attachedFile)) clearAttachment();
                         before = -1; generation++; followLatest = true;
                         JSONObject history = response.optJSONObject("history");
                         if (history != null && !history.has("error")) {
@@ -704,6 +753,36 @@ public final class MainActivity extends Activity {
             if (result == RESULT_OK && data != null) pairFromQr(data.getStringExtra("pairing"));
             return;
         }
+        if (request == 3 && result == RESULT_OK && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            network.execute(() -> {
+                try {
+                    String name = "attachment";
+                    try (android.database.Cursor c = getContentResolver().query(uri,
+                            new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                        if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0);
+                    }
+                    if (name.length() > 120 || name.matches(".*[\\\\/:*?\"<>|\\p{Cntrl}].*") || name.equals(".") || name.equals(".."))
+                        throw new Exception("This filename is not supported.");
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                        if (in == null) throw new Exception("Could not open the file.");
+                        byte[] buffer = new byte[8192]; int n;
+                        while ((n = in.read(buffer)) != -1) {
+                            if (out.size() + n > 450000) throw new Exception("File exceeds the 450 KB limit.");
+                            out.write(buffer, 0, n);
+                        }
+                    }
+                    if (out.size() == 0) throw new Exception("The file is empty.");
+                    final String label = name, encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+                    ui.post(() -> { if (!destroyed) {
+                        clearAttachment(); fileData = encoded; fileName = label; attachment.setText("+ ×");
+                        attachment.setContentDescription("Attached " + label); updateFollowupButton(); status.setText("Attached " + label);
+                    }});
+                } catch (Exception e) { ui.post(() -> { if (!destroyed) error(e); }); }
+            });
+            return;
+        }
         if (request != 2 || result != RESULT_OK || data == null || data.getData() == null) return;
         final Uri uri = data.getData();
         network.execute(() -> {
@@ -724,7 +803,10 @@ public final class MainActivity extends Activity {
                 bmp.recycle();
                 if (out.size() > 450000) throw new Exception("Image exceeds the 450 KB limit.");
                 final String encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
-                ui.post(() -> { image = encoded; attachment.setText("Image ×"); status.setText("Image attached. Tap Image × to remove."); });
+                ui.post(() -> { if (!destroyed) {
+                    clearAttachment(); image = encoded; attachment.setText("+ ×");
+                    attachment.setContentDescription("Image attached"); updateFollowupButton(); status.setText("Image attached.");
+                }});
             } catch (Exception e) { ui.post(() -> error(e)); }
         });
     }
@@ -746,7 +828,7 @@ public final class MainActivity extends Activity {
                     pairingPending = true; status.setText("Pairing…");
                     network.execute(() -> {
                         try {
-                            JSONObject reply = candidate.request(op("pair").put("code", pairingCode));
+                            JSONObject reply = candidate.request(op("pair").put("code", pairingCode).put("device", deviceName()));
                             candidate.token = reply.getString("token");
                             ui.post(() -> {
                                 pairingPending = false;
@@ -773,7 +855,7 @@ public final class MainActivity extends Activity {
             pairingPending = true; status.setText("Pairing…");
             network.execute(() -> {
                 try {
-                    JSONObject reply = candidate.request(op("pair").put("code", qr.code));
+                    JSONObject reply = candidate.request(op("pair").put("code", qr.code).put("device", deviceName()));
                     candidate.token = reply.getString("token");
                     ui.post(() -> {
                         pairingPending = false;
@@ -790,6 +872,192 @@ public final class MainActivity extends Activity {
     }
     private EditText field(LinearLayout parent, String hint, String value) {
         EditText e = new EditText(this); e.setSingleLine(true); e.setHint(hint); e.setText(value); parent.addView(e); return e;
+    }
+    private String deviceName() {
+        String name = (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim();
+        return name.length() > 80 ? name.substring(0, 80) : name;
+    }
+    private void buildDrawer() {
+        Button close = button("‹  Close menu"); drawer.addView(close);
+        close.setOnClickListener(v -> drawer.setVisibility(View.GONE));
+        String[] names = {"Chats", "New chat", "Settings", "Pair / re-pair", "Diagnostics", "Check for updates"};
+        for (int i = 0; i < names.length; i++) {
+            final int item = i; Button b = button(names[i]); drawer.addView(b, new LinearLayout.LayoutParams(-1, dp(44)));
+            b.setOnClickListener(v -> {
+                drawer.setVisibility(View.GONE);
+                switch (item) {
+                    case 0: chats.performClick(); break;
+                    case 1: createChat(); break;
+                    case 2: details(); break;
+                    case 3: pairing(); break;
+                    case 4: exportDiagnostics(); break;
+                    case 5: checkUpdate(); break;
+                }
+            });
+        }
+    }
+    private void exportDiagnostics() {
+        Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
+            .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "maya-mobile-diagnostics.jsonl");
+        startActivityForResult(save, 31);
+    }
+    private void directive(String kind, long key, String text) {
+        if (hasAttachment() && ("steer".equals(kind) || "queue".equals(kind))) {
+            notice("Send attachments after the current reply, or remove the attachment first."); return;
+        }
+        if (selected.isEmpty() || chatRun <= 0 || !chatRunning || (text.isEmpty() && !"queue_cancel".equals(kind))) {
+            notice("Enter a follow-up while a response is running."); return;
+        }
+        final String id = selected; final long run = chatRun;
+        network.execute(() -> {
+            try {
+                JSONObject result = connection.request(op(kind).put("id", id).put("run", run).put("directive_id", key).put("text", text));
+                if (result.has("error")) throw new Exception(result.optString("error"));
+                ui.post(() -> {
+                    if (destroyed || !id.equals(selected)) return;
+                    if ((kind.equals("steer") || kind.equals("queue")) && input.getText().toString().trim().equals(text)) input.setText("");
+                    notice("Follow-up saved.");
+                });
+            } catch (Exception e) { ui.post(() -> { if (!destroyed) error(e); }); }
+        });
+    }
+    private String activityKey = "";
+    private void renderActivity(JSONObject activity) {
+        if (followups == null || questionBox == null) return;
+        String key = activity == null ? "" : activity.toString();
+        if (key.equals(activityKey)) return;
+        activityKey = key; followups.removeAllViews();
+        pendingDirectives = activity == null ? null : activity.optJSONArray("directives");
+        if (pendingDirectives == null) pendingDirectives = new JSONArray();
+        for (int i = 0; i < pendingDirectives.length(); i++) {
+            JSONObject d = pendingDirectives.optJSONObject(i); if (d == null) continue;
+            final long id = d.optLong("id"); final String text = d.optString("text");
+            Button b = button(d.optString("kind") + " · " + text); b.setSingleLine(true); followups.addView(b);
+            b.setOnClickListener(v -> {
+                EditText edit = new EditText(this); edit.setText(text); edit.setSelection(edit.length());
+                new AlertDialog.Builder(this).setTitle("Edit follow-up").setView(edit)
+                    .setPositiveButton("Save", (dialog, which) -> directive("queue_edit", id, edit.getText().toString().trim()))
+                    .setNegativeButton("Cancel", null)
+                    .setNeutralButton("Remove", (dialog, which) -> directive("queue_cancel", id, "")).show();
+            });
+        }
+        followups.setVisibility(pendingDirectives.length() > 0 ? View.VISIBLE : View.GONE);
+        JSONObject q = activity == null ? null : activity.optJSONObject("question");
+        long nonce = q == null ? 0 : q.optLong("nonce");
+        if (nonce != questionNonce) {
+            questionNonce = nonce; shownQuestion = q; questionBox.removeAllViews();
+            questionBox.setVisibility(nonce == 0 ? View.GONE : View.VISIBLE);
+            if (nonce != 0) showQuestion(q, 0, new JSONArray());
+        }
+    }
+    private void showQuestion(JSONObject question, int index, JSONArray answers) {
+        JSONObject request = question.optJSONObject("request");
+        JSONArray all = request == null ? null : request.optJSONArray("questions");
+        if (all == null || index >= all.length()) return;
+        JSONObject item = all.optJSONObject(index); if (item == null) return;
+        questionBox.removeAllViews(); questionBox.setBackground(shape(CARD, 14, BLUE));
+        questionBox.setPadding(dp(10), dp(8), dp(10), dp(8));
+        questionBox.addView(label("Maya Agent · " + item.optString("question"), 15, TEXT));
+        if (item.has("detail")) questionBox.addView(label(item.optString("detail"), 13, MUTED));
+        JSONArray options = item.optJSONArray("options");
+        final boolean multi = item.optBoolean("multiSelect");
+        LinearLayout choices = column(); questionBox.addView(choices);
+        ArrayList<android.widget.CompoundButton> checks = new ArrayList<>();
+        if (options != null) for (int i = 0; i < options.length(); i++) {
+            JSONObject option = options.optJSONObject(i); if (option == null) continue;
+            CompoundButton check = multi ? new CheckBox(this) : new RadioButton(this);
+            check.setText(option.optString("label")); check.setTextColor(TEXT); choices.addView(check); checks.add(check);
+            if (!multi) check.setOnClickListener(v -> { for (CompoundButton c : checks) if (c != check) c.setChecked(false); });
+        }
+        EditText custom = new EditText(this); custom.setHint("Custom answer (optional)"); custom.setTextColor(TEXT); questionBox.addView(custom);
+        Button next = button(index + 1 == all.length() ? "Answer" : "Next"); questionBox.addView(next);
+        next.setOnClickListener(v -> {
+            try {
+                JSONArray selected = new JSONArray(); String typed = custom.getText().toString().trim();
+                if (typed.isEmpty() || multi) for (CompoundButton c : checks) if (c.isChecked()) selected.put(c.getText().toString());
+                JSONObject answer = new JSONObject().put("id", item.optString("id")).put("selected", selected);
+                if (!typed.isEmpty()) answer.put("custom", typed);
+                answers.put(answer);
+                if (index + 1 < all.length()) { showQuestion(question, index + 1, answers); return; }
+                final String id = selectedChat(); final long run = chatRun, nonce = question.optLong("nonce");
+                final JSONObject result = new JSONObject().put("answers", answers);
+                next.setEnabled(false);
+                network.execute(() -> {
+                    try {
+                        JSONObject reply = connection.request(op("answer_question").put("id", id).put("run", run).put("nonce", nonce).put("answer", result));
+                        if (reply.has("error")) throw new Exception(reply.optString("error"));
+                        ui.post(() -> { questionBox.setVisibility(View.GONE); questionNonce = 0; });
+                    } catch (Exception e) { ui.post(() -> { next.setEnabled(true); error(e); }); }
+                });
+            } catch (Exception e) { error(e); }
+        });
+    }
+    private String selectedChat() { return selected; }
+    private String managerMobileVersion = "";
+    private long nextUpdateCheck;
+    private void checkUpdateAvailability() {
+        final String version = managerMobileVersion;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (version.isEmpty() || now < nextUpdateCheck) return;
+        try {
+            String installed = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (!MobileUpdate.newer(version, installed)) { nextUpdateCheck = now + 3600000; return; }
+        } catch (Exception e) { return; }
+        nextUpdateCheck = now + 3600000;
+        network.execute(() -> {
+            try {
+                JSONObject asset = new MobileUpdate(this).find(version);
+                ui.post(() -> {
+                    if (!destroyed && version.equals(managerMobileVersion) && asset != null)
+                        notice("Maya Mobile " + version + " is available · Menu → Check for updates");
+                });
+            } catch (Exception e) {
+                diagnostics.event("update_check", "failed", 0, e);
+                ui.post(() -> { if (version.equals(managerMobileVersion)) nextUpdateCheck = android.os.SystemClock.elapsedRealtime() + 300000; });
+            }
+        });
+    }
+    private void checkUpdate() {
+        final String version = managerMobileVersion;
+        if (version.isEmpty()) { notice("Pair with the matching Maya Win-Manager first."); return; }
+        notice("Checking GitHub for " + version + "…");
+        network.execute(() -> {
+            try {
+                MobileUpdate updater = new MobileUpdate(this);
+                JSONObject asset = updater.find(version);
+                ui.post(() -> {
+                    if (destroyed) return;
+                    if (asset == null) { notice("No matching " + version + " APK has been published on GitHub."); return; }
+                    new AlertDialog.Builder(this).setTitle("Maya Mobile update")
+                        .setMessage("Download and verify the APK for Manager " + version + "?")
+                        .setNegativeButton("Cancel", null).setPositiveButton("Download", (d, w) -> downloadUpdate(asset)).show();
+                });
+            } catch (Exception e) { ui.post(() -> { if (!destroyed) error(e); }); }
+        });
+    }
+    private void downloadUpdate(JSONObject asset) {
+        notice("Downloading and verifying the APK…");
+        network.execute(() -> {
+            try {
+                java.io.File apk = new MobileUpdate(this).download(asset);
+                ui.post(() -> {
+                    if (destroyed) return;
+                    if (android.os.Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                        new AlertDialog.Builder(this).setTitle("Allow app updates")
+                            .setMessage("Allow Maya Mobile to install verified updates, then check for the update again.")
+                            .setNegativeButton("Cancel", null).setPositiveButton("Settings", (d, w) ->
+                                startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + getPackageName())))).show();
+                        return;
+                    }
+                    Uri uri = new Uri.Builder().scheme("content").authority(getPackageName() + ".updates")
+                        .appendPath(apk.getName()).build();
+                    Intent install = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try { startActivity(install); } catch (Exception e) { error(e); }
+                });
+            } catch (Exception e) { ui.post(() -> { if (!destroyed) error(e); }); }
+        });
     }
     private void microphone() {
         if (recording.get()) { recording.set(false); return; }
@@ -826,7 +1094,7 @@ public final class MainActivity extends Activity {
                 recording.set(false);
                 if (pcm.size() < 8000 || !foreground) throw new Exception("Recording was too short or cancelled.");
                 byte[] audio = wav(pcm.toByteArray());
-                ui.post(() -> { mic.setText("Mic"); wave.setVisibility(View.GONE); status.setText("Transcribing on the PC…"); });
+                ui.post(() -> { mic.setText("🎙"); wave.setVisibility(View.GONE); status.setText("Transcribing on the PC…"); });
                 network.execute(() -> {
                     try {
                         JSONObject answer = connection.request(op("transcribe").put("audio", Base64.encodeToString(audio, Base64.NO_WRAP)));
@@ -850,7 +1118,7 @@ public final class MainActivity extends Activity {
     private void finishVoice() {
         voiceBusy = false;
         if (destroyed) return;
-        mic.setText("Mic"); wave.setVisibility(View.GONE);
+        mic.setText("🎙"); wave.setVisibility(View.GONE);
         send.setEnabled(!intervening.get());
     }
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {

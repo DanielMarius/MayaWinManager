@@ -14,13 +14,16 @@ public:
     std::vector<Process> Owned();
     void CheckStopAccess();
     bool PortAvailable() const;
+    bool ListenerOwned();
+    bool OnlyStartedProcessesRemain();
     std::wstring Start();
-    std::wstring Stop();
+    std::wstring Stop(bool onlyStarted = false);
     bool Ready();
     bool IsServer(const Process& p) const;
     bool IsChild(const Process& p) const;
     bool IsSupervisor(const Process& p) const;
 private:
+    bool StartedProcessesMatch(const std::vector<Process> &owned);
     std::filesystem::path root;
     std::filesystem::path configPath;
     std::filesystem::path privateRuntimeDirectory;
@@ -29,5 +32,7 @@ private:
     std::wstring host;
     std::wstring listenHost;
     std::filesystem::path mcpConfigPath;
+    DWORD startedPid = 0;
+    unsigned long long startedCreated = 0;
     HANDLE parentPipe = INVALID_HANDLE_VALUE;
 };

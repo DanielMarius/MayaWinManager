@@ -99,6 +99,10 @@ if not "%commandExitCode%"=="0" exit /b 1
 "$objectRoot\model_profile_discovery_tests.exe" "$fixtureRoot"
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1
+cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /bigobj /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\maya_update_rollback_tests.cpp src\runtime.cpp /Fe"$objectRoot\maya_update_rollback_tests.exe" /link $libraries
+if errorlevel 1 exit /b 1
+"$objectRoot\maya_update_rollback_tests.exe" "$runRoot\rollback-fixtures"
+if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /utf-8 /EHsc /O2 /MT /W3 /DUNICODE /D_UNICODE /DNOMINMAX /Isrc/third_party /Fo"$objectRoot\\" src\native\runtime_ownership_tests.cpp /Fe"$objectRoot\runtime_ownership_tests.exe" /link $libraries
 set "commandExitCode=%errorlevel%"
 if not "%commandExitCode%"=="0" exit /b 1

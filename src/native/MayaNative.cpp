@@ -41,6 +41,7 @@
 #include "agent_activity.h"
 #include "../third_party/qrcodegen/qrcodegen.hpp"
 #include "mobile_pair_qr.h"
+#include "mobile_devices.h"
 #include "agent_plugin_settings.h"
 #include "maya_agent_public_catalog.h"
 #include "maya_agent_huggingface.h"
@@ -642,7 +643,7 @@ HWND g_headerLayer{}, g_nav[NativeSidebarCount]{}, g_sidebarToggle{}, g_navToolt
     g_harnessTitle{}, g_harnessRuntime{}, g_harnessWorkspace{}, g_harnessBrowse{}, g_harnessReasoning{},
     g_harnessSearxngLabel{}, g_harnessSearxngUrl{},
     g_harnessApproval{}, g_harnessMcp{}, g_harnessWebSearch{}, g_harnessDesktop{}, g_harnessSkillsButton{}, g_harnessSave{}, g_harnessStatus{},
-    g_aboutFacts{}, g_aboutReport{}, g_aboutReportCopy{}, g_updateSummary{}, g_updateNotes{}, g_updateInstall{}, g_dataInfo{},
+    g_aboutFacts{}, g_aboutReport{}, g_aboutReportCopy{}, g_updateSummary{}, g_updateNotes{}, g_updateInstall{}, g_updateRevert{}, g_dataInfo{},
     g_authorCredit{}, g_authorGithub{}, g_authorHuggingFace{},
     g_mayaProjectCredit{}, g_mayaCreatorGithub{}, g_mayaCreatorHuggingFace{}, g_mayaComaintainerGithub{},
     g_mayaVersionLink{}, g_releaseNotes{}, g_winManagerReleaseLink{},
@@ -1003,6 +1004,14 @@ std::vector<Chat> g_chats;
 Chat g_compactSnapshot;
 bool g_compactAuto = false;
 std::wstring g_compactChatId, g_goalContinueChatId;
+struct ChatDirective { std::wstring chat, text; bool steer=false, applied=false; uint64_t id=0; };
+uint64_t g_nextDirectiveId=1;
+std::mutex g_directiveMutex;
+std::vector<ChatDirective> g_directives;
+HWND g_steerButton{},g_queueButton{},g_directiveStatus{},g_followupButton{};
+constexpr int NativeSteerId=15532, NativeQueueId=15533, NativeDirectiveEditId=15534, NativeFollowupId=15535;
+void AddChatDirective(bool steer); void EditChatDirectives(); void RunNextChatDirective(); void UpdateDirectiveStatus();
+void SendDirectChatFollowup(); void StopChat();
 std::string g_compactModel;
 struct PendingChatDelete
 {
@@ -1126,6 +1135,18 @@ std::mutex g_streamMutex, g_jobIdMutex;
 std::mutex g_harnessApprovalMutex;
 std::shared_ptr<HarnessApprovalPromptState> g_pendingHarnessApproval;
 std::shared_ptr<HarnessQuestionPromptState> g_pendingHarnessQuestions;
+struct InlineQuestionUi {
+    HWND title{}, choices{}, custom{}, next{}, cancel{};
+    std::shared_ptr<HarnessQuestionPromptState> pending;
+    maya_harness_questions::PromptState state;
+    Json answers=Json::array();
+    size_t index=0;
+    uint64_t nonce=0;
+} g_inlineQuestion;
+constexpr int NativeQuestionNextId=15530, NativeQuestionCancelId=15531;
+void CloseInlineQuestion();
+void ShowInlineQuestion();
+void AdvanceInlineQuestion();
 std::vector<StreamPart> g_streamParts;
 std::atomic<HINTERNET> g_streamHandle{nullptr};
 maya_companion_instant::Server g_instantCompanion;
@@ -3869,7 +3890,59 @@ std::optional<Json> RequestHarnessUserQuestions(const HarnessRemoteEventFrame &e
         std::lock_guard<std::mutex> questionsLock(g_harnessApprovalMutex);
         if (g_pendingHarnessQuestions == pending) g_pendingHarnessQuestions.reset();
     }
+    if (!answer && g_hwnd) PostMessageW(g_hwnd, NativeHarnessQuestionsMessage, 1, 0);
     return answer;
+}
+void CloseInlineQuestion() {
+    const auto pending=g_inlineQuestion.pending;
+    if(!pending) return;
+    { std::lock_guard<std::mutex> lock(pending->mutex); if(!pending->answered) { pending->answer.reset(); pending->answered=true; } }
+    pending->ready.notify_all();
+    g_inlineQuestion.pending.reset();
+    for(HWND control:{g_inlineQuestion.title,g_inlineQuestion.choices,g_inlineQuestion.custom,g_inlineQuestion.next,g_inlineQuestion.cancel}) if(control) ShowWindow(control,SW_HIDE);
+    Layout();
+}
+void ShowInlineQuestion() {
+    auto &ui=g_inlineQuestion;
+    if(!ui.pending) return;
+    ++ui.nonce;
+    const auto &questions=ui.pending->request.at("questions"); const auto &q=questions.at(ui.index);
+    const auto label=L"Maya Agent · Question "+std::to_wstring(ui.index+1)+L"/"+std::to_wstring(questions.size())+L"\n"+W(q.at("question").get<std::string>())+
+        (q.contains("detail")?L" · "+W(q.at("detail").get<std::string>()):L"");
+    SetWindowTextW(ui.title,label.c_str()); SetWindowTextW(ui.custom,L"");
+    SendMessageW(ui.choices,LB_RESETCONTENT,0,0);
+    if(q.contains("options")) for(const auto &option:q.at("options")) {
+        const auto text=W(option.at("label").get<std::string>()); SendMessageW(ui.choices,LB_ADDSTRING,0,(LPARAM)text.c_str());
+    }
+    for(HWND control:{ui.title,ui.choices,ui.custom,ui.next,ui.cancel}) ShowWindow(control,SW_SHOW);
+    Layout(); SetFocus(ui.custom);
+}
+void AdvanceInlineQuestion() {
+    auto &ui=g_inlineQuestion; if(!ui.pending) return;
+    try {
+        const auto &questions=ui.pending->request.at("questions"); const auto &q=questions.at(ui.index);
+        Json answer={{"id",q.at("id")},{"selected",Json::array()}};
+        int length=GetWindowTextLengthW(ui.custom);
+        if(length>0 && length<=2048) { std::wstring text(length+1,L'\0'); GetWindowTextW(ui.custom,text.data(),length+1); text.resize(length); answer["custom"]=U(text); }
+        else if(q.contains("options")) {
+            const auto count=SendMessageW(ui.choices,LB_GETSELCOUNT,0,0);
+            if(count>0 && static_cast<size_t>(count)<=q.at("options").size()) {
+                std::vector<int> selected(static_cast<size_t>(count));
+                const auto copied=SendMessageW(ui.choices,LB_GETSELITEMS,selected.size(),(LPARAM)selected.data());
+                for(LRESULT i=0;i<copied;++i) {
+                    const auto index=selected[static_cast<size_t>(i)];
+                    if(index>=0 && static_cast<size_t>(index)<q.at("options").size())
+                        answer["selected"].push_back(HarnessQuestionSubmittedOptionLabel(q,q.at("options").at(index).at("label").get<std::string>()));
+                    if(!q.value("multiSelect",false)) break;
+                }
+            }
+        }
+        ui.answers.push_back(std::move(answer));
+        if(++ui.index<questions.size()) { ShowInlineQuestion(); return; }
+        Json result={{"answers",ui.answers}}; ValidateHarnessUserQuestionsAnswer(ui.pending->request,result);
+        { std::lock_guard<std::mutex> lock(ui.pending->mutex); ui.pending->answer=std::move(result); ui.pending->answered=true; }
+        ui.pending->ready.notify_all(); CloseInlineQuestion();
+    } catch(const std::exception &error) { SetText(g_status,W(error.what())); }
 }
 #include "chat_card_style.h"
 void LoadChatPreferences()
@@ -4669,14 +4742,30 @@ void LayoutChatComposerDock(const NativeChatColumnLayout &chatColumn, int bodyY,
                      MAKELONG(editMargin, editMargin));
         g_composerInputMargin = editMargin;
     }
-    Place(g_transcript, chatX + 8, bodyY + (g_busy == J_CHAT ? 70 : 42), std::max(0, chatW - 16),
-          std::max(0, composerTop - bodyY - (g_busy == J_CHAT ? 160 : 132)));
+    const bool question = g_inlineQuestion.pending && g_page == CHAT && g_chat>=0 && g_chat<(int)g_chats.size() && g_chats[g_chat].id==g_jobChatId;
+    const int questionHeight=question ? 190 : 0;
+    const int transcriptHeight=std::max(0, composerTop-bodyY-(g_busy==J_CHAT?160:132)-questionHeight);
+    Place(g_transcript, chatX+8, bodyY+(g_busy==J_CHAT?70:42), std::max(0,chatW-16),transcriptHeight);
+    const int qy=bodyY+(g_busy==J_CHAT?70:42)+transcriptHeight+4;
+    if(question) {
+        Place(g_inlineQuestion.title,chatX+20,qy,std::max(0,chatW-40),40);
+        Place(g_inlineQuestion.choices,chatX+20,qy+42,std::max(0,chatW-40),70);
+        Place(g_inlineQuestion.custom,chatX+20,qy+114,std::max(0,chatW-40),26);
+        Place(g_inlineQuestion.next,chatX+20,qy+144,100,30);
+        Place(g_inlineQuestion.cancel,chatX+128,qy+144,90,30);
+    }
     Place(g_greeting, chatX + 24, bodyY + 82, std::max(0, chatW - 48), 38);
     Place(g_greetingModel, chatX + 24, bodyY + 126, std::max(0, chatW - 48), 42);
     const int ideaGap = 12, ideaWidth = std::max(0, (chatW - 48 - ideaGap) / 2);
     for (int i = 0; i < 4; ++i)
         Place(g_ideas[i], chatX + 24 + (i % 2) * (ideaWidth + ideaGap), bodyY + 182 + (i / 2) * 52, ideaWidth, 42);
     const int chatActionY = composerTop - 86;
+    if(g_steerButton) {
+        Place(g_steerButton,chatX,chatActionY-34,76,28);
+        Place(g_queueButton,chatX+82,chatActionY-34,76,28);
+        Place(g_followupButton,chatX+164,chatActionY-34,88,28);
+        Place(g_directiveStatus,chatX+258,chatActionY-34,std::max(0,chatW-266),28);
+    }
     Place(g_jumpLatest, chatX + std::max(0, chatW - 122), chatActionY, std::min(104, chatW), 28);
     Place(g_editLast, chatX, chatActionY, 110, 28);
     Place(g_regenerate, chatX + 118, chatActionY, 110, 28);
@@ -4979,6 +5068,7 @@ void ShowPage(Page page)
         if (page != CHAT) g_reasonBarOpen = false;
     }
     g_page = page;
+    if(g_inlineQuestion.pending) for(HWND control:{g_inlineQuestion.title,g_inlineQuestion.choices,g_inlineQuestion.custom,g_inlineQuestion.next,g_inlineQuestion.cancel}) ShowWindow(control,page==CHAT?SW_SHOW:SW_HIDE);
     if (page == PLUGINS_SKILLS) maya_plugin_ui::Refresh();
     if (page == DATA) maya_personalization::LoadMemory();
     if (page == COMPANION || page == CHAT_DEFAULTS || page == MOBILE) maya_plugin_ui::LoadCompanion();
@@ -5604,7 +5694,7 @@ void AppendToolSummary(const Chat &chat, size_t messageIndex, size_t toolIndex, 
     if (expanded)
     {
         RichAppend(g_transcript, McpSavedText(tool), tool.value("state", std::string()) == "error" ? C_RED_TEXT : C_CYAN_TEXT);
-        RichAppend(g_transcript, L"Hide command and result\r\n\r\n", C_PURPLE_TEXT, false, true);
+        RichAppend(g_transcript, L"Hide command and result\r\n", C_PURPLE_TEXT, false, true);
     }
     else
     {
@@ -5612,7 +5702,7 @@ void AppendToolSummary(const Chat &chat, size_t messageIndex, size_t toolIndex, 
         event["event"] = tool.contains("result") ? "result" :
                           tool.value("state", std::string()) == "writing" ? "start" : "call";
         event["skipped"] = tool.value("state", std::string()) == "skipped";
-        RichAppend(g_transcript, McpCompactText(event) + L"Show command and result\r\n\r\n", C_PURPLE_TEXT, false, true);
+        RichAppend(g_transcript, L"  " + McpCompactText(event) + L"Show command and result\r\n", C_PURPLE_TEXT, false, true);
     }
     const auto end = RichTextLength(g_transcript);
     g_toolLinks.push_back({CHARRANGE{start, end}, key});
@@ -5917,6 +6007,7 @@ void UpdateChatActionButtons()
     }
     if (g_stopAnswer)
         setVisible(g_stopAnswer, g_page == CHAT && g_busy == J_CHAT);
+    setVisible(g_followupButton, g_page == CHAT && g_busy == J_CHAT && g_chat >= 0 && g_chats[g_chat].id == g_jobChatId);
     update(g_editLast, visible.editLast, idle);
     update(g_regenerate, visible.regenerate, idle);
     update(g_cancelEdit, visible.cancelEdit, idle);
@@ -6111,7 +6202,7 @@ void RenderChat(bool forceFollowBottom)
         ranges.push_back({userStart, RichTextLength(g_transcript), (int)i});
         // Reserve a real paragraph between cards. Rich Edit may collapse paragraph
         // spacing at the end of a selection, which otherwise puts borders on text.
-        RichAppend(g_transcript, L"\r\n", C_TEXT);
+        RichAppend(g_transcript, L"\r\n\r\n", C_TEXT);
     }
     if (!g_inlineVideoPath.empty())
     {
@@ -7543,6 +7634,10 @@ LRESULT CALLBACK InputSubclassProc(HWND input, UINT message, WPARAM w, LPARAM l,
     }
     if (message == WM_KEYDOWN && w == VK_RETURN && g_page == CHAT && !(GetKeyState(VK_SHIFT) & 0x8000))
     {
+        if(g_busy==J_CHAT && GetWindowTextLengthW(input)>0) {
+            AddChatDirective(false);
+            return 0;
+        }
         if (g_send && IsWindowEnabled(g_send))
         {
             PostMessageW(g_hwnd, WM_COMMAND, MAKEWPARAM(122, BN_CLICKED), (LPARAM)g_send);
@@ -9758,6 +9853,13 @@ void SendChat(bool regenerate = false, std::string resumeJob = {}, const std::ws
                 }
                 for (std::size_t round = 0; ; ++round)
                 {
+                    if(round>0) {
+                        std::lock_guard<std::mutex> lock(g_directiveMutex);
+                        for(auto &directive:g_directives) if(directive.chat==chatImageId && directive.steer && !directive.applied) {
+                            body["messages"].push_back(Json{{"role","user"},{"content",U(directive.text)}}); directive.applied=true;
+                        }
+                        if(g_hwnd) PostMessageW(g_hwnd,WM_APP+42,0,0);
+                    }
                     if (g_cancelled.load()) throw std::runtime_error("Maya Agent request was cancelled.");
                     const std::size_t webSearchQueriesBeforeRound = webSearchQueries;
                     MayaAgentToolCallAccumulator toolCalls;
@@ -10601,10 +10703,12 @@ void UpdateMessageHover(HWND transcript, POINT point)
     if (index == g_hoverMessage) return;
     POINTL start{}; SendMessageW(transcript, EM_POSFROMCHAR, (WPARAM)&start, range->start);
     POINT origin{0, 0}; MapWindowPoints(transcript, g_hwnd, &origin, 1);
-    const int y = origin.y + std::clamp((int)start.y + 2, 2, std::max(2, (int)client.bottom - 30));
+    POINTL end{}; SendMessageW(transcript, EM_POSFROMCHAR, (WPARAM)&end, range->end - 1);
+    const int y = origin.y + (int)end.y + MulDiv(18, GetDpiForWindow(transcript), 96);
+    if (y < origin.y || y + 26 > origin.y + client.bottom) { HideMessageHover(); return; }
     const int right = origin.x + client.right - (user ? 8 : side + 8);
-    const int widths[] = {54, 62, 54};
-    int x = right - 180;
+    const int widths[] = {30, 30, 30};
+    int x = right - 105;
     for (int i = 0; i < 3; ++i)
     {
         SetWindowPos(g_messageActions[i], HWND_TOP, x, y, widths[i], 26, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -10725,6 +10829,63 @@ bool BranchMessage(int index)
     { SetText(g_status, L"Branch incomplete: " + W(e.what())); RefreshChatList(); ShowPage(CHAT); RenderChat(); return false; }
     RefreshChatList(); ShowPage(CHAT); ApplyChatThinking(); RenderChat(true); ScheduleContextMeter();
     SetText(g_status, L"Branched into a new chat."); return true;
+}
+void UpdateDirectiveStatus() {
+    size_t count=0; std::wstring preview; const std::wstring id=g_chat>=0 && g_chat<(int)g_chats.size()?g_chats[g_chat].id:L"";
+    { std::lock_guard<std::mutex> lock(g_directiveMutex); for(const auto &d:g_directives) if(d.chat==id && !d.applied) { ++count; if(preview.empty()) preview=(d.steer?L"Steer: ":L"Queue: ")+d.text.substr(0,55); } }
+    if(g_directiveStatus) { SetText(g_directiveStatus,count?preview+L" · Edit ("+std::to_wstring(count)+L")":L"Follow-ups"); EnableWindow(g_directiveStatus,count!=0); }
+}
+void AddChatDirective(bool steer) {
+    if(g_busy!=J_CHAT || g_chat<0 || g_chats[g_chat].id!=g_jobChatId) { SetText(g_status,L"Start a chat response before steering or queuing."); return; }
+    const int n=GetWindowTextLengthW(g_input); if(n<=0) { SetFocus(g_input); return; }
+    std::wstring text(n+1,0); GetWindowTextW(g_input,text.data(),n+1); text.resize(n); text=TrimChatInput(text); if(text.empty()) return;
+    if(text.rfind(L"/steer ",0)==0) { steer=true; text=TrimChatInput(text.substr(7)); }
+    else if(text.rfind(L"/queue ",0)==0) { steer=false; text=TrimChatInput(text.substr(7)); }
+    if(text.empty()) return;
+    { std::lock_guard<std::mutex> lock(g_directiveMutex); g_directives.push_back({g_jobChatId,text,steer,false,g_nextDirectiveId++}); }
+    SetWindowTextW(g_input,L""); UpdateComposerHeight(); UpdateDirectiveStatus();
+    SetText(g_status,steer?L"Steering queued for the next safe model boundary.":L"Follow-up queued for after this response.");
+}
+void SendDirectChatFollowup() {
+    if(g_busy!=J_CHAT || g_chat<0 || g_chats[g_chat].id!=g_jobChatId ||
+       !GetWindowTextLengthW(g_input) || !g_attachments.empty()) return;
+    AddChatDirective(false);
+    if(!GetWindowTextLengthW(g_input)) StopChat();
+}
+void EditChatDirectives() {
+    if(g_chat<0) return; const auto id=g_chats[g_chat].id;
+    std::vector<uint64_t> ids; HMENU menu=CreatePopupMenu(); if(!menu) return;
+    { std::lock_guard<std::mutex> lock(g_directiveMutex); for(const auto &d:g_directives) if(d.chat==id && !d.applied) {
+        ids.push_back(d.id); auto label=(d.steer?L"Steer · ":L"Queue · ")+d.text.substr(0,70); AppendMenuW(menu,MF_STRING,ids.size(),label.c_str());
+    } }
+    RECT r{}; GetWindowRect(g_directiveStatus,&r); auto choice=TrackPopupMenu(menu,TPM_RETURNCMD,r.left,r.bottom,0,g_hwnd,nullptr); DestroyMenu(menu);
+    if(!choice || choice>ids.size()) return;
+    const auto selected=ids[choice-1]; std::wstring previous;
+    { std::lock_guard<std::mutex> lock(g_directiveMutex);
+      auto it=std::find_if(g_directives.begin(),g_directives.end(),[&](const auto &d){return d.id==selected && !d.applied;});
+      if(it==g_directives.end()) return; previous=it->text; }
+    auto edit=PromptText(g_hwnd,L"Edit follow-up",L"Edit text, or leave empty to cancel this follow-up.",previous,true);
+    if(!edit) return;
+    { std::lock_guard<std::mutex> lock(g_directiveMutex);
+      auto it=std::find_if(g_directives.begin(),g_directives.end(),[&](const auto &d){return d.id==selected && !d.applied;});
+      if(it==g_directives.end()) return;
+      if(TrimChatInput(*edit).empty()) g_directives.erase(it); else it->text=TrimChatInput(*edit); }
+    UpdateDirectiveStatus();
+}
+void RunNextChatDirective() {
+    if(g_busy!=J_NONE || g_chat<0 || g_chats[g_chat].id!=g_jobChatId || GetWindowTextLengthW(g_input) || !g_attachments.empty()) return;
+    std::wstring text; uint64_t selected=0;
+    { std::lock_guard<std::mutex> lock(g_directiveMutex); auto i=std::find_if(g_directives.begin(),g_directives.end(),[&](const auto &d){return d.chat==g_jobChatId && !d.applied;});
+      if(i!=g_directives.end()) { text=i->text; selected=i->id; } }
+    if(!text.empty()) {
+        SendChat(false,{},text);
+        if(g_busy==J_CHAT) {
+            std::lock_guard<std::mutex> lock(g_directiveMutex);
+            auto i=std::find_if(g_directives.begin(),g_directives.end(),[&](const auto &d){return d.id==selected;});
+            if(i!=g_directives.end()) g_directives.erase(i);
+        }
+    }
+    UpdateDirectiveStatus();
 }
 void QueueGoalContinuation(const std::wstring &id)
 {
@@ -11300,6 +11461,7 @@ int g_mobilePort = 0;
 void ToggleMobileBridge();
 void ShowMobilePairing();
 void ShowMobilePairingQr();
+void ShowPairedDevices();
 Json HandleMobileRequest(const Json &);
 constexpr UINT NativeInstantInstallDone = WM_APP + 40;
 HANDLE g_instantInstallerJob = nullptr;
@@ -11437,7 +11599,7 @@ void SetPageControls()
                    g_connectExampleLabel, g_connectExamples, g_connectExample, g_connectCopyExample,
                    g_defaultInstructionsLabel, g_defaultInstructions, g_saveDefaultInstructions,
                    g_windowsStartupCheck, g_autoStartMayaCheck, g_minimizeToTrayCheck, g_saveWindowsStartup, g_themeLabel,
-                   g_schemeLabel, g_themeBox, g_schemeBox, g_updateSummary, g_updateNotes, g_updateInstall,
+                   g_schemeLabel, g_themeBox, g_schemeBox, g_updateSummary, g_updateNotes, g_updateInstall, g_updateRevert,
                     g_supportAbout, g_authorCredit, g_authorGithub, g_authorHuggingFace,
                     g_mayaProjectCredit, g_mayaCreatorGithub, g_mayaCreatorHuggingFace,
                    g_mayaComaintainerGithub, g_mayaVersionLink, g_winManagerReleaseLink, g_releaseNotes,
@@ -11467,6 +11629,7 @@ void SetPageControls()
                    g_brokerPackageStatus, g_brokerPackageDetails, g_brokerComfyCheck, g_brokerComfyInstall})
         if (h)
             SetPageControlVisible(h, SW_HIDE);
+    for(HWND control:{g_steerButton,g_queueButton,g_followupButton,g_directiveStatus}) SetPageControlVisible(control,SW_HIDE);
     maya_plugin_ui::Visible(false, false);
     maya_personalization::Visible(false, false, false);
     SetPageControlVisible(g_runtimeModeLabel, SW_SHOW);
@@ -11489,6 +11652,9 @@ void SetPageControls()
     maya_personalization::Visible(g_page == CHAT_DEFAULTS, g_page == DATA, g_page == PLUGINS_SKILLS);
     if (g_page == CHAT)
     {
+        for(HWND control:{g_steerButton,g_queueButton,g_directiveStatus}) SetPageControlVisible(control,SW_SHOW);
+        SetPageControlVisible(g_followupButton, g_busy==J_CHAT && g_chat>=0 && g_chats[g_chat].id==g_jobChatId ? SW_SHOW : SW_HIDE);
+        UpdateDirectiveStatus();
         SetPageControlVisible(g_voiceButton, SW_SHOW);
         for (auto h : {g_chatList, g_chatSearch, g_newChat, g_folderMenu, g_chatOptions,
                        g_transcript, g_greeting, g_greetingModel, g_chatModelMenu, g_chatRuntimeToggle, g_chatWorkspace,
@@ -11671,6 +11837,7 @@ void SetPageControls()
         SetPageControlVisible(g_updateSummary, SW_SHOW);
         SetPageControlVisible(g_updateNotes, g_updateNotesUrl.empty() ? SW_HIDE : SW_SHOW);
         SetPageControlVisible(g_updateInstall, g_updateInstallVisible ? SW_SHOW : SW_HIDE);
+        SetPageControlVisible(g_updateRevert, SW_SHOW);
         UpdateSupportLinkVisibility();
         if (g_aboutLogVisible && GetWindowTextLengthW(g_aboutReport) > 0) SetPageControlVisible(g_aboutReport, SW_SHOW);
         SetWindowTextW(GetDlgItem(g_hwnd, 260), g_aboutLogVisible ? L"Hide report" : L"Show report");
@@ -12179,7 +12346,9 @@ void Layout()
     Place(g_updateSummary, x + 18, updateSummaryTop, updateSummaryWidth, updateSummaryHeight);
     Place(g_releaseNotes, x + 18, releaseNotesTop, bodyW - 36, releaseNotesHeight);
     Place(g_updateNotes, x + 18, updateButtonsTop, 210, 32);
-    if (g_updateInstallVisible) Place(g_updateInstall, x + 238, updateButtonsTop, 180, 32);
+    const int installWidth=g_updateInstallVisible?150:0;
+    if (g_updateInstallVisible) Place(g_updateInstall, x + 238, updateButtonsTop, installWidth, 32);
+    Place(g_updateRevert,x+248+installWidth,updateButtonsTop,150,32);
     const int supportTop = updateRow + changelogHeight + 12;
     Place(g_supportAbout, x + 12, supportTop + 8, std::max(0, bodyW - 24), 32);
     const int reportButtons = supportTop + 68;
@@ -13729,6 +13898,7 @@ void CreateUi()
                                     0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     g_updateNotes = Button(L"Full release notes ↗", 211);
     g_updateInstall = Button(L"Install update", 220);
+    g_updateRevert = Button(L"Revert last update", 221);
     g_supportAbout = Button(NativeSupportMessage, NativeSupportAboutId);
     g_authorCredit = CreateWindowW(L"STATIC", L"Win-Manager for Maya\r\nCreated by Gligor Daniel Marius",
                                    WS_CHILD | SS_LEFT | SS_NOPREFIX, 0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
@@ -13779,6 +13949,15 @@ void CreateUi()
     g_cancelEdit = Button(L"Cancel edit", 132);
     g_answerOptions = Button(L"Answer options", 133);
     g_chatOptions = Button(L"Chat options", NativeChatOptionsId);
+    g_inlineQuestion.title=CreateWindowW(L"STATIC",L"",WS_CHILD|SS_LEFT,0,0,1,1,g_hwnd,nullptr,g_inst,nullptr);
+    g_inlineQuestion.choices=CreateWindowW(L"LISTBOX",L"",WS_CHILD|WS_TABSTOP|WS_BORDER|WS_VSCROLL|LBS_NOTIFY|LBS_EXTENDEDSEL,0,0,1,1,g_hwnd,nullptr,g_inst,nullptr);
+    g_inlineQuestion.custom=Edit(L"",ES_AUTOHSCROLL,0);
+    g_inlineQuestion.next=Button(L"Answer",NativeQuestionNextId);
+    g_inlineQuestion.cancel=Button(L"Cancel",NativeQuestionCancelId);
+    for(HWND control:{g_inlineQuestion.title,g_inlineQuestion.choices,g_inlineQuestion.custom,g_inlineQuestion.next,g_inlineQuestion.cancel}) ShowWindow(control,SW_HIDE);
+    g_steerButton=Button(L"/steer",NativeSteerId); g_queueButton=Button(L"/queue",NativeQueueId);
+    g_directiveStatus=Button(L"Follow-ups",NativeDirectiveEditId);
+    g_followupButton=Button(L"Send now",NativeFollowupId);
     g_messageActions[0] = Button(L"Copy", NativeMessageCopyId);
     g_messageActions[1] = Button(L"Branch", NativeMessageBranchId);
     g_messageActions[2] = Button(L"Stats", NativeMessageStatsId);
@@ -14239,7 +14418,7 @@ void CreateUi()
           g_leftoverList, g_leftoverDetails, g_leftoverDelete,
           g_leftoverClose, g_leftoverOpenButton, g_settings,
            g_contextLabel, g_contextEdit, g_portLabel, g_portEdit, g_budgetLabel, g_budgetEdit, g_budgetSave, g_budgetHint, g_toolsCheck, g_mcpDetails, g_settingsSave, g_settingsStatus, g_reportButton,
-          g_requestToggle, g_aboutFacts, g_aboutReport, g_aboutReportCopy, g_updateSummary, g_updateNotes, g_updateInstall, GetDlgItem(g_hwnd, 260), g_dataInfo,
+          g_requestToggle, g_aboutFacts, g_aboutReport, g_aboutReportCopy, g_updateSummary, g_updateNotes, g_updateInstall, g_updateRevert, GetDlgItem(g_hwnd, 260), g_dataInfo,
           g_themeLabel, g_themeBox, g_schemeLabel, g_schemeBox,
           g_defaultInstructionsLabel, g_defaultInstructions, g_saveDefaultInstructions, g_showThinkingCheck,
           g_windowsStartupCheck, g_autoStartMayaCheck, g_minimizeToTrayCheck, g_saveWindowsStartup, g_shortcutsButton, g_clearDataButton,
@@ -16892,12 +17071,49 @@ void ShowMobilePairing()
     }
     SetText(mobileToggle, L"Disable pairing");
     if (!g_mobilePort) { SetText(mobileStatus, L"Starting encrypted pairing…"); return; }
+    std::wstring paired;
+    try {
+        const auto devices=maya_devices::Load();
+        if(devices.empty()) paired=L"No phones paired.";
+        else {
+            paired=L"Paired ("+std::to_wstring(devices.size())+L") · ";
+            for(size_t i=0;i<devices.size() && i<3;++i) {
+                if(i) paired+=L", ";
+                paired+=W(devices[i].value("name",std::string("Android device")));
+            }
+            if(devices.size()>3) paired+=L" …";
+        }
+    } catch(...) { paired=L"Paired device list unavailable."; }
     const auto status = L"LAN: " + (g_mobileAddresses.empty() ? std::wstring(L"No private IPv4 interface") : g_mobileAddresses) +
         L"  ·  Port: " + std::to_wstring(g_mobilePort) +
-        L"\nTLS encryption and API key required. Scan the QR within 10 minutes.\nDisable and re-enable to pair another device.";
+        L"\n"+paired+L"\nTLS encryption and individual device keys are required. Use Paired devices to revoke access.";
     SetText(mobileStatus, status.c_str());
 }
 
+void ShowPairedDevices()
+{
+    try {
+        auto devices=maya_devices::Load();
+        if(devices.empty()) { SetText(maya_plugin_ui::mobileStatus,L"No paired devices. Show a pairing QR to connect a phone."); return; }
+        HMENU menu=CreatePopupMenu();
+        if(!menu) throw std::runtime_error("Cannot show paired devices.");
+        for(size_t i=0;i<devices.size();++i) {
+            const auto &device=devices[i];
+            const auto label=W(device.value("name",std::string("Android device")))+L"  ·  Revoke access";
+            AppendMenuW(menu,MF_STRING,i+1,label.c_str());
+        }
+        RECT anchor{}; GetWindowRect(maya_plugin_ui::mobileDevices,&anchor);
+        const auto choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,anchor.left,anchor.bottom,0,g_hwnd,nullptr);
+        DestroyMenu(menu);
+        if(!choice || choice>devices.size()) return;
+        const auto name=W(devices[choice-1].value("name",std::string("Android device")));
+        if(MessageBoxW(g_hwnd,(L"Revoke access for "+name+L"? This phone must pair again.").c_str(),L"Paired devices",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES) return;
+        // Removing the credential revokes future requests; existing streams recheck it.
+        devices.erase(devices.begin()+static_cast<Json::difference_type>(choice-1));
+        maya_devices::Save(devices);
+        SetText(maya_plugin_ui::mobileStatus,L"Device access revoked. A new QR can be used to pair it again.");
+    } catch(const std::exception &error) { SetText(maya_plugin_ui::mobileStatus,W(error.what())); }
+}
 void ShowMobilePairingQr()
 {
     // Let the user choose the reachable interface on multi-homed PCs.
@@ -16945,9 +17161,33 @@ void ToggleMobileBridge()
         MessageBoxW(g_hwnd, L"Could not start the signed mobile bridge.", L"Android pairing", MB_OK | MB_ICONERROR);
 }
 
+Json MobileChatActivity(const std::wstring &id) {
+    Json directives=Json::array();
+    { std::lock_guard<std::mutex> lock(g_directiveMutex);
+      for(const auto &d:g_directives) if(d.chat==id && !d.applied)
+          directives.push_back({{"id",d.id},{"text",U(d.text)},{"kind",d.steer?"steer":"queue"}}); }
+    Json question=nullptr;
+    if(g_harnessPrefs.value("mobile_approval",false) && g_inlineQuestion.pending &&
+       g_inlineQuestion.index==0 && id==g_jobChatId && g_busy==J_CHAT)
+        question={{"nonce",g_inlineQuestion.nonce},{"request",g_inlineQuestion.pending->request}};
+    return {{"directives",directives},{"question",question}};
+}
 Json HandleMobileRequest(const Json &input)
 {
     const auto op = input.value("op", std::string());
+    if (op == "device_authorize")
+        return {{"authorized",maya_devices::Authorized(maya_devices::Load(),input.value("hash",std::string()))}};
+    if (op == "device_register")
+    {
+        auto devices=maya_devices::Load();
+        maya_devices::Register(devices,input.value("hash",std::string()),input.value("name",std::string()));
+        maya_devices::Save(devices);
+        return {{"ok",true}};
+    }
+    if (op == "pair_code") {
+        if (g_mobileBridge.Running()) { g_mobileCode=W(input.value("code",std::string())); ShowMobilePairing(); }
+        return {{"ok",true}};
+    }
     if (op == "failure")
     {
         g_mobileError = W(input.value("error", std::string("Encrypted LAN pairing could not start.")));
@@ -17021,6 +17261,53 @@ Json HandleMobileRequest(const Json &input)
     const auto id = W(input.value("id", std::string()));
     auto it = std::find_if(g_chats.begin(), g_chats.end(), [&](const Chat &c) { return c.id == id; });
     if (it == g_chats.end()) return {{"error", "Chat not found."}};
+    if(op=="steer" || op=="queue" || op=="queue_edit" || op=="queue_cancel") {
+        if(!maya_mobile::MobileInterventionReady(g_busy==J_CHAT && !g_cancelled.load(),id==g_jobChatId,g_mobileChatRun,input,"run",false))
+            return {{"error","This response has changed or already stopped."}};
+        std::string text=input.value("text",std::string());
+        if(op!="queue_cancel" && (text.empty() || text.size()>8000 || text.find(char(0))!=std::string::npos))
+            return {{"error","Enter a follow-up under 8,000 bytes."}};
+        std::lock_guard<std::mutex> lock(g_directiveMutex);
+        if(op=="steer" || op=="queue") g_directives.push_back({id,W(text),op=="steer",false,g_nextDirectiveId++});
+        else {
+            const auto key=input.value("directive_id",uint64_t(0));
+            auto found=std::find_if(g_directives.begin(),g_directives.end(),[&](const auto &d){return d.id==key && d.chat==id && !d.applied;});
+            if(found==g_directives.end()) return {{"error","This follow-up is no longer editable."}};
+            if(op=="queue_cancel") g_directives.erase(found); else found->text=W(text);
+        }
+        PostMessageW(g_hwnd,WM_APP+42,0,0);
+        return {{"ok",true}};
+    }
+    if(op=="question" || op=="answer_question") {
+        if(!g_harnessPrefs.value("mobile_approval",false) || id!=g_jobChatId || g_busy!=J_CHAT ||
+           !maya_mobile::MobileRunMatches(input,"run",true,g_mobileChatRun) || !g_inlineQuestion.pending)
+            return {{"error","This question is no longer available for mobile review."}};
+        if(op=="question") return MobileChatActivity(id)["question"];
+        if(input.value("nonce",uint64_t(0))!=g_inlineQuestion.nonce || g_inlineQuestion.index!=0 || !input.contains("answer"))
+            return {{"error","This question changed. Reopen it."}};
+        auto pending=g_inlineQuestion.pending;
+        Json answer=input.at("answer");
+        try {
+            // Mobile displays the original labels. Normalize only labels actually offered by this question.
+            for(auto &item:answer.at("answers")) {
+                const auto id=item.at("id").get<std::string>();
+                const auto &questions=pending->request.at("questions");
+                const auto q=std::find_if(questions.begin(),questions.end(),[&](const auto &v){return v.at("id")==id;});
+                if(q==questions.end() || !q->contains("options")) continue;
+                for(auto &selected:item.at("selected")) if(selected.is_string()) {
+                    for(const auto &option:q->at("options")) {
+                        const auto label=option.at("label").get<std::string>();
+                        if(selected==label) { selected=HarnessQuestionSubmittedOptionLabel(*q,label); break; }
+                    }
+                }
+            }
+            ValidateHarnessUserQuestionsAnswer(pending->request,answer);
+        } catch(...) { return {{"error","Invalid question answer."}}; }
+        { std::lock_guard<std::mutex> lock(pending->mutex);
+          if(pending->answered) return {{"error","This question was already answered."}};
+          pending->answer=std::move(answer); pending->answered=true; }
+        pending->ready.notify_all(); CloseInlineQuestion(); return {{"ok",true}};
+    }
     if (op == "stream_delta")
     {
         size_t index = 0;
@@ -17033,6 +17320,7 @@ Json HandleMobileRequest(const Json &input)
         if (!message) return {{"error", "This response is no longer available. Reopen the chat."}};
         Json delta = maya_mobile::MobileStreamDelta(message->text, message->reasoning, input, !live);
         delta["stage"] = live ? U(g_agentStage) : "Complete";
+        delta["activity"] = live ? MobileChatActivity(id) : Json::object();
         delta["approval_pending"] = live && g_mobileApproval && g_harnessPrefs.value("mobile_approval", false) &&
             g_mobileApproval->Matches(U(id), g_mobileApproval->nonce);
         if (!live && !message->error.empty()) delta["response_error"] = message->error;
@@ -17114,8 +17402,8 @@ Json HandleMobileRequest(const Json &input)
         const auto efforts = ChatSamplingEffortsForHealth(g_health);
         const bool approvalPending = running && g_mobileApproval && g_harnessPrefs.value("mobile_approval", false) &&
             g_mobileApproval->Matches(U(id), g_mobileApproval->nonce);
-        return {{"messages", messages}, {"running", running}, {"run", id == g_jobChatId ? g_mobileChatRun : uint64_t(0)},
-                {"before", first}, {"approval_pending", approvalPending},
+        return {{"messages", messages}, {"manager_version", U(g_managerVersion)}, {"manager_revision", U(NativeManagerBuildRevision)}, {"running", running}, {"run", id == g_jobChatId ? g_mobileChatRun : uint64_t(0)},
+                {"before", first}, {"approval_pending", approvalPending}, {"activity",running?MobileChatActivity(id):Json::object()},
                 {"reasoning", U(ChatThinking(*it))}, {"reasoning_options", efforts}};
     }
     if (op == "interrupt" || op == "stop")
@@ -17133,6 +17421,20 @@ Json HandleMobileRequest(const Json &input)
                 input, "run", GetWindowTextLengthW(g_input) != 0 || !g_attachments.empty() || g_editMessage >= 0))
             return {{"error", "The chat changed or a desktop draft is open. Your follow-up was not sent."}};
         const auto text = input.value("text", std::string());
+        const auto fileData = input.value("file_data", std::string());
+        const auto fileName = input.value("file_name", std::string());
+        std::string fileBytes; fs::path filePath;
+        if (!fileData.empty())
+        {
+            if (!maya_mobile::MobileFileNameValid(fileName) || !maya_mobile::DecodeImage(fileData, fileBytes))
+                return {{"error", "Invalid attachment name or file exceeds 450 KB."}};
+            filePath = fs::path(W(fileName));
+            const auto kind = MayaAttachmentType(filePath);
+            const auto invalid = MayaAttachmentSizeError(kind, fileBytes.size(), NativeChatVisionHealth(static_cast<int>(it - g_chats.begin())));
+            if (kind == MayaAttachmentKind::IMAGE || !invalid.empty() ||
+                (kind == MayaAttachmentKind::TEXT && MayaAttachmentHasNul(fileBytes)))
+                return {{"error", "Unsupported or invalid attachment. Use the image picker for pictures."}};
+        }
         std::string image;
         const auto encoded = input.value("image", std::string());
         std::string extension;
@@ -17143,8 +17445,9 @@ Json HandleMobileRequest(const Json &input)
                 (extension = maya_agent_images::ImageExtension(image)).empty())
                 return {{"error", "Image requires a vision-enabled model and a PNG, JPEG or WebP under 450 KB."}};
         }
-        if ((text.empty() && image.empty()) || text.size() > 8000 || text.find('\0') != std::string::npos)
-            return {{"error", "Enter a message under 8,000 bytes or attach an image."}};
+        if ((!fileData.empty() && !encoded.empty()) || (text.empty() && image.empty() && fileData.empty()) ||
+            text.size() > 8000 || text.find('\0') != std::string::npos)
+            return {{"error", "Enter a message under 8,000 bytes or attach one file."}};
         if (g_busy != J_NONE || g_modelSettingsRequestInFlight != J_NONE)
             return {{"error", "Manager is busy. Stop the active response or try later."}};
         if (GetWindowTextLengthW(g_input) || !g_attachments.empty() || g_editMessage >= 0)
@@ -17155,6 +17458,11 @@ Json HandleMobileRequest(const Json &input)
         {
             g_attachments.push_back(fs::path(L"mobile-image." + W(extension)));
             g_attachmentSnapshots.push_back(std::move(image));
+        }
+        if (!fileData.empty())
+        {
+            g_attachments.push_back(filePath);
+            g_attachmentSnapshots.push_back(std::move(fileBytes));
         }
         SetWindowTextW(g_input, W(text).c_str());
         SendChat();
@@ -17570,40 +17878,20 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     if (m == NativeHarnessQuestionsMessage)
     {
+        if(w) { CloseInlineQuestion(); return 0; }
         std::shared_ptr<HarnessQuestionPromptState> pending;
-        {
-            std::lock_guard<std::mutex> lock(g_harnessApprovalMutex);
-            pending = g_pendingHarnessQuestions;
-        }
-        if (!pending) return 0;
-
-        std::optional<Json> answer;
-        try
-        {
-            if (!g_cancelled.load())
-                answer = maya_harness_questions::Prompt(h, g_inst, pending->request, g_font,
-                    g_bgBrush, g_cardBrush, g_fieldBrush, C_BG, C_CARD, C_CARD2, C_TEXT, C_MUTED);
-        }
-        catch (const std::exception &error)
-        {
-            SetText(g_harnessStatus, W(std::string("Maya Agent question failed: ") + error.what()));
-        }
-        {
-            std::lock_guard<std::mutex> lock(pending->mutex);
-            pending->answer = std::move(answer);
-            pending->answered = true;
-        }
-        pending->ready.notify_all();
-        {
-            std::lock_guard<std::mutex> lock(g_harnessApprovalMutex);
-            if (g_pendingHarnessQuestions == pending) g_pendingHarnessQuestions.reset();
-        }
-        if (g_harnessStatus && !g_cancelled.load())
-            SetText(g_harnessStatus, pending->answer
-                ? L"Maya Agent received your structured answer."
-                : L"Maya Agent question cancelled; the request was not answered.");
+        { std::lock_guard<std::mutex> lock(g_harnessApprovalMutex); pending=g_pendingHarnessQuestions; }
+        if(!pending) return 0;
+        g_inlineQuestion.pending=pending;
+        try {
+            ValidateHarnessUserQuestionsRequest(pending->request);
+            if(g_cancelled.load()) throw std::runtime_error("Question cancelled.");
+            g_inlineQuestion.index=0; g_inlineQuestion.answers=Json::array();
+            ShowInlineQuestion();
+        } catch(...) { CloseInlineQuestion(); }
         return 0;
     }
+    if(m==WM_APP+42) { UpdateDirectiveStatus(); return 0; }
     if (m == WM_SIZE)
     {
         // Avoid moving a restored window during WM_SIZE; Windows sends these repeatedly
@@ -18420,6 +18708,21 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             maya_plugin_ui::DrawPersonaCard(*d);
             return TRUE;
         }
+        if (d->CtlType == ODT_BUTTON && d->CtlID >= NativeMessageCopyId && d->CtlID <= NativeMessageStatsId)
+        {
+            const wchar_t *glyphs[]={L"\xE8C8",L"\xE8A7",L"\xE9D2"};
+            const bool hot=g_hoverButton==d->hwndItem, pressed=(d->itemState & ODS_SELECTED)!=0;
+            HBRUSH bg=CreateSolidBrush(hot?RGB(25,57,85):C_CARD2);
+            HPEN edge=CreatePen(PS_SOLID,1,hot?C_CYAN:C_LINE);
+            auto ob=SelectObject(d->hDC,bg), op=SelectObject(d->hDC,edge);
+            RoundRect(d->hDC,d->rcItem.left+1,d->rcItem.top+1,d->rcItem.right-1,d->rcItem.bottom-1,12,12);
+            SelectObject(d->hDC,ob); SelectObject(d->hDC,op); DeleteObject(bg); DeleteObject(edge);
+            auto font=SelectObject(d->hDC,g_sidebarIconFont?g_sidebarIconFont:g_font);
+            SetBkMode(d->hDC,TRANSPARENT); SetTextColor(d->hDC,hot?C_CYAN_TEXT:C_MUTED);
+            RECT r=d->rcItem; if(pressed) OffsetRect(&r,0,1);
+            DrawTextW(d->hDC,glyphs[d->CtlID-NativeMessageCopyId],-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+            SelectObject(d->hDC,font); return TRUE;
+        }
         if (d->CtlType == ODT_BUTTON && d->CtlID == NativeVoiceButtonId)
         {
             const bool recording = g_voiceRecorder.state() == maya_voice::State::recording;
@@ -18945,7 +19248,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         const bool primaryStart = d->hwndItem == g_start && !runningStart;
         const bool stopAction = d->hwndItem == g_stop;
         const bool restartAction = d->CtlID == 113;
-        const bool updateAction = d->CtlID == 114 || d->CtlID == NativeManagerUpdateActionId;
+        const bool updateAction = d->CtlID == 114 || d->CtlID == 221 || d->CtlID == NativeManagerUpdateActionId;
         const bool headerSwitchAction = d->CtlID == NativeBrokerSwitchId;
         const bool safePriceAction = d->CtlID == 160 || d->CtlID == 161;
         const bool dangerAction = !safePriceAction && !headerSwitchAction && (stopAction || d->CtlID == 125 ||
@@ -20020,6 +20323,16 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             RenderChat();
             return 0;
         }
+        if(id==NativeFollowupId && HIWORD(w)==BN_CLICKED) { SendDirectChatFollowup(); return 0; }
+        if((id==NativeSteerId || id==NativeQueueId || id==NativeDirectiveEditId) && HIWORD(w)==BN_CLICKED) {
+            if(id==NativeDirectiveEditId) EditChatDirectives(); else AddChatDirective(id==NativeSteerId);
+            return 0;
+        }
+        if ((id==NativeQuestionNextId || id==NativeQuestionCancelId) && HIWORD(w)==BN_CLICKED) {
+            if(id==NativeQuestionCancelId) CloseInlineQuestion();
+            else AdvanceInlineQuestion();
+            return 0;
+        }
         if ((id == NativeMessageCopyId || id == NativeMessageBranchId || id == NativeMessageStatsId) && HIWORD(w) == BN_CLICKED)
         {
             const int index = g_hoverMessage;
@@ -20594,6 +20907,14 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (NativeStatusCardClicked(id, HIWORD(w)))
         {
             ShowPage(MONITOR);
+            return 0;
+        }
+        if (id == 221 && HIWORD(w) == BN_CLICKED && g_page == ABOUT) {
+            if(g_busy!=J_NONE || g_updateWatching) { SetText(g_status,L"Wait for the current operation to finish."); return 0; }
+            if(MessageBoxW(h,L"Restore the Maya version from before the last Manager update? An active Maya-only engine will be stopped and restarted after safety checks. Broker must be off.",
+                L"Revert Maya update",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES) {
+                g_updateTarget="previous"; BeginJob(J_UPDATE_START,L"update-revert");
+            }
             return 0;
         }
         if (id == 220 && HIWORD(w) == BN_CLICKED && g_page == ABOUT)
@@ -21813,6 +22134,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             RenderChat(true);
             ScheduleContextMeter();
             ResumePendingChat();
+            RunNextChatDirective();
             return 0;
         }
     }
@@ -22564,6 +22886,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
                     RenderChat();
                 ScheduleContextMeter();
                 ContinueAfterChat();
+                if (g_cancelled.load()) RunNextChatDirective();
                 ResumePendingChat();
             }
             if (d->job == J_LOAD || d->job == J_UNLOAD)
@@ -23446,6 +23769,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             ScheduleContextMeter();
             ContinueAfterChat();
+            RunNextChatDirective();
             TrySendStartupQuestion();
             if (g_busy == J_NONE && finishedChat != g_chats.end() && g_chat >= 0 &&
                 g_chat < (int)g_chats.size() && g_chats[g_chat].id == finishedChat->id && g_online)

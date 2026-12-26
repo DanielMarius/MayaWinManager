@@ -1,5 +1,12 @@
 # Maya Win-Manager changelog
 
+## 0.0.11 Rev 2 — Dev
+
+- Stage and verify Maya update backups before stopping an owned, idle engine. Restore the previous source on a failed startup and offer Revert last update in About and Updates for a verified checkpoint.
+- Keep chat tool activity and thoughts within the assistant message. Reveal icon actions below each message and add editable steer, queue and direct follow-ups.
+- Show paired Android devices, revoke individual credentials and pair again. Add a collapsible mobile menu, compact composer, voice, stop and bounded file attachments.
+- Add matching-version Android update discovery and a signed APK release workflow. The workflow requires Android signing secrets.
+
 ## 0.0.11 Rev 1 — Dev
 
 - Recover clean three-way Maya updates when Git cannot apply the indexed patch, preserving and verifying both the working files and staged changes.

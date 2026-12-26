@@ -241,6 +241,13 @@ int wmain(int argc, wchar_t **argv)
     assert(maya_mobile::MobileReasoningAllowed("high", {"none", "high"}));
     assert(!maya_mobile::MobileReasoningAllowed("invalid", {"none", "high"}));
     const Json run = {{"run", uint64_t(7)}};
+    assert(maya_mobile::MobileFileNameValid("notes.md"));
+    assert(maya_mobile::MobileFileNameValid("report.pdf"));
+    assert(!maya_mobile::MobileFileNameValid("../secret"));
+    assert(!maya_mobile::MobileFileNameValid("CON.txt"));
+    assert(!maya_mobile::MobileFileNameValid("LPT9.txt"));
+    assert(!maya_mobile::MobileFileNameValid("name."));
+    assert(!maya_mobile::MobileFileNameValid("C:\\path"));
     assert(maya_mobile::MobileInterventionReady(true, true, 7, run, "run", false));
     assert(!maya_mobile::MobileInterventionReady(false, true, 7, run, "run", false));
     assert(!maya_mobile::MobileInterventionReady(true, false, 7, run, "run", false));

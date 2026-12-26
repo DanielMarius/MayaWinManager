@@ -19,7 +19,7 @@ internal static class MayaMobileBridgeTests
     static JavaScriptSerializer Json { get { return serializer ?? (serializer = new JavaScriptSerializer()); } }
     static volatile bool Stopping;
     static volatile int Port;
-    static string Code, Fingerprint, Host;
+    static string Code, Fingerprint, Host, DeviceHash;
     static bool HasPrivateLan()
     {
         foreach (var adapter in NetworkInterface.GetAllNetworkInterfaces())
@@ -67,8 +67,12 @@ internal static class MayaMobileBridgeTests
                         Host = (string)message["address"];
                         Port = Convert.ToInt32(message["port"]);
                     }
+                    // The fixture owns its device registry; no user credentials or store are touched.
+                    string op = (string)message["op"];
+                    if (op == "device_register") { DeviceHash = (string)message["hash"]; WriteFrame(pipe, "{\"ok\":true}"); }
+                    else if (op == "device_authorize") WriteFrame(pipe, Json.Serialize(new { authorized = DeviceHash != null && DeviceHash == (string)message["hash"] }));
                     // Exercise multiple TLS records through the same bridge as Android.
-                    if ((string)message["op"] == "stream_delta")
+                    else if (op == "stream_delta")
                     {
                         int offset = Convert.ToInt32(message["text_offset"]);
                         WriteFrame(pipe, Json.Serialize(new { text = offset == 0 ? "first " : "last",
@@ -107,7 +111,7 @@ internal static class MayaMobileBridgeTests
                 using (var reader = new StreamReader(tls, Encoding.UTF8))
                 {
                     string response = reader.ReadToEnd();
-                    Check(response.StartsWith("HTTP/1.1 " + expected + " "), "Unexpected HTTP status.");
+                    Check(response.StartsWith("HTTP/1.1 " + expected + " "), "Unexpected HTTP status for " + (Json.Deserialize<System.Collections.Generic.Dictionary<string, object>>(body)["op"] as string) + ": expected " + expected + ", got " + (response.Length >= 12 ? response.Substring(0, 12) : "empty"));
                     int split = response.IndexOf("\r\n\r\n", StringComparison.Ordinal);
                     Check(split >= 0, "Missing response body."); return response.Substring(split + 4);
                 }
@@ -167,10 +171,11 @@ internal static class MayaMobileBridgeTests
             Check(rejected, "Incorrect TLS pin was accepted.");
             Call("{\"op\":\"list\"}", null, Fingerprint, 401);
             Call("{\"op\":\"pair\",\"code\":\"wrong\"}", null, Fingerprint, 403);
-            string pair = Call(Json.Serialize(new { op = "pair", code = Code }), null, Fingerprint, 200);
+            string originalCode = Code;
+            string pair = Call(Json.Serialize(new { op = "pair", code = originalCode, device = "Fixture phone" }), null, Fingerprint, 200);
             string token = (string)Json.Deserialize<System.Collections.Generic.Dictionary<string, object>>(pair)["token"];
             Check(token.Length == 64, "Invalid bearer token.");
-            Call(Json.Serialize(new { op = "pair", code = Code }), null, Fingerprint, 403);
+            Call(Json.Serialize(new { op = "pair", code = originalCode }), null, Fingerprint, 403);
             Check(Call("{\"op\":\"list\"}", token, Fingerprint, 200).Contains("ok"), "List did not reach Manager.");
             Call("{\"op\":\"stream\"}", null, Fingerprint, 401);
             string stream = Call(Json.Serialize(new { op = "stream", id = "fixture", run = 1, index = 1,
@@ -196,9 +201,15 @@ internal static class MayaMobileBridgeTests
             Call("{\"op\":\"skill_set\",\"name\":\"code-review\",\"enabled\":true}", token, Fingerprint, 200);
             Call("{\"op\":\"skill_set\"}", null, Fingerprint, 401);
             Call("{\"op\":\"approve\"}", null, Fingerprint, 401);
-            Call("{\"op\":\"unknown\"}", token, Fingerprint, 400);
+            foreach (string op in new[] { "steer", "queue", "queue_edit", "queue_cancel", "question", "answer_question" }) {
+                Call(Json.Serialize(new { op = op }), token, Fingerprint, 200);
+                Call(Json.Serialize(new { op = op }), null, Fingerprint, 401);
+            }
             if (args.Length == 3 && Host != "127.0.0.1") CheckJavaClient(args[1], args[2], token);
             else if (Host == "127.0.0.1") Console.WriteLine("No private IPv4 interface; Android TLS network check skipped.");
+            DeviceHash = null;
+            Call("{\"op\":\"list\"}", token, Fingerprint, 401);
+            Call("{\"op\":\"unknown\"}", token, Fingerprint, 401);
             Console.WriteLine("Mobile TLS pinning, one-time pairing, authentication and isolated forwarding passed.");
             return 0;
         }

@@ -6,7 +6,7 @@ namespace maya_plugin_ui
 constexpr int First = 15000, Previous = First, Next = First + 1, Details = First + 2,
     Toggle = First + 3, Configure = First + 4, Import = First + 5, CompanionSave = First + 6,
     CompanionOpen = First + 7, VoiceExeBrowse = First + 9, VoiceModelBrowse = First + 10,
-    MobileToggle = First + 11, MobileCopy = First + 12, MobileSave = First + 13, CardFirst = First + 20, CardToggleFirst = First + 32;
+    MobileToggle = First + 11, MobileCopy = First + 12, MobileSave = First + 13, MobileDevices = First + 71, CardFirst = First + 20, CardToggleFirst = First + 32;
 constexpr int PageSize = 12, ToolFirst = 15100, ToolPageSize = 6;
 static int catalogColumns = 3;
 inline int PageCapacity() { return 4 * catalogColumns; }
@@ -17,7 +17,7 @@ static CardControls rows[PageSize];
 static HWND heading{}, subtitle{}, pageLabel{}, previous{}, next{}, details{}, detailText{}, toggle{}, configure{}, import{}, back{};
 static HWND companionTitle{}, companionHelp{}, companionEnabled{}, companionFloating{}, companionName{}, companionStyle{},
     companionSave{}, companionOpen{}, companionStatus{}, voiceLabel{}, voiceExe{}, voiceModel{}, voiceExeBrowse{}, voiceModelBrowse{},
-    mobileTitle{}, mobileStatus{}, mobileToggle{}, mobileCopy{}, mobileApprove{}, mobileSave{}, persona{}, speak{},
+    mobileTitle{}, mobileStatus{}, mobileToggle{}, mobileCopy{}, mobileApprove{}, mobileSave{}, mobileDevices{}, persona{}, speak{},
     voiceSave{}, mobileAndroid{}, mobileIos{}, mobileDev{}, mobileMain{}, mobileDescription{},
     scheduleTitle{}, scheduleInterval{}, schedulePrompt{}, personaTitle{}, nameLabel{}, styleLabel{}, companionInstant{}, instantInstall{},
     companionThinking{}, thinkingLabel{};
@@ -210,6 +210,7 @@ inline void Create()
     mobileStatus = Label(L"Pairing is off. Enable it only on a trusted network.");
     mobileToggle = Button(L"Enable pairing", MobileToggle);
     mobileCopy = Button(L"Show pairing QR", MobileCopy);
+    mobileDevices = Button(L"Paired devices", MobileDevices);
     mobileApprove = CreateWindowW(L"BUTTON", L"Allow paired devices to review and approve tool calls", WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX,
                                     0, 0, 1, 1, g_hwnd, nullptr, g_inst, nullptr);
     StyleNativeToggle(mobileApprove);
@@ -345,11 +346,11 @@ inline void Visible(bool plugins, bool companion)
     for (auto h : personaCards) SetPageControlVisible(h, companion ? SW_SHOW : SW_HIDE);
     for (HWND h : {voiceLabel, voiceExe, voiceModel, voiceExeBrowse, voiceModelBrowse, voiceSave})
         SetPageControlVisible(h, g_page == CHAT_DEFAULTS ? SW_SHOW : SW_HIDE);
-    for (HWND h : {mobileTitle, mobileStatus, mobileToggle, mobileCopy, mobileApprove, mobileSave,
+    for (HWND h : {mobileTitle, mobileStatus, mobileToggle, mobileCopy, mobileDevices, mobileApprove, mobileSave,
                    mobileAndroid, mobileIos, mobileDev, mobileMain, mobileDescription})
         SetPageControlVisible(h, g_page == MOBILE ? SW_SHOW : SW_HIDE);
     if (g_page == MOBILE)
-        for (HWND h : {mobileTitle, mobileStatus, mobileToggle, mobileCopy, mobileApprove, mobileSave, mobileDev, mobileMain})
+        for (HWND h : {mobileTitle, mobileStatus, mobileToggle, mobileCopy, mobileDevices, mobileApprove, mobileSave, mobileDev, mobileMain})
             SetPageControlVisible(h, iosPage ? SW_HIDE : SW_SHOW);
 }
 
@@ -455,6 +456,7 @@ inline void Layout(int x, int y, int width)
         Place(mobileTitle, x + 12, y + 108, width - 24, 24);
         Place(mobileStatus, x + 12, y + 140, width - 24, 88);
         Place(mobileToggle, x + 12, y + 236, 152, 34); Place(mobileCopy, x + 176, y + 236, 152, 34);
+        Place(mobileDevices, x + 340, y + 236, 132, 34);
         Place(mobileApprove, x + 12, y + 282, std::max(1, width - 154), 32);
         Place(mobileSave, x + width - 132, y + 282, 120, 32);
         const int buttonWidth = std::max(1, (width - 36) / 2);
@@ -529,6 +531,7 @@ normal_command:
         return true;
     }
     if (g_page == MOBILE && id == MobileToggle) { ToggleMobileBridge(); ShowMobilePairing(); return true; }
+    if (g_page == MOBILE && id == MobileDevices) { ShowPairedDevices(); return true; }
     if (g_page == MOBILE && id == MobileCopy) { if (g_mobilePort && !g_mobileCode.empty()) ShowMobilePairingQr(); return true; }
     if (g_page == MOBILE && id == MobileSave)
     {

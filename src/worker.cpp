@@ -1273,10 +1273,121 @@ struct OfflineUpdateBackups
     std::filesystem::path bundle, patch;
     std::filesystem::path sourceFiles;
     std::filesystem::path oldArchiveSource, newArchiveSource;
+    std::string originalHead, targetHead, originalRef, originalSnapshot, expectedWork, expectedIndex;
+    std::vector<std::string> displacedPaths;
     bool archiveUpdate=false;
     size_t sourceFileCount=0;
     uint64_t sourceBytes=0;
 };
+
+struct MayaUpdateReceipt {
+    OfflineUpdateBackups backup;
+    std::string previous, installed;
+};
+std::filesystem::path MayaUpdateHistoryRoot() {
+    const auto path=MayaArchiveStagingRoot().parent_path()/L"update-history";
+    if(!MayaBootstrapPathHasNoReparsePoints(path)) throw std::runtime_error("Maya update history crosses a link.");
+    return path;
+}
+Json MayaUpdateReceiptJson(const std::filesystem::path &root,const OfflineUpdateBackups &b,
+                           const std::string &previous,const std::string &installed) {
+    return {{"root",Utf8(root.wstring())},{"previous",previous},{"installed",installed},
+        {"archive",b.archiveUpdate},{"source_files",Utf8(b.sourceFiles.wstring())},
+        {"old_source",Utf8(b.oldArchiveSource.wstring())},{"new_source",Utf8(b.newArchiveSource.wstring())},
+        {"original_head",b.originalHead},{"target_head",b.targetHead},{"original_ref",b.originalRef},
+        {"original_snapshot",b.originalSnapshot},{"expected_index",b.expectedIndex},{"expected_work",b.expectedWork},
+        {"displaced",b.displacedPaths}};
+}
+// Immutable, user-scoped receipts allow an explicit revert after a successful update.
+std::string SaveMayaUpdateReceipt(const std::filesystem::path &root,const OfflineUpdateBackups &b,
+                                  const std::string &previous,const std::string &installed) {
+    try {
+        const auto dir=MayaUpdateHistoryRoot(); std::filesystem::create_directories(dir);
+        const auto text=MayaUpdateReceiptJson(root,b,previous,installed).dump();
+        DATA_BLOB input{static_cast<DWORD>(text.size()),reinterpret_cast<BYTE *>(const_cast<char *>(text.data()))}, out{};
+        if(!CryptProtectData(&input,L"Maya update receipt",nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out))
+            throw std::runtime_error("Cannot protect the update receipt.");
+        GUID guid{}; wchar_t id[40]{};
+        if(FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid,id,40)) {
+            LocalFree(out.pbData); throw std::runtime_error("Cannot create the update receipt ID.");
+        }
+        const auto path=dir/(std::wstring(L"update-")+id+L".dpapi");
+        HANDLE f=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        DWORD written=0; const bool ok=f!=INVALID_HANDLE_VALUE && WriteFile(f,out.pbData,out.cbData,&written,nullptr) &&
+            written==out.cbData && FlushFileBuffers(f);
+        if(f!=INVALID_HANDLE_VALUE) CloseHandle(f); LocalFree(out.pbData);
+        if(!ok) throw std::runtime_error("Cannot write the update receipt.");
+        return {};
+    } catch(const std::exception &e) { return " Manual revert unavailable: "+std::string(e.what()); }
+}
+bool MayaUpdatePathWithin(const std::filesystem::path &path,const std::filesystem::path &base) {
+    if(!path.is_absolute() || !base.is_absolute() || !MayaBootstrapPathHasNoReparsePoints(path)) return false;
+    auto p=path.lexically_normal(), b=base.lexically_normal();
+    auto i=p.begin(), j=b.begin();
+    for(;j!=b.end();++j,++i)
+        if(i==p.end() || CompareStringOrdinal(i->c_str(),-1,j->c_str(),-1,TRUE)!=CSTR_EQUAL) return false;
+    return i!=p.end();
+}
+MayaUpdateReceipt LoadMayaUpdateReceipt(const std::filesystem::path &root) {
+    const auto dir=MayaUpdateHistoryRoot(); std::filesystem::path newest;
+    std::filesystem::file_time_type latest=std::filesystem::file_time_type::min();
+    if(std::filesystem::is_directory(dir))
+        for(const auto &item:std::filesystem::directory_iterator(dir)) {
+            const DWORD attributes=GetFileAttributesW(item.path().c_str());
+            if(item.path().extension()!=L".dpapi" || !item.is_regular_file() || attributes==INVALID_FILE_ATTRIBUTES ||
+               (attributes&FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            const auto time=item.last_write_time();
+            if(newest.empty() || time>latest) { newest=item.path(); latest=time; }
+        }
+    if(newest.empty()) throw std::runtime_error("No Manager update receipt is available for this installation.");
+    const auto size=std::filesystem::file_size(newest);
+    if(!size || size>1024*1024 || std::filesystem::hard_link_count(newest)!=1)
+        throw std::runtime_error("The update receipt is invalid.");
+    std::ifstream f(newest,std::ios::binary); std::string bytes(size,'\0');
+    if(!f.read(bytes.data(),static_cast<std::streamsize>(size))) throw std::runtime_error("Cannot read the update receipt.");
+    DATA_BLOB input{static_cast<DWORD>(size),reinterpret_cast<BYTE *>(bytes.data())},plain{};
+    if(!CryptUnprotectData(&input,nullptr,nullptr,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&plain))
+        throw std::runtime_error("Cannot decrypt the update receipt.");
+    const auto j=Json::parse(plain.pbData,plain.pbData+plain.cbData,nullptr,false);
+    SecureZeroMemory(plain.pbData,plain.cbData); LocalFree(plain.pbData);
+    if(!j.is_object() || j.value("root",std::string())!=Utf8(root.wstring()))
+        throw std::runtime_error("The latest update receipt belongs to a different Maya installation.");
+    MayaUpdateReceipt r; r.previous=j.at("previous").get<std::string>(); r.installed=j.at("installed").get<std::string>();
+    if(VersionParts(r.previous).empty() || VersionParts(r.installed).empty()) throw std::runtime_error("Invalid receipt versions.");
+    auto &b=r.backup; b.archiveUpdate=j.at("archive").get<bool>();
+    b.sourceFiles=std::filesystem::u8path(j.at("source_files").get<std::string>());
+    b.oldArchiveSource=std::filesystem::u8path(j.at("old_source").get<std::string>());
+    b.newArchiveSource=std::filesystem::u8path(j.at("new_source").get<std::string>());
+    b.originalHead=j.at("original_head").get<std::string>(); b.targetHead=j.at("target_head").get<std::string>();
+    b.originalRef=j.at("original_ref").get<std::string>(); b.originalSnapshot=j.at("original_snapshot").get<std::string>();
+    b.expectedIndex=j.at("expected_index").get<std::string>(); b.expectedWork=j.at("expected_work").get<std::string>();
+    b.displacedPaths=j.at("displaced").get<std::vector<std::string>>();
+    if(b.archiveUpdate) {
+        const auto stage=MayaArchiveStagingRoot();
+        if(!MayaUpdatePathWithin(b.oldArchiveSource,stage) || !MayaUpdatePathWithin(b.newArchiveSource,stage) ||
+           VersionParts(MayaSourceVersion(b.oldArchiveSource))!=VersionParts(r.previous) ||
+           VersionParts(MayaSourceVersion(b.newArchiveSource))!=VersionParts(r.installed))
+            throw std::runtime_error("The staged releases needed for rollback cannot be verified.");
+    } else {
+        for(auto *id:{&b.originalHead,&b.targetHead,&b.expectedIndex,&b.expectedWork}) *id=MayaUpdateObjectId(*id);
+        if(!b.originalSnapshot.empty()) b.originalSnapshot=MayaUpdateObjectId(b.originalSnapshot);
+        if(!MayaUpdatePathWithin(b.sourceFiles,root/L"update-backups"))
+            throw std::runtime_error("The source backup path is unsafe.");
+        for(const auto &path:b.displacedPaths) if(!MayaUpdateSafeRelativePath(path)) throw std::runtime_error("Unsafe saved path.");
+    }
+    return r;
+}
+void CheckMayaGitRollbackCheckpoint(const std::filesystem::path &root,const OfflineUpdateBackups &b) {
+    if(MayaUpdateObjectId(Git(root,L"rev-parse HEAD"))!=b.targetHead ||
+       Git(root,L"rev-parse --symbolic-full-name HEAD")!=b.originalRef)
+        throw std::runtime_error("The checkout changed since the update; Maya was left untouched.");
+    const auto index=MayaUpdateObjectId(Git(root,L"write-tree"));
+    const auto snapshot=Git(root,L"stash create",120000);
+    const auto work=MayaUpdateObjectId(Git(root,L"rev-parse "+
+        (snapshot.find_first_not_of(" \r\n\t")==std::string::npos ? L"HEAD^{tree}" : Wide(MayaUpdateObjectId(snapshot))+L"^{tree}")));
+    if(index!=b.expectedIndex || work!=b.expectedWork)
+        throw std::runtime_error("Local files changed since the update; Maya was left untouched.");
+}
 
 OfflineUpdateBackups ApplyMayaArchiveUpdate(const std::filesystem::path &root,
                                            const std::string &current,
@@ -1386,28 +1497,18 @@ void RestoreVersionFromBackup(const std::filesystem::path &root, const std::file
 }
 
 OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const Configuration &cfg,
-                                        const std::string &tag, const std::filesystem::path &profile)
+                                        const std::string &tag, const std::filesystem::path &profile, OfflineUpdateBackups *transaction,
+                                        const std::function<void()> &beforeChange)
 {
     if (VersionParts(tag).empty()) throw std::runtime_error("Invalid release tag.");
-    const auto check = OfflineUpdate(root, cfg, profile);
+    const auto check = OfflineUpdate(root, cfg, profile, true);
     if (!check.value("can_update", false))
         throw std::runtime_error(MayaUpdateStringOr(check, "blocker", "Offline update preflight failed."));
     if (!MayaUpdateRecheckedTagMatches(check, tag))
         throw std::runtime_error("The latest Maya release changed after the update check; check again before applying it.");
-    InitializeCOM();
-    try
-    {
-        MayaRuntime runtime(root, cfg.port, profile);
-        if (!runtime.Owned().empty()) throw std::runtime_error("Maya started during preflight; update cancelled.");
-    }
-    catch (...)
-    {
-        CoUninitialize();
-        throw;
-    }
-    CoUninitialize();
-
-    const auto tracked = MayaUpdatePathList(Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames HEAD", 20000));
+    auto tracked = MayaUpdatePathList(Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames HEAD", 20000));
+    const auto staged = MayaUpdatePathList(Git(root,L"-c core.quotepath=false diff --cached --name-only -z --no-renames",20000));
+    for(const auto &name:staged) if(std::none_of(tracked.begin(),tracked.end(),[&](const auto &other){ return MayaUpdateSamePath(name,other); })) tracked.push_back(name);
     const auto incoming = MayaUpdatePathList(
         Git(root, L"-c core.quotepath=false diff --name-only -z --no-renames HEAD refs/tags/" + Wide(tag), 30000));
     const auto additions = MayaUpdatePathList(
@@ -1455,6 +1556,15 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
     std::string stashId;
     const bool normalizeVersion = std::find(tracked.begin(), tracked.end(), "VERSION") != tracked.end();
     const auto originalHead = Git(root, L"rev-parse HEAD", 10000);
+    backups.originalHead=MayaUpdateObjectId(originalHead);
+    backups.targetHead=MayaUpdateObjectId(Git(root,L"rev-parse refs/tags/"+Wide(tag)+L"^{commit}",10000));
+    backups.originalRef=Git(root,L"rev-parse --symbolic-full-name HEAD",10000);
+    if(!tracked.empty())
+    {
+        backups.originalSnapshot=MayaUpdateObjectId(Git(root,L"stash create",120000));
+        Git(root,L"stash store --message "+Quote(L"Maya Manager original "+std::wstring(stamp))+L" "+Wide(backups.originalSnapshot),120000);
+    }
+    if(transaction) *transaction=backups;
     if (!tracked.empty())
     {
         Git(root, L"diff --binary HEAD --output=" + Quote(backups.patch.wstring()), 120000);
@@ -1488,6 +1598,8 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
         }
     }
 
+    // All backups and merge simulations must succeed before the live runtime is touched.
+    beforeChange();
     struct DisplacedFile { std::filesystem::path source, saved; };
     std::vector<DisplacedFile> displaced;
     try
@@ -1509,6 +1621,8 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
                 !MoveFileExW(source.c_str(), saved.c_str(), MOVEFILE_WRITE_THROUGH))
                 throw std::runtime_error("Could not preserve a local collision: " + name);
             displaced.push_back({source, saved});
+            backups.displacedPaths.push_back(name);
+            if(transaction) *transaction=backups;
             if (!ByteFilesEqual(saved, backup))
                 throw std::runtime_error("The preserved local file failed verification: " + name);
         }
@@ -1634,6 +1748,12 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
         if(normalizeVersion && std::find(restored.begin(),restored.end(),"VERSION")!=restored.end())
             throw std::runtime_error("Maya updated, but VERSION does not match the selected Maya release tag. The original file remains backed up at: "+Utf8(backups.sourceFiles.wstring()));
     }
+    backups.expectedIndex=MayaUpdateObjectId(Git(root,L"write-tree",30000));
+    const auto postSnapshot=Git(root,L"stash create",120000);
+    backups.expectedWork=MayaUpdateObjectId(Git(root,L"rev-parse "+
+        (postSnapshot.find_first_not_of(" \r\n\t")==std::string::npos ? L"HEAD^{tree}" :
+         Wide(MayaUpdateObjectId(postSnapshot))+L"^{tree}"),30000));
+    if(transaction) *transaction=backups;
     return backups;
 }
 
@@ -1700,6 +1820,8 @@ std::string StartupFailureClass(const std::vector<StartupLogSnapshot> &logs)
 // Recover a partially stopped runtime before reporting an update failure.
 void StopMayaForUpdate(MayaRuntime &runtime, const Configuration &config, const std::string &current)
 {
+    if (!runtime.ListenerOwned())
+        throw std::runtime_error("Maya's listening process could not be verified. Maya was left running.");
     try { runtime.Stop(); }
     catch (const std::exception &stopError)
     {
@@ -1736,6 +1858,10 @@ Json ManagedArchiveUpdate(const std::filesystem::path &root, const Configuration
     const auto current = update.value("current", std::string());
     if (tag.empty() || version.empty() || VersionParts(tag).empty() || VersionParts(current).empty())
         throw std::runtime_error("Verified Maya archive update metadata is incomplete.");
+    // Stage and validate both releases before touching the running engine.
+    const auto pair = StageMayaArchiveReleasePair(root,current,tag,version);
+    const auto backupRoot = MayaArchiveUpdateBackupRoot();
+    MayaBootstrapApplyArchiveUpdate(root,pair.current.source,pair.latest.source,backupRoot,true);
     if (wasOnline) WaitForMayaIdle(config);
 
     bool ownedBeforeStop = false;
@@ -1746,8 +1872,10 @@ Json ManagedArchiveUpdate(const std::filesystem::path &root, const Configuration
         ownedBeforeStop = !runtime.Owned().empty();
         if (wasOnline && !ownedBeforeStop)
             throw std::runtime_error(MayaUpdateOwnershipBlocker(runtime.Ready()));
-        if (!wasOnline && ownedBeforeStop)
-            throw std::runtime_error("Maya is running but its model is unavailable. The archive update was not started.");
+        if (!wasOnline && (ownedBeforeStop || !runtime.PortAvailable()))
+            throw std::runtime_error("A Maya process or listener is present but its model is unavailable. The archive update was not started.");
+        if (MayaBrokerProcessPresent())
+            throw std::runtime_error("Broker ownership changed during preflight. Maya was left running.");
         if (ownedBeforeStop) StopMayaForUpdate(runtime, config, current);
         CoUninitialize();
     }
@@ -1760,7 +1888,10 @@ Json ManagedArchiveUpdate(const std::filesystem::path &root, const Configuration
     OfflineUpdateBackups backups;
     try
     {
-        backups = ApplyMayaArchiveUpdate(root, current, tag);
+        const auto applied=MayaBootstrapApplyArchiveUpdate(root,pair.current.source,pair.latest.source,backupRoot);
+        backups.archiveUpdate=true; backups.sourceFiles=backupRoot;
+        backups.oldArchiveSource=pair.current.source; backups.newArchiveSource=pair.latest.source;
+        backups.sourceFileCount=applied.filesBackedUp; backups.sourceBytes=applied.bytesBackedUp;
     }
     catch (const std::exception &error)
     {
@@ -1787,22 +1918,23 @@ Json ManagedArchiveUpdate(const std::filesystem::path &root, const Configuration
         throw std::runtime_error("Maya archive update was not completed: " + std::string(error.what()) + recovery);
     }
 
+    if(!wasOnline) {
+        const auto note=SaveMayaUpdateReceipt(root,backups,current,version);
+        return Json{{"status","Maya source updated while offline."+note},{"online",false},
+            {"managed_complete",true},{"version",version},{"source_files_backup",Utf8(backups.sourceFiles.wstring())}};
+    }
     const auto startupLogs = CaptureStartupLogs(root, profile);
     std::string startMessage;
-    bool healthy = false;
+    bool healthy = false, started = false;
+    auto launched=std::make_unique<MayaRuntime>(root,config.port,profile);
+    InitializeCOM();
     try
     {
-        InitializeCOM();
-        MayaRuntime runtime(root, config.port, profile);
-        startMessage = Utf8(runtime.Start());
-        CoUninitialize();
-        healthy = WaitForHealthyModel(config, version, 1200000);
+        startMessage = Utf8(launched->Start()); started=true;
     }
-    catch (const std::exception &error)
-    {
-        CoUninitialize();
-        startMessage = error.what();
-    }
+    catch (const std::exception &error) { startMessage=error.what(); }
+    CoUninitialize();
+    if(started) healthy=WaitForHealthyModel(config,version,1200000);
     if (!healthy)
     {
         std::string recovery;
@@ -1811,7 +1943,11 @@ Json ManagedArchiveUpdate(const std::filesystem::path &root, const Configuration
         {
             InitializeCOM();
             MayaRuntime runtime(root, config.port, profile);
-            if (!runtime.Owned().empty()) runtime.Stop();
+            if (!runtime.Owned().empty() || !runtime.PortAvailable()) {
+                if(!started || !launched->OnlyStartedProcessesRemain())
+                    throw std::runtime_error("Runtime ownership changed; it was left running.");
+                launched->Stop(true);
+            }
             CoUninitialize();
         }
         catch (const std::exception &error)
@@ -1857,100 +1993,205 @@ Json ManagedArchiveUpdate(const std::filesystem::path &root, const Configuration
             (failure.empty() ? std::string() : " (" + failure + ")") + ". Verified source backups: " +
             Utf8(backups.sourceFiles.wstring()) + "." + recovery);
     }
-    return Json{{"status", "Maya v" + version + " is updated and the model is loaded."},
+    const auto receiptNote=SaveMayaUpdateReceipt(root,backups,current,version);
+    return Json{{"status", "Maya v" + version + " is updated and the model is loaded."+receiptNote},
                 {"online", true}, {"managed_restart", true}, {"managed_complete", true}, {"version", version},
                 {"source_files_backup", Utf8(backups.sourceFiles.wstring())},
                 {"source_files_backed_up", backups.sourceFileCount},
                 {"source_files_backup_bytes", backups.sourceBytes}, {"start_message", startMessage}};
 }
 
+// Reverse only the verified fast-forward and preserve the original index, local edits and collisions.
+void RollbackGitMaya(const std::filesystem::path &root,const OfflineUpdateBackups &backup) {
+    if(backup.originalHead.empty() || backup.targetHead.empty() || backup.expectedIndex.empty() || backup.expectedWork.empty())
+        throw std::runtime_error("No complete rollback checkpoint is available; source was left untouched.");
+    if(MayaUpdateObjectId(Git(root,L"rev-parse HEAD"))!=backup.targetHead ||
+       Git(root,L"rev-parse --symbolic-full-name HEAD")!=backup.originalRef)
+        throw std::runtime_error("The checkout changed since the update; source was left untouched.");
+    const auto index=MayaUpdateObjectId(Git(root,L"write-tree"));
+    const auto snapshot=Git(root,L"stash create",120000);
+    const auto work=MayaUpdateObjectId(Git(root,L"rev-parse "+
+        (snapshot.find_first_not_of(" \r\n\t")==std::string::npos ? L"HEAD^{tree}" : Wide(MayaUpdateObjectId(snapshot))+L"^{tree}")));
+    if(index!=backup.expectedIndex || work!=backup.expectedWork)
+        throw std::runtime_error("Local files changed after the update; rollback refused to protect them.");
+    if(!snapshot.empty() && snapshot.find_first_not_of(" \r\n\t")!=std::string::npos)
+        Git(root,L"stash store --message \"Maya Manager pre-rollback snapshot\" "+Wide(MayaUpdateObjectId(snapshot)),120000);
+    std::string rollbackStash;
+    if(!Git(root,L"diff --name-only -z HEAD --").empty() || !Git(root,L"diff --cached --name-only -z --").empty()) {
+        Git(root,L"stash push --message \"Maya Manager rollback safety snapshot\"",120000);
+        rollbackStash=MayaUpdateObjectId(Git(root,L"rev-parse refs/stash"));
+    }
+    const auto old=Wide(backup.originalHead), target=Wide(backup.targetHead);
+    // read-tree refuses untracked collisions and preserves unrelated untracked files.
+    Git(root,L"read-tree -u -m "+target+L" "+old,120000);
+    try { Git(root,L"update-ref -m \"Maya Manager rollback\" HEAD "+old+L" "+target,120000); }
+    catch (...) {
+        // Reverse the checkout only if it still exactly matches the old tree.
+        if(Git(root,L"diff --name-only -z "+old+L" --").empty())
+            Git(root,L"read-tree -u -m "+old+L" "+target,120000);
+        throw;
+    }
+    if(!backup.originalSnapshot.empty())
+        Git(root,L"stash apply --index "+Wide(backup.originalSnapshot),120000);
+    for(const auto &name:backup.displacedPaths) {
+        if(!MayaUpdateSafeRelativePath(name)) throw std::runtime_error("Unsafe preserved path.");
+        const auto relative=std::filesystem::u8path(name);
+        const auto saved=backup.sourceFiles/L"displaced-local-files"/relative, dest=root/relative;
+        if(std::filesystem::exists(dest) || !MayaBootstrapPathHasNoReparsePoints(dest.parent_path()) ||
+           !std::filesystem::is_regular_file(saved))
+            throw std::runtime_error("A preserved local file needs manual recovery at "+Utf8(saved.wstring()));
+        std::error_code error;
+        if(!std::filesystem::copy_file(saved,dest,std::filesystem::copy_options::none,error) || error || !ByteFilesEqual(saved,dest))
+            throw std::runtime_error("Could not verify a restored local file: "+name);
+    }
+    if(MayaUpdateObjectId(Git(root,L"rev-parse HEAD"))!=backup.originalHead)
+        throw std::runtime_error("The original Maya commit could not be verified.");
+    if(!backup.originalSnapshot.empty()) {
+        const auto savedIndex=MayaUpdateObjectId(Git(root,L"rev-parse "+Wide(backup.originalSnapshot)+L"^2^{tree}"));
+        const auto savedWork=MayaUpdateObjectId(Git(root,L"rev-parse "+Wide(backup.originalSnapshot)+L"^{tree}"));
+        const auto restored=Git(root,L"stash create",120000);
+        if(MayaUpdateObjectId(Git(root,L"write-tree"))!=savedIndex || restored.empty() ||
+           MayaUpdateObjectId(Git(root,L"rev-parse "+Wide(MayaUpdateObjectId(restored))+L"^{tree}"))!=savedWork)
+            throw std::runtime_error("The original local changes could not be verified; snapshots remain in Git.");
+    }
+}
+bool MayaOriginalCheckoutMatches(const std::filesystem::path &root,const OfflineUpdateBackups &backup) {
+    if(backup.originalHead.empty() || MayaUpdateObjectId(Git(root,L"rev-parse HEAD"))!=backup.originalHead ||
+       Git(root,L"rev-parse --symbolic-full-name HEAD")!=backup.originalRef) return false;
+    const auto index=MayaUpdateObjectId(Git(root,L"write-tree"));
+    const auto snapshot=Git(root,L"stash create",120000);
+    const auto tree=[&](const std::string &id) { return MayaUpdateObjectId(Git(root,L"rev-parse "+Wide(id)+L"^{tree}")); };
+    const auto work=snapshot.find_first_not_of(" \r\n\t")==std::string::npos ? tree(backup.originalHead) : tree(MayaUpdateObjectId(snapshot));
+    const auto originalIndex=backup.originalSnapshot.empty() ? tree(backup.originalHead) :
+        MayaUpdateObjectId(Git(root,L"rev-parse "+Wide(backup.originalSnapshot)+L"^2^{tree}"));
+    return index==originalIndex && work==tree(backup.originalSnapshot.empty()?backup.originalHead:backup.originalSnapshot);
+}
 Json ManagedUpdate(const std::filesystem::path &root, const Configuration &config,
-                   const std::filesystem::path &profile, const Json &update, bool wasOnline)
-{
+                   const std::filesystem::path &profile, const Json &update, bool wasOnline) {
     if(!MayaUpdateCheckVerified(update) || !update.value("newer",false) || !update.value("can_update",false))
-        throw std::runtime_error(MayaUpdateStringOr(update, "blocker", "Manager update preflight did not pass."));
+        throw std::runtime_error(MayaUpdateStringOr(update,"blocker","Manager update preflight did not pass."));
     const auto latest=update.value("latest",Json::object());
-    const auto tag=latest.value("tag",std::string());
-    const auto version=latest.value("version",std::string());
-    if(tag.empty() || version.empty() || VersionParts(tag).empty())
-        throw std::runtime_error("The verified Maya release metadata is incomplete.");
-    if (!std::filesystem::exists(root / L".git"))
-        return ManagedArchiveUpdate(root, config, profile, update, wasOnline);
-    if(wasOnline) WaitForMayaIdle(config);
-    const auto initialHead=Git(root,L"rev-parse HEAD",10000);
+    const auto tag=latest.value("tag",std::string()), version=latest.value("version",std::string());
+    const auto current=update.value("current",std::string());
+    if(tag.empty() || version.empty() || VersionParts(tag).empty()) throw std::runtime_error("Incomplete Maya release metadata.");
+    if(!std::filesystem::exists(root/L".git")) return ManagedArchiveUpdate(root,config,profile,update,wasOnline);
+    OfflineUpdateBackups backup;
+    bool stopped=false, started=false;
+    std::unique_ptr<MayaRuntime> launched;
     InitializeCOM();
-    bool ownedBeforeStop=false;
-    try {
+    struct ComScope { ~ComScope() { CoUninitialize(); } } com;
+    const auto stopBeforeChange=[&] {
+        if(MayaBrokerProcessPresent())
+            throw std::runtime_error("Broker ownership changed during preflight. Maya was left running.");
         MayaRuntime runtime(root,config.port,profile);
-        ownedBeforeStop=!runtime.Owned().empty();
-        if(wasOnline && !ownedBeforeStop)
+        const bool owned=!runtime.Owned().empty();
+        if(wasOnline!=owned || (!wasOnline && !runtime.PortAvailable()))
             throw std::runtime_error(MayaUpdateOwnershipBlocker(runtime.Ready()));
-        if(!wasOnline && ownedBeforeStop)
-            throw std::runtime_error("Maya started after preflight; the update was not started.");
-        if(ownedBeforeStop) StopMayaForUpdate(runtime, config, MayaUpdateStringOr(update, "current", ""));
-        CoUninitialize();
-    } catch(...) { CoUninitialize(); throw; }
-
-    OfflineUpdateBackups backups;
+        if(wasOnline) { WaitForMayaIdle(config); StopMayaForUpdate(runtime,config,current); stopped=true; }
+    };
     try {
-        backups=ApplyOfflineUpdate(root,config,tag,profile);
-    } catch(const std::exception &error) {
-        std::string restore="";
-        std::string currentHead;
-        try { currentHead=Git(root,L"rev-parse HEAD",10000); } catch(...) {}
-        if(ownedBeforeStop && currentHead==initialHead) {
-            try {
-                InitializeCOM(); MayaRuntime runtime(root,config.port,profile); runtime.Start(); CoUninitialize();
-                if(!WaitForHealthyModel(config,update.value("current",std::string()),300000))
-                    restore=" Maya was restarted on the previous source, but health did not return within five minutes.";
-                else restore=" Maya was restarted on the previous source.";
-            } catch(const std::exception &restartError) {
-                CoUninitialize();
-                restore=" Maya could not be restarted after the preflight failure: "+std::string(restartError.what());
-            }
+        backup=ApplyOfflineUpdate(root,config,tag,profile,&backup,stopBeforeChange);
+        if(!wasOnline) {
+            const auto note=SaveMayaUpdateReceipt(root,backup,current,version);
+            return Json{{"status","Maya source updated while offline."+note},{"online",false},
+                {"managed_complete",true},{"version",version},{"source_backup",Utf8(backup.bundle.wstring())}};
         }
-        throw std::runtime_error("Maya source update was not completed: "+std::string(error.what())+restore);
-    }
-
-    const auto startupLogs=CaptureStartupLogs(root,profile);
-    std::string startMessage;
-    try {
-        InitializeCOM(); MayaRuntime runtime(root,config.port,profile); startMessage=Utf8(runtime.Start()); CoUninitialize();
+        const auto logs=CaptureStartupLogs(root,profile);
+        launched=std::make_unique<MayaRuntime>(root,config.port,profile);
+        const auto message=Utf8(launched->Start()); started=true;
+        if(!WaitForHealthyModel(config,version,1200000)) {
+            const auto failure=StartupFailureClass(logs);
+            throw std::runtime_error(failure.empty()?"The updated model did not become healthy.":failure);
+        }
+        const auto receiptNote=SaveMayaUpdateReceipt(root,backup,current,version);
+        return Json{{"status","Maya v"+version+" is updated and the model is loaded."+receiptNote},{"online",true},
+            {"managed_restart",true},{"managed_complete",true},{"version",version},
+            {"source_backup",Utf8(backup.bundle.wstring())},{"source_files_backup",Utf8(backup.sourceFiles.wstring())},
+            {"start_message",message}};
     } catch(const std::exception &error) {
-        CoUninitialize();
-        throw std::runtime_error("Maya v"+version+" was installed and local edits were restored, but Maya could not start: "+
-            std::string(error.what())+". Verified source backups: "+Utf8(backups.sourceFiles.wstring()));
+        if(!stopped) throw;
+        std::string recovery;
+        try {
+            if(started && launched && !launched->Owned().empty()) {
+                if(!launched->OnlyStartedProcessesRemain())
+                    throw std::runtime_error("The updated runtime contains a process not started by this update; it was left running.");
+                if(HealthHasModel(Health(config))) WaitForMayaIdle(config,10000);
+                launched->Stop(true);
+            }
+            MayaRuntime previous(root,config.port,profile);
+            if(!previous.Owned().empty() || !previous.PortAvailable())
+                throw std::runtime_error("A runtime or listener is still present; it was left untouched.");
+            const auto head=MayaUpdateObjectId(Git(root,L"rev-parse HEAD"));
+            if(!backup.originalHead.empty() && head!=backup.originalHead) RollbackGitMaya(root,backup);
+            if(!MayaOriginalCheckoutMatches(root,backup))
+                throw std::runtime_error("The previous source and local changes could not be verified; Maya was not started on an uncertain checkout.");
+            previous.Start();
+            recovery=WaitForHealthyModel(config,current,300000) ? " Previous Maya version restored and healthy." :
+                " Previous Maya version started but its health is not yet verified.";
+        } catch(const std::exception &failure) {
+            recovery=" Automatic recovery stopped safely: "+std::string(failure.what())+
+                ". Verified backups: "+Utf8(backup.sourceFiles.wstring());
+        }
+        throw std::runtime_error("Maya update failed: "+std::string(error.what())+recovery);
     }
-    bool healthy=WaitForHealthyModel(config,version,1200000);
-    auto failureClass=healthy?std::string():StartupFailureClass(startupLogs);
-    if(!healthy && failureClass.empty()) {
-        InitializeCOM();
-        bool retry=false;
-        try { MayaRuntime runtime(root,config.port,profile); retry=runtime.Owned().empty(); if(retry) runtime.Start(); CoUninitialize(); }
-        catch(...) { CoUninitialize(); }
-        if(retry) healthy=WaitForHealthyModel(config,version,600000);
-        if(!healthy) failureClass=StartupFailureClass(startupLogs);
-    }
-    if(!healthy) {
-        const auto kind=failureClass.empty()?std::string("Maya startup/model-load failure; no CUDA or compiler error was present in the captured logs"):failureClass;
-        throw std::runtime_error("Maya source is v"+version+", but the model did not become healthy after restart ("+kind+"). "
-            "The verified Git bundle and byte-for-byte source copies remain at "+Utf8(backups.sourceFiles.parent_path().wstring())+
-            "; local edits were restored and the local-change patch is "+Utf8(backups.patch.wstring())+
-            ". Check the Maya setup log and retry Start from Win-Manager.");
-    }
-    Json result={{"status","Maya v"+version+" is updated; local edits were restored and the model is loaded."},
-                 {"online",true},{"managed_restart",true},{"managed_complete",true},{"version",version},
-                 {"source_backup",Utf8(backups.bundle.wstring())},{"source_files_backup",Utf8(backups.sourceFiles.wstring())},
-                 {"source_files_backed_up",backups.sourceFileCount},{"source_files_backup_bytes",backups.sourceBytes},
-                 {"local_changes_backup",backups.patch.empty()?std::string():Utf8(backups.patch.wstring())},
-                 {"start_message",startMessage}};
-    return result;
 }
 
 Json StartBrokerAfterMayaUpdate(const std::filesystem::path &root,
                                 const std::filesystem::path &profile,
                                 const Configuration &config,
                                 std::string &recoveryNote);
+
+
+Json RevertLastMayaUpdate(const std::filesystem::path &root,const Configuration &config,
+                          const std::filesystem::path &profile) {
+    if(MayaBrokerProcessPresent()) throw std::runtime_error("Broker owns Maya. Switch to Maya only before reverting.");
+    const auto receipt=LoadMayaUpdateReceipt(root); const auto &b=receipt.backup;
+    if(VersionParts(MayaSourceVersion(root))!=VersionParts(receipt.installed))
+        throw std::runtime_error("The installed version no longer matches the update receipt. Maya was left untouched.");
+    if(b.archiveUpdate) MayaBootstrapApplyArchiveUpdate(root,b.newArchiveSource,b.oldArchiveSource,MayaArchiveUpdateBackupRoot(),true);
+    else CheckMayaGitRollbackCheckpoint(root,b);
+    const auto health=Health(config); const bool online=HealthHasModel(health);
+    InitializeCOM(); struct ComScope { ~ComScope() { CoUninitialize(); } } com;
+    MayaRuntime runtime(root,config.port,profile);
+    const bool owned=!runtime.Owned().empty();
+    if(online!=owned || (!owned && !runtime.PortAvailable()))
+        throw std::runtime_error(MayaUpdateOwnershipBlocker(runtime.Ready()));
+    if(online) WaitForMayaIdle(config);
+    if(MayaBrokerProcessPresent()) throw std::runtime_error("Broker ownership changed. Maya was left untouched.");
+    if(!b.archiveUpdate) CheckMayaGitRollbackCheckpoint(root,b);
+    if(owned) StopMayaForUpdate(runtime,config,receipt.installed);
+    try {
+        if(b.archiveUpdate) MayaBootstrapApplyArchiveUpdate(root,b.newArchiveSource,b.oldArchiveSource,MayaArchiveUpdateBackupRoot());
+        else RollbackGitMaya(root,b);
+    } catch(const std::exception &error) {
+        std::string recovery;
+        if(owned) {
+            try {
+                const auto version=MayaSourceVersion(root); bool safe=false;
+                if(!b.archiveUpdate) {
+                    if(VersionParts(version)==VersionParts(receipt.previous)) safe=MayaOriginalCheckoutMatches(root,b);
+                    else if(VersionParts(version)==VersionParts(receipt.installed)) { CheckMayaGitRollbackCheckpoint(root,b); safe=true; }
+                } else {
+                    const auto *e=dynamic_cast<const MayaBootstrapArchiveUpdateFailure *>(&error);
+                    safe=e && e->sourceRestored && VersionParts(version)==VersionParts(receipt.installed);
+                }
+                if(safe && runtime.Owned().empty() && runtime.PortAvailable()) {
+                    runtime.Start(); recovery=" Maya was restarted on its verified source.";
+                } else recovery=" Source state is uncertain; Maya was not started.";
+            } catch(const std::exception &e) { recovery=" Recovery stopped safely: "+std::string(e.what()); }
+        }
+        throw std::runtime_error("Maya revert failed: "+std::string(error.what())+recovery);
+    }
+    if(VersionParts(MayaSourceVersion(root))!=VersionParts(receipt.previous))
+        throw std::runtime_error("Previous VERSION could not be verified. Maya was not started.");
+    if(owned) {
+        runtime.Start();
+        if(!WaitForHealthyModel(config,receipt.previous,1200000))
+            throw std::runtime_error("Previous source was restored, but the model did not become healthy. Check the startup log.");
+    }
+    return {{"status","Maya reverted to v"+receipt.previous+(owned?" and the model is healthy.":" while offline.")},
+        {"online",owned},{"managed_complete",true},{"version",receipt.previous}};
+}
 
 Json UpdateWithActiveBroker(const std::filesystem::path &root, const Configuration &config,
                             const std::filesystem::path &profile, const Json &apiUpdate)
@@ -2344,6 +2585,10 @@ int wmain(int argc,wchar_t** argv) {
             auto broker=BrokerAction(root,profile,request,config);
             std::cout<<broker.dump(); return 0;
         }
+        if(action==L"update-revert") {
+            auto reverted=RevertLastMayaUpdate(root,config,profile);
+            result.update(reverted.begin(),reverted.end()); std::cout<<result.dump(); return 0;
+        }
         if(action==L"update-check" || action==L"update-start") {
             const bool brokerActiveAtUpdateStart = action==L"update-start" && MayaBrokerProcessPresent();
             auto health=Health(config);bool online=HealthHasModel(health);
@@ -2409,11 +2654,7 @@ int wmain(int argc,wchar_t** argv) {
                     if(brokerActiveAtUpdateStart) {
                         auto completed=UpdateWithActiveBroker(root,config,profile,update);
                         result.update(completed.begin(),completed.end());
-                    } else if(apiReady) {
-                        auto started=UpdateRequest(config,true);
-                        result["status"]="Update started. Maya will finish active requests, update its source, rebuild changed engine files and restart.";
-                        result["update"]=started.value("update",Json::object());
-                    } else if(managerFallbackBlocker && MayaUpdateCheckVerified(update) && update["newer"].get<bool>()) {
+                    } else if((apiReady || managerFallbackBlocker) && MayaUpdateCheckVerified(update) && update["newer"].get<bool>()) {
                         auto managed=OfflineUpdate(root,config,profile,true);
                         const auto apiLatest=update.value("latest",Json::object());
                         const auto managedLatest=managed.value("latest",Json::object());

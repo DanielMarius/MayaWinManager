@@ -221,6 +221,9 @@ void MayaRuntime::CheckStopAccess() {
 bool MayaRuntime::PortAvailable() const {
     return !PortBusy(port);
 }
+bool MayaRuntime::ListenerOwned() {
+    return port && PortOwnedByServer(port, Owned());
+}
 bool MayaRuntime::Ready() {
     if (!port) return false;
     HINTERNET session=WinHttpOpen(L"Maya Control",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0);
@@ -233,6 +236,25 @@ bool MayaRuntime::Ready() {
         WinHttpQueryHeaders(request,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&status,&size,nullptr);
     if(request) WinHttpCloseHandle(request); if(connection) WinHttpCloseHandle(connection);
     WinHttpCloseHandle(session); return status==200;
+}
+bool MayaRuntime::OnlyStartedProcessesRemain() { return StartedProcessesMatch(Owned()); }
+bool MayaRuntime::StartedProcessesMatch(const std::vector<Process> &owned) {
+    if (!startedPid || !startedCreated) return false;
+    const auto all=Snapshot();
+    for (const auto &process:owned) {
+        auto current=process;
+        bool found=false;
+        for (size_t depth=0;depth<=all.size();++depth) {
+            if (current.id==startedPid && current.created>=startedCreated-9 && current.created<=startedCreated+9) { found=true; break; }
+            const auto parent=std::find_if(all.begin(),all.end(),[&](const Process &p) {
+                return p.id==current.parent && p.created<=current.created;
+            });
+            if (parent==all.end()) break;
+            current=*parent;
+        }
+        if (!found) return false;
+    }
+    return true;
 }
 std::wstring MayaRuntime::Start() {
     if(!Owned().empty()) return Ready() ? L"Maya is running." : L"Maya is already starting.";
@@ -315,11 +337,18 @@ std::wstring MayaRuntime::Start() {
         }
         parentPipe=parentInput;
     }
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (GetProcessTimes(process.hProcess,&created,&exited,&kernel,&user)) {
+        ULARGE_INTEGER time{}; time.LowPart=created.dwLowDateTime; time.HighPart=created.dwHighDateTime;
+        startedPid=process.dwProcessId; startedCreated=time.QuadPart;
+    }
     CloseHandle(process.hThread); CloseHandle(process.hProcess);
     return L"Maya is starting hidden. Allow 1-2 minutes to load.";
 }
-std::wstring MayaRuntime::Stop() {
+std::wstring MayaRuntime::Stop(bool onlyStarted) {
     auto owned=Owned();
+    if (onlyStarted && !StartedProcessesMatch(owned))
+        throw std::runtime_error("Runtime ownership changed; nothing was stopped.");
     if(owned.empty()) {
         if(parentPipe!=INVALID_HANDLE_VALUE) { CloseHandle(parentPipe); parentPipe=INVALID_HANDLE_VALUE; }
         return L"Maya is not running.";
