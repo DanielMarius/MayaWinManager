@@ -1,5 +1,10 @@
 # Maya Win-Manager changelog
 
+## 0.0.11 Rev 1 — Dev
+
+- Recover clean three-way Maya updates when Git cannot apply the indexed patch, preserving and verifying both the working files and staged changes.
+- Check the saved index before updating and retain backups and the original stash if recovery cannot be verified.
+
 ## 0.0.11 — Dev
 
 - Separate user and agent conversation cards, improve color selection and expose message copy, branching and recorded metrics.

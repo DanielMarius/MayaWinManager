@@ -65,6 +65,7 @@
 #include "theme_policy.h"
 #include "update_preflight.h"
 #include "update_preserve.h"
+#include "update_stash_restore.h"
 #include "update_watch.h"
 #include "update_endpoint.h"
 #include "github_repo.h"
@@ -167,6 +168,35 @@ template <class Fn> void MustThrow(Fn fn, const char *part)
 
 int main()
 {
+    {
+        const std::string stash(40, 'a'), work(40, 'b'), index(40, 'c');
+        std::vector<std::wstring> calls;
+        auto git = [&](const std::wstring &cmd) -> std::string {
+            calls.push_back(cmd);
+            if (cmd == L"merge-tree --write-tree HEAD " + std::wstring(stash.begin(), stash.end())) return work + "\n";
+            if (cmd == L"merge-tree --write-tree HEAD " + std::wstring(stash.begin(), stash.end()) + L"^2") return index + "\n";
+            return {};
+        };
+        MayaUpdateRestoreCleanStash(git, stash);
+        assert(calls.size() == 10);
+        assert(calls[4] == L"stash apply " + std::wstring(stash.begin(), stash.end()));
+        assert(calls[7] == L"read-tree " + std::wstring(index.begin(), index.end()));
+        MustThrow([&] { MayaUpdateObjectId("invalid"); }, "invalid recovery");
+        bool mutated = false;
+        MustThrow([&] {
+            MayaUpdateRestoreCleanStash([&](const std::wstring &cmd) -> std::string {
+                if (cmd.find(L"stash apply") == 0) mutated = true;
+                return "dirty";
+            }, stash);
+        }, "working tree");
+        assert(!mutated);
+        MustThrow([&] {
+            MayaUpdateRestoreCleanStash([&](const std::wstring &cmd) -> std::string {
+                if (cmd.find(L"merge-tree") == 0) return "invalid";
+                return {};
+            }, stash);
+        }, "invalid recovery");
+    }
     std::wstring wideSecret = L"fixture-hf-token";
     maya_native::SecureErase(wideSecret);
     assert(std::all_of(wideSecret.begin(), wideSecret.end(), [](wchar_t c) { return c == L'\0'; }));

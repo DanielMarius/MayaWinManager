@@ -6,6 +6,7 @@
 #include "native/startup_watch.h"
 #include "native/update_preflight.h"
 #include "native/update_preserve.h"
+#include "native/update_stash_restore.h"
 #include "native/github_repo.h"
 #include "native/broker_process.h"
 #include "native/broker_update_policy.h"
@@ -1197,6 +1198,15 @@ Json OfflineUpdate(const std::filesystem::path &root, const Configuration &cfg, 
                         else
                             update["local_merge_conflicts"] = conflicts;
                     }
+                    else
+                    {
+                        const auto indexMerge = RunHidden(GitPath(), L"-C " + Quote(root.wstring()) +
+                            L" merge-tree --write-tree " + Quote(L"refs/tags/" + Wide(tag)) +
+                            L" " + Quote(Wide(snapshot) + L"^2"), root, 120000);
+                        if (indexMerge.first != 0)
+                            blocker = "The saved Git index cannot be safely merged into Maya " + tag +
+                                      "; the source was not changed.";
+                    }
                 }
             }
         }
@@ -1562,40 +1572,58 @@ OfflineUpdateBackups ApplyOfflineUpdate(const std::filesystem::path &root, const
         catch (const std::exception &error)
         {
             if (mergeConflicts.empty())
-                throw std::runtime_error(std::string("Maya source updated, but local edits need recovery; Maya remains stopped. ") +
-                    error.what() + ". Git stash and patch backup: " + Utf8(backups.patch.wstring()));
-            auto unmerged = MayaUpdatePathList(Git(root, L"-c core.quotepath=false diff --name-only -z --diff-filter=U", 20000));
-            if (unmerged.empty())
             {
-                // A staged patch may fail before Git applies anything. The
-                // original index remains in the retained stash.
-                const auto changed = Git(root, L"-c core.quotepath=false diff --name-only -z HEAD", 20000);
-                if (!changed.empty())
-                    throw std::runtime_error("Local edits were partially applied. Recover from the retained stash: " + Utf8(backups.patch.wstring()));
-                const auto applied = RunHidden(GitPath(), L"-C " + Quote(root.wstring()) +
-                    L" stash apply " + Wide(stashId), root, 120000);
-                if (applied.first == ERROR_TIMEOUT)
-                    throw std::runtime_error("Restoring local edits timed out. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
-                unmerged = MayaUpdatePathList(Git(root, L"-c core.quotepath=false diff --name-only -z --diff-filter=U", 20000));
-                if (applied.first != 0 && unmerged.empty())
-                    throw std::runtime_error("Git could not restore local edits. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
+                try
+                {
+                    MayaUpdateRestoreCleanStash([&](const std::wstring &args) { return Git(root, args, 120000); }, stashId);
+                }
+                catch (const std::exception &recoveryError)
+                {
+                    throw std::runtime_error(std::string("Maya source updated, but automatic local-edit recovery failed; Maya remains stopped. ") +
+                        recoveryError.what() + ". Original stash " + stashId + " and backup: " + Utf8(backups.patch.wstring()));
+                }
             }
-            if (unmerged.empty())
-                throw std::runtime_error("Git did not identify the expected conflicts. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
-            for (const auto &name : unmerged)
-                if (std::none_of(mergeConflicts.begin(), mergeConflicts.end(), [&](const auto &expected) { return MayaUpdateSamePath(name, expected); }))
-                    throw std::runtime_error("Git reported an unexpected conflict. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
-            for (const auto &name : unmerged)
-                Git(root, L"--literal-pathspecs restore --source=HEAD --staged --worktree -- " + Quote(Wide(name)), 120000);
-            if (!Git(root, L"-c core.quotepath=false diff --name-only -z --diff-filter=U", 20000).empty())
-                throw std::runtime_error("Git still reports unresolved conflicts. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
+            else
+            {
+                auto unmerged = MayaUpdatePathList(Git(root, L"-c core.quotepath=false diff --name-only -z --diff-filter=U", 20000));
+                if (unmerged.empty())
+                {
+                    // A staged patch may fail before Git applies anything. The
+                    // original index remains in the retained stash.
+                    const auto changed = Git(root, L"-c core.quotepath=false diff --name-only -z HEAD", 20000);
+                    if (!changed.empty())
+                        throw std::runtime_error("Local edits were partially applied. Recover from the retained stash: " + Utf8(backups.patch.wstring()));
+                    const auto applied = RunHidden(GitPath(), L"-C " + Quote(root.wstring()) +
+                        L" stash apply " + Wide(stashId), root, 120000);
+                    if (applied.first == ERROR_TIMEOUT)
+                        throw std::runtime_error("Restoring local edits timed out. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
+                    unmerged = MayaUpdatePathList(Git(root, L"-c core.quotepath=false diff --name-only -z --diff-filter=U", 20000));
+                    if (applied.first != 0 && unmerged.empty())
+                        throw std::runtime_error("Git could not restore local edits. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
+                }
+                if (unmerged.empty())
+                    throw std::runtime_error("Git did not identify the expected conflicts. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
+                for (const auto &name : unmerged)
+                    if (std::none_of(mergeConflicts.begin(), mergeConflicts.end(), [&](const auto &expected) { return MayaUpdateSamePath(name, expected); }))
+                        throw std::runtime_error("Git reported an unexpected conflict. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
+                for (const auto &name : unmerged)
+                    Git(root, L"--literal-pathspecs restore --source=HEAD --staged --worktree -- " + Quote(Wide(name)), 120000);
+                if (!Git(root, L"-c core.quotepath=false diff --name-only -z --diff-filter=U", 20000).empty())
+                    throw std::runtime_error("Git still reports unresolved conflicts. The stash and backups remain at " + Utf8(backups.sourceFiles.wstring()));
+            }
         }
     }
     if (!tracked.empty())
     {
         const auto restored=MayaUpdatePathList(
             Git(root,L"-c core.quotepath=false diff --name-only -z HEAD",20000));
-        for(const auto &path:tracked)
+        if (mergeConflicts.empty() && !stashId.empty())
+        {
+            const auto merged = MayaUpdateObjectId(Git(root, L"merge-tree --write-tree HEAD " + Wide(stashId), 120000));
+            if (!Git(root, L"-c core.quotepath=false diff --name-only -z " + Wide(merged) + L" --", 20000).empty())
+                throw std::runtime_error("The restored Maya files do not match the verified three-way merge. The stash and backups remain at: " + Utf8(backups.sourceFiles.wstring()));
+        }
+        else for(const auto &path:tracked)
         {
             if ((normalizeVersion && path=="VERSION") ||
                 std::any_of(mergeConflicts.begin(), mergeConflicts.end(), [&](const auto &other) { return MayaUpdateSamePath(path, other); })) continue;
